@@ -106,8 +106,7 @@ end
 
 if type(ERR_CHAT_PLAYER_NOT_FOUND_S) == "string" then
     notFoundPattern = "^" .. ERR_CHAT_PLAYER_NOT_FOUND_S:gsub("[%(%)%.%[%]%*%+%-%?%^%$]", "%%%0"):gsub("%%s", "(.+)") .. "$"
-    local add = (ChatFrameUtil and ChatFrameUtil.AddMessageEventFilter) or ChatFrame_AddMessageEventFilter
-    if add then pcall(add, "CHAT_MSG_SYSTEM", OfflineFilter) end
+    ChatFrameUtil.AddMessageEventFilter("CHAT_MSG_SYSTEM", OfflineFilter)
 end
 
 local function Flush()
@@ -163,7 +162,7 @@ end
 -- Combat lockdown and boss fights hold addon messages back
 function CS.MessagingBlocked()
     return (C_ChatInfo.InChatMessagingLockdown and C_ChatInfo.InChatMessagingLockdown())
-        or (IsEncounterInProgress and IsEncounterInProgress()) or false
+        or C_InstanceEncounter.IsEncounterInProgress()
 end
 
 function CS.ChannelNumber(name)
@@ -173,15 +172,8 @@ end
 
 -- Hidden channels carry addon messages only, so they leave every chat window
 function CS.HideChannel(name)
-    for i = 1, NUM_CHAT_WINDOWS or 10 do
-        local frame = _G["ChatFrame" .. i]
-        if frame then
-            if ChatFrame_RemoveChannel then
-                pcall(ChatFrame_RemoveChannel, frame, name)
-            elseif ChatFrameUtil and ChatFrameUtil.RemoveChannel then
-                pcall(ChatFrameUtil.RemoveChannel, frame, name)
-            end
-        end
+    for i = 1, Constants.ChatFrameConstants.MaxChatWindows do
+        _G["ChatFrame" .. i]:RemoveChannel(name)
     end
 end
 
