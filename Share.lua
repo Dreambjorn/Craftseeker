@@ -25,6 +25,10 @@ local requests = {}        -- GetTime() of recent data requests
 local REQUESTS = 3         -- data requests per minute: a busy channel answers with many hellos at once
 local BROADCAST_EVERY = 1800 -- our data on the channel, for the opposite faction, at most this often
 local lastBroadcast = -BROADCAST_EVERY
+local greeted = {}         -- [install] = true once they heard our hello this session
+local GREET_GAP = 300      -- our hello on the channel, answering the opposite faction, at most this often
+local GREET_ECHO = 120     -- a direct hello this soon after our own broadcast is them answering it
+local lastChannelHello, lastHello = -GREET_GAP, -GREET_ECHO
 -- What sharing heard and sent this session, for /cs status
 local heard = { hellos = {}, installs = {}, opposite = {}, asked = {}, data = {}, replies = 0, broadcasts = 0 }
 local function Tally(t, key) t[key] = (t[key] or 0) + 1 end
@@ -299,11 +303,15 @@ end
 function Share:Hello()
     if not Enabled() then return end
     self.helloStamp = CS.data.countsStamp
+    lastHello = GetTime()
     local msg = HelloText()
     if IsInGuild() then Send("GUILD", nil, msg) end
     local group = GroupType()
     if group then Send(group, nil, msg) end
-    if channelOk then Send("CHANNEL", channelId, msg) end
+    if channelOk then
+        lastChannelHello = lastHello
+        Send("CHANNEL", channelId, msg)
+    end
     online = {}
     for _, f in ipairs(Friends()) do
         online[f[1] .. tostring(f[2])] = true
@@ -388,6 +396,7 @@ function Share:OnMessage(msg, chatType, sender, bnAccount)
     if kind == "H" then
         Tally(heard.hellos, chatType)
         heard.installs[install] = true
+        local opposite = chatType == "CHANNEL" and rest ~= "" and rest ~= MyFaction()
         if rest ~= "" and rest ~= MyFaction() then heard.opposite[install] = true end
         -- they have newer counts than we stored: ask once per stamp, a few peers a minute
         local now = GetTime()
@@ -396,20 +405,34 @@ function Share:OnMessage(msg, chatType, sender, bnAccount)
             asked[install] = stamp
             requests[#requests + 1] = now
             local have = (shared[install] and shared[install].stamp) or 0
-            if chatType == "CHANNEL" and rest ~= "" and rest ~= MyFaction() then
+            if opposite then
                 -- the opposite faction: ask on the channel, naming their install ("Q" is unknown to older versions)
                 if channelOk then
                     Send("CHANNEL", channelId, ("Q%s,%s,%d,%s,z"):format(VERSION, CS.data.install, have, install))
                     Tally(heard.asked, "channel")
                 end
-                return
+            else
+                local t, target = ReplyTarget(chatType, sender, bnAccount)
+                -- ",z": we read compressed data
+                Send(t, target, "R" .. VERSION .. "," .. CS.data.install .. "," .. have .. ",z")
+                Tally(heard.asked, t == "BN" and "Battle.net" or "whisper")
+                -- and tell them about ours, so both sides catch up
+                Send(t, target, HelloText())
+                greeted[install] = true
             end
-            local t, target = ReplyTarget(chatType, sender, bnAccount)
-            -- ",z": we read compressed data
-            Send(t, target, "R" .. VERSION .. "," .. CS.data.install .. "," .. have .. ",z")
-            Tally(heard.asked, t == "BN" and "Battle.net" or "whisper")
-            -- and tell them about ours, so both sides catch up
-            Send(t, target, HelloText())
+        end
+        -- hellos go out only at login and after new loot, so a peer already online would never hear about ours
+        if not greeted[install] then
+            if (chatType == "WHISPER" or chatType == "BN") and now - lastHello < GREET_ECHO then
+                greeted[install] = true
+            elseif not opposite then
+                greeted[install] = true
+                local t, target = ReplyTarget(chatType, sender, bnAccount)
+                Send(t, target, HelloText())
+            elseif channelOk and now - lastChannelHello > GREET_GAP then
+                greeted[install], lastChannelHello = true, now
+                Send("CHANNEL", channelId, HelloText())
+            end
         end
     elseif kind == "Q" then
         -- asked on the channel for our data: everyone listening gets it, so once per BROADCAST_EVERY at most
