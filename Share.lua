@@ -29,6 +29,8 @@ local greeted = {}         -- [install] = true once they heard our hello this se
 local GREET_GAP = 300      -- our hello on the channel, answering the opposite faction, at most this often
 local GREET_ECHO = 120     -- a direct hello this soon after our own broadcast is them answering it
 local lastChannelHello, lastHello = -GREET_GAP, -GREET_ECHO
+local addonVersion         -- this install's release, from the TOC
+local newerSeen            -- a newer release someone runs, told once a session
 -- What sharing heard and sent this session, for /cs status
 local heard = { hellos = {}, installs = {}, opposite = {}, asked = {}, data = {}, replies = 0, broadcasts = 0 }
 local function Tally(t, key) t[key] = (t[key] or 0) + 1 end
@@ -300,22 +302,44 @@ local function HelloText()
     return "H" .. VERSION .. "," .. CS.data.install .. "," .. (CS.data.countsStamp or 0) .. "," .. MyFaction()
 end
 
+-- Release numbers only: a dev build's "@project-version@" is never sent and never nags
+local function IsRelease(v)
+    return type(v) == "string" and #v <= 16 and v:match("^%d+%.%d+[%.%d]*$") ~= nil
+end
+
+local function Newer(a, b)
+    local pa, pb = {}, {}
+    for n in a:gmatch("%d+") do pa[#pa + 1] = tonumber(n) end
+    for n in b:gmatch("%d+") do pb[#pb + 1] = tonumber(n) end
+    for i = 1, math.max(#pa, #pb) do
+        if (pa[i] or 0) ~= (pb[i] or 0) then return (pa[i] or 0) > (pb[i] or 0) end
+    end
+    return false
+end
+
+-- The hello, then our addon version in a message of its own: older installs skip a kind they don't know
+local function Greet(chatType, target)
+    Send(chatType, target, HelloText())
+    if IsRelease(addonVersion) then
+        Send(chatType, target, "V" .. VERSION .. "," .. CS.data.install .. "," .. (CS.data.countsStamp or 0) .. "," .. addonVersion)
+    end
+end
+
 function Share:Hello()
     if not Enabled() then return end
     self.helloStamp = CS.data.countsStamp
     lastHello = GetTime()
-    local msg = HelloText()
-    if IsInGuild() then Send("GUILD", nil, msg) end
+    if IsInGuild() then Greet("GUILD") end
     local group = GroupType()
-    if group then Send(group, nil, msg) end
+    if group then Greet(group) end
     if channelOk then
         lastChannelHello = lastHello
-        Send("CHANNEL", channelId, msg)
+        Greet("CHANNEL", channelId)
     end
     online = {}
     for _, f in ipairs(Friends()) do
         online[f[1] .. tostring(f[2])] = true
-        Send(f[1], f[2], msg)
+        Greet(f[1], f[2])
     end
 end
 
@@ -331,7 +355,7 @@ function Share:RosterChanged()
         end
     end
     roster = now
-    if joined and Enabled() then Send(group, nil, HelloText()) end
+    if joined and Enabled() then Greet(group) end
 end
 
 -- A friend or Battle.net friend came online: tell just them
@@ -341,7 +365,7 @@ function Share:FriendsChanged()
     for _, f in ipairs(Friends()) do
         local key = f[1] .. tostring(f[2])
         now[key] = true
-        if not online[key] then Send(f[1], f[2], HelloText()) end
+        if not online[key] then Greet(f[1], f[2]) end
     end
     online = now
 end
@@ -417,7 +441,7 @@ function Share:OnMessage(msg, chatType, sender, bnAccount)
                 Send(t, target, "R" .. VERSION .. "," .. CS.data.install .. "," .. have .. ",z")
                 Tally(heard.asked, t == "BN" and "Battle.net" or "whisper")
                 -- and tell them about ours, so both sides catch up
-                Send(t, target, HelloText())
+                Greet(t, target)
                 greeted[install] = true
             end
         end
@@ -427,11 +451,20 @@ function Share:OnMessage(msg, chatType, sender, bnAccount)
                 greeted[install] = true
             elseif not opposite then
                 greeted[install] = true
-                local t, target = ReplyTarget(chatType, sender, bnAccount)
-                Send(t, target, HelloText())
+                Greet(ReplyTarget(chatType, sender, bnAccount))
             elseif channelOk and now - lastChannelHello > GREET_GAP then
                 greeted[install], lastChannelHello = true, now
-                Send("CHANNEL", channelId, HelloText())
+                Greet("CHANNEL", channelId)
+            end
+        end
+    elseif kind == "V" then
+        -- a newer release in someone's hands: one line a session, held until combat ends
+        if not newerSeen and IsRelease(rest) and IsRelease(addonVersion) and Newer(rest, addonVersion) then
+            newerSeen = rest
+            if UnitAffectingCombat("player") then
+                self:RegisterEvent("PLAYER_REGEN_ENABLED", "TellNewerVersion")
+            else
+                self:TellNewerVersion()
             end
         end
     elseif kind == "Q" then
@@ -501,6 +534,11 @@ function Share:OnMessage(msg, chatType, sender, bnAccount)
             CS:CountsChanged(false, "shared")
         end
     end
+end
+
+function Share:TellNewerVersion()
+    self:UnregisterEvent("PLAYER_REGEN_ENABLED")
+    CS:Print(("version %s is out, you have %s."):format(newerSeen, addonVersion))
 end
 
 function Share:CHAT_MSG_ADDON(_, prefix, msg, chatType, sender)
@@ -608,6 +646,7 @@ function Share:OnEnable()
         CS.data.install = ("%08x"):format(math.random(0, 0x7fffffff))
     end
     Share.Trim()
+    addonVersion = C_AddOns.GetAddOnMetadata("Craftseeker", "Version")
     C_ChatInfo.RegisterAddonMessagePrefix(PREFIX)
     self:RegisterEvent("CHAT_MSG_ADDON")
     self:RegisterEvent("BN_CHAT_MSG_ADDON")
