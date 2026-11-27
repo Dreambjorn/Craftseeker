@@ -752,7 +752,8 @@ local function AddObjects(itemID, qs, heading, key, rates)
     list = Keep(list, function(e) return Passes(e.zones) end)
     if #list == 0 then return false end
     local columns = { { function(e) return Lower(e.name) end }, nil, { function(e) return Lower(e.zones[1]) end },
-        { function(e) return e.chance end, true }, { function(e) return e.chance and e.k end, true } }
+        { function(e) return CS.RateFloor(e.chance and e.chance / 100, e.k) end, true },
+        { function(e) return e.chance and e.k end, true } }
     ApplySort(list, key, columns)
     AddHeading(heading, "lootall")
     local rows = {}
@@ -804,7 +805,8 @@ local function AddGathering(itemID, rates)
         end
     end
     local columns = { { function(g) return Lower(g.label) end }, { function(g) return g.p end },
-        { function(g) return Lower(g.zones[1]) end }, { function(g) return g.chance end, true }, { function(g) return g.k end, true } }
+        { function(g) return Lower(g.zones[1]) end }, { function(g) return CS.RateFloor(g.chance / 100, g.k) end, true },
+        { function(g) return g.k end, true } }
     local sortBy = SortChoice("gathering", columns)
     if sourceFilter or sortBy then
         -- chance and count need nothing more; names, places and levels do
@@ -870,7 +872,7 @@ local function AddDrops(itemID, qs, heading, key, rates)
             byNpc[r.npc] = entry
             list[#list + 1] = entry
         end
-        entry.chance, entry.kills, entry.own = r.chance, r.kills, r.own
+        entry.chance, entry.kills, entry.own, entry.sample = r.chance, r.kills, r.own, r.sample
     end
     if #list == 0 then return false end
     -- QuestieDB has no spawns for many Forever creatures; the built-in places, then its main zone, fill in
@@ -894,7 +896,7 @@ local function AddDrops(itemID, qs, heading, key, rates)
     end
     key = key or "drops"
     local columns = { { function(e) return Lower(e.name) end }, { function(e) return (CS.LevelRange(e.level)) end },
-        { function(e) return Lower(e.zones[1]) end }, { function(e) return e.chance end, true },
+        { function(e) return Lower(e.zones[1]) end }, { function(e) return CS.RateFloor(e.chance and e.chance / 100, e.sample) end, true },
         { function(e) return e.chance and e.kills end, true } }
     -- rows past the table's fold aren't built: a reagent can drop from hundreds of creatures, redrawn on every loot;
     -- the switches and a level or zone sort need every row's level and places, so only then are all completed

@@ -47,6 +47,14 @@ function CS.SortBy(list, get, descending)
     end)
 end
 
+-- Wilson score 95% lower bound of a rate seen over n tries, so a rate from few kills sorts below a well-counted one
+local Z2 = 1.96 ^ 2
+function CS.RateFloor(rate, n)
+    if not rate or not n or n <= 0 then return nil end
+    local p = math.min(math.max(rate, 0), 1)
+    return math.max(0, (p + Z2 / (2 * n) - math.sqrt(Z2 * (p * (1 - p) / n + Z2 / (4 * n * n)))) / (1 + Z2 / n))
+end
+
 -- A level text ("12" or "10-12") as lowest and highest level
 function CS.LevelRange(level)
     local lo, hi = tostring(level or ""):match("^(%d+)%-?(%d*)$")

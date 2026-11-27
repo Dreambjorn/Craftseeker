@@ -294,7 +294,7 @@ function CS:GetDropRates(itemID)
     local function Entry(npc, name)
         local e = byNpc[npc]
         if not e then
-            e = { npc = npc, name = name or "", drops = 0, kills = 0 }
+            e = { npc = npc, name = name or "", drops = 0, kills = 0, sample = 0 }
             byNpc[npc] = e
             out[#out + 1] = e
         end
@@ -303,7 +303,7 @@ function CS:GetDropRates(itemID)
     local r = self.BUILTIN_RATES and self.BUILTIN_RATES[itemID]
     for i = 1, r and #r or 0, 4 do
         local e = Entry(r[i], r[i + 1])
-        e.drops, e.kills = r[i + 2] / 10000 * r[i + 3], r[i + 3]
+        e.drops, e.kills, e.sample = r[i + 2] / 10000 * r[i + 3], r[i + 3], r[i + 3]
     end
     -- built-in rates measured by Craftseeker users already hold their counts: live counts replace them, never add
     local measured = {}
@@ -316,16 +316,17 @@ function CS:GetDropRates(itemID)
         -- Drop Tables' shared database is in the built-in counts, so its users' live counts replace them, never add
         local dt = dtTotals[e.npc]
         if dt and dt.opened > 0 and dt.kills > e.kills then
-            e.drops, e.kills = (dt.items[itemID] or 0) / dt.opened * dt.lootable, dt.kills
+            -- sample: the rate rests on the opened corpses, scaled to kills, so it never claims more certainty than it has
+            e.drops, e.kills, e.sample = (dt.items[itemID] or 0) / dt.opened * dt.lootable, dt.kills, dt.kills * dt.opened / dt.lootable
         end
         -- every opened corpse counts, also those without the item
         local s, fd, own = sharedTotals[e.npc], fdTotals[e.npc], ownTotals[e.npc]
         local drops = (s and s.items[itemID] or 0) + (fd and fd.items[itemID] or 0) + (own and own.items[itemID] or 0)
         local kills = (s and s.opened or 0) + (fd and fd.opened or 0) + (own and own.opened or 0)
         if not measured[e.npc] then
-            e.drops, e.kills = e.drops + drops, e.kills + kills
+            e.drops, e.kills, e.sample = e.drops + drops, e.kills + kills, e.sample + kills
         elseif kills > e.kills then
-            e.drops, e.kills = drops, kills
+            e.drops, e.kills, e.sample = drops, kills, kills
         end
         if own and own.own > 0 then e.own = own.own end
     end
