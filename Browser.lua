@@ -20,10 +20,20 @@ local renderKeep -- the list redraws in place rather than for a new lookup
 local wasPage    -- the item page was up before this redraw
 local restoring  -- Back or Forward redraws a page as it was left
 local collapsed = {} -- [section title] = true, kept for the session
+-- The compendium's kinds start folded: a click opens one and it stays open for the session
+local function IsCollapsed(key)
+    local c = collapsed[key]
+    if c == nil then return key ~= nil and key:find("^reagents:") ~= nil end
+    return c
+end
 local expanded = {}  -- [table] = true: shown in full, until another recipe is picked
 local listedAll = {} -- [section or category key] = true: its list rows shown in full, until a new lookup
 local LIST_ROWS = 25 -- list rows a section or category shows before its "Show all" row
 local madeView       -- the list shows the recipes that make currentItem, not those that use it
+local compendium     -- the list is the reagent compendium
+local cmpItem        -- the reagent picked in the compendium, shown on the right while the list stays
+local tabSpots = {}  -- [1] Workbench, [2] Compendium: each as it was left, to return to exactly
+local ZoneMenuItems  -- the compendium's zone menu, defined with the compendium
 local picking        -- search results with recipes in them: one the player picks stays on the right
 local AddSkill
 local TABLE_ROWS = 10
@@ -133,10 +143,12 @@ end
 
 local function IsSelected(row)
     if row.page then return itemPage == true end
+    if compendium and row.lookup and not row.recipeID then return itemPage == true and row.lookup == currentItem end
     return row.recipeID ~= nil and not itemPage and row.recipeID == selectedRecipe
 end
 
 local function OnRowClick(self, button)
+    if self.action then return self.action(self) end
     if self.more then
         listedAll[self.more] = true
         return Render(true)
@@ -151,6 +163,13 @@ local function OnRowClick(self, button)
         RecipeMenu(self)
     elseif self.recipeID and not IsShiftKeyDown() and button ~= "RightButton" then
         selectedRecipe, itemPage = self.recipeID, false
+        scrollBox:ForEachFrame(function(frame)
+            if frame.Selected then frame.Selected:SetShown(IsSelected(frame)) end
+        end)
+        ShowDetail()
+    elseif compendium and self.lookup and button ~= "RightButton" and not IsShiftKeyDown() then
+        -- the compendium stays on the left, like the profession window's list
+        cmpItem, currentItem, itemPage, selectedRecipe = self.lookup, self.lookup, true, nil
         scrollBox:ForEachFrame(function(frame)
             if frame.Selected then frame.Selected:SetShown(IsSelected(frame)) end
         end)
@@ -229,7 +248,27 @@ local function InitRow(row, data)
     end
     row.itemID, row.lookup, row.recipeID, row.spellID, row.page = data.itemID, data.lookup, data.recipeID, data.spellID,
         data.page == true
-    row.more = data.more
+    row.more, row.action = data.more, data.action
+    -- the compendium's zone row is one dropdown showing the zone, the game's own selector look
+    if data.zoneMenu and not row.ZoneButton then
+        row.ZoneButton = CreateFrame("DropdownButton", nil, row, "WowStyle1DropdownTemplate")
+        row.ZoneButton:SetPoint("LEFT", 12, 0)
+        row.ZoneButton:SetPoint("RIGHT", -6, 0)
+        row.ZoneButton:SetupMenu(ZoneMenuItems)
+        -- a long zone ends in "...": the tooltip names it whole
+        row.ZoneButton:HookScript("OnEnter", function(self)
+            if not (self.Text and self.Text:IsTruncated()) then return end
+            GameTooltip:SetOwner(self, "ANCHOR_NONE")
+            GameTooltip_AddHighlightLine(GameTooltip, self.Text:GetText())
+            GameTooltip:Show()
+            PlaceTip(self)
+        end)
+        row.ZoneButton:HookScript("OnLeave", GameTooltip_Hide)
+    end
+    if row.ZoneButton then
+        row.ZoneButton:SetShown(data.zoneMenu == true)
+        if data.zoneMenu then row.ZoneButton:OverrideText(data.zoneText) end
+    end
     row.cheapest = data.cheapest or false
     row.Label:SetText(data.left or "")
     row.Right:SetText(data.right or "")
@@ -248,7 +287,8 @@ local function InitRow(row, data)
         row.Label:SetPoint("LEFT", 21, 0)
     end
     row.Selected:SetShown(IsSelected(row))
-    row.Highlight:SetShown(data.recipeID ~= nil or data.lookup ~= nil or data.page ~= nil or data.more ~= nil)
+    row.Highlight:SetShown(data.recipeID ~= nil or data.lookup ~= nil or data.page ~= nil or data.more ~= nil
+        or data.action ~= nil)
 end
 
 local function InitHeader(button, data)
@@ -257,7 +297,7 @@ local function InitHeader(button, data)
         button:SetTitleColor(false, NORMAL_FONT_COLOR)
         button:SetTitleColor(true, HIGHLIGHT_FONT_COLOR)
         button:SetScript("OnClick", function(self)
-            collapsed[self.key] = not collapsed[self.key] or nil
+            collapsed[self.key] = not IsCollapsed(self.key)
             Render(true)
         end)
         button:SetScript("OnEnter", function(self) self:CheckHighlightTitle(true) end)
@@ -265,7 +305,7 @@ local function InitHeader(button, data)
     end
     button.key = data.key
     button:SetHeaderText(data.text)
-    button:GetCollapseButton():UpdateCollapsedState(collapsed[data.key])
+    button:GetCollapseButton():UpdateCollapsedState(IsCollapsed(data.key))
 end
 
 -- Detail panel ---------------------------------------------------------------
@@ -1547,6 +1587,12 @@ local function DrawItemPage(itemID)
         or taught and ("Teaches " .. (CS.recipes[taught[1]].n or "a recipe") .. (#taught > 1 and (" and %d more"):format(#taught - 1) or ""))
         or (GREY .. "Not used in any recipe you can learn|r"))
     cursor = -6 - SLOT
+    -- the compendium keeps its list, so the recipes that use the reagent are one click away here
+    if compendium and uses then
+        cursor = cursor - 6
+        AddRow({ { "|A:Cursor_trainer_32:18:18|a " .. GOLD .. ("Used in %d recipe%s|r"):format(#uses, #uses == 1 and "" or "s"), DETAIL_W } },
+            { "Click to see the recipes that use it" }, nil, function() Browser:Show("item:" .. itemID) end)
+    end
     local have, alts, bank = CS:ItemCounts(itemID)
     AddSection("You have")
     AddText(have == 0 and (GREY .. "None on this character|r")
@@ -1580,6 +1626,12 @@ function DrawDetail(keep)
     detail.Background:SetAtlas(atlas)
     if not keep then detail.scroll:SetVerticalScroll(0) end
     cursor = 8 -- the first section's gap brings it to the top
+    if not rec and compendium then
+        AddSection("Reagent compendium")
+        AddText("Pick a zone at the top. Click a reagent to see where it comes from.")
+        content:SetHeight(-cursor)
+        return
+    end
     if not rec then
         AddSection("How to use")
         AddText("Alt+Click an item in your bags, or type in the search box.")
@@ -1745,7 +1797,42 @@ local function Build()
     end
     local slots = {}
     for i, s in ipairs(CS.SLOT_FILTERS) do slots[i] = { s, s } end
+    local function CompendiumFilter(key)
+        local c = CS.data.settings.cmpFilters or {}
+        CS.data.settings.cmpFilters = c
+        return c
+    end
     filterButton:SetupMenu(function(_, root)
+        if compendium then
+            root:CreateCheckbox("Used by my professions", function() return CompendiumFilter().mine == true end, function()
+                CompendiumFilter().mine = not CompendiumFilter().mine or nil
+                Browser:CompendiumChanged()
+                Render(true)
+            end)
+            root:CreateCheckbox("My professions can get it", function() return CompendiumFilter().gather == true end, function()
+                CompendiumFilter().gather = not CompendiumFilter().gather or nil
+                Browser:CompendiumChanged()
+                Render(true)
+            end)
+            root:CreateDivider()
+            local sub = root:CreateButton("Ways to get it")
+            for _, w in ipairs(CS.COMPENDIUM_WAYS) do
+                if w ~= "Cultivation" or CanCultivate() then
+                    sub:CreateCheckbox(w, function()
+                        local how = CompendiumFilter().how
+                        return not (how and how[w])
+                    end, function()
+                        local c = CompendiumFilter()
+                        c.how = c.how or {}
+                        c.how[w] = not c.how[w] or nil
+                        if not next(c.how) then c.how = nil end
+                        Browser:CompendiumChanged()
+                        Render(true)
+                    end)
+                end
+            end
+            return
+        end
         for _, entry in ipairs(FILTERS) do
             local key = entry[1]
             root:CreateCheckbox(entry[2], function() return CS.data.settings.filters[key] == true end, function()
@@ -1758,10 +1845,21 @@ local function Build()
         Submenu(root, "Slots", "slots", slots)
     end)
     filterButton:SetDefaultCallback(function()
-        wipe(CS.data.settings.filters)
+        if compendium then
+            CS.data.settings.cmpFilters = nil
+            Browser:CompendiumChanged()
+        else
+            wipe(CS.data.settings.filters)
+        end
         Render(true)
     end)
-    filterButton:SetIsDefaultCallback(function() return not CS:AnyFilter() end)
+    filterButton:SetIsDefaultCallback(function()
+        if compendium then
+            local c = CS.data.settings.cmpFilters
+            return not (c and (c.mine or c.gather or c.how))
+        end
+        return not CS:AnyFilter()
+    end)
     Browser.filterButton = filterButton
 
     searchBox = CreateFrame("EditBox", nil, list, "SearchBoxTemplate")
@@ -1778,7 +1876,10 @@ local function Build()
     searchBox:HookScript("OnTextChanged", function(self, userInput)
         -- the clear button empties the box without user input: back to the start page and your reagents
         if not userInput then
-            if self:GetText() == "" and currentQuery ~= "" then Browser:Show("", true) end
+            -- the compendium empties the box itself, maybe a frame later: that is no clearing by the player
+            if self:GetText() == "" and currentQuery ~= "" and not currentQuery:match("^reagents:") then
+                Browser:Show("", true)
+            end
             return
         end
         if pending then pending:Cancel() end
@@ -1916,6 +2017,7 @@ end
 
 -- Favorites, tracked recipes and what they still need, then the reagents this character carries; the bank's own
 -- section says where they are
+
 local function WelcomeView()
     SetHeading(nil, "Look up an item or recipe", ("%d recipes across every profession"):format(CS:CountRecipes()))
     local list, favorites = {}, {}
@@ -1932,7 +2034,201 @@ local function WelcomeView()
     ReagentSection(list, "Reagents in your bags", bags)
     ReagentSection(list, "Reagents in your bank", bank)
     if #list == 0 then
-        return nil, CS:AnyFilter() and FILTERED or "Your favorites, tracked recipes and the reagents you carry show up here."
+        return list, CS:AnyFilter() and FILTERED or "Your favorites, tracked recipes and the reagents you carry show up here."
+    end
+    return list
+end
+
+-- The zones the compendium can show: everywhere, where you are, then each zone a reagent comes from
+function ZoneMenuItems(_, root)
+    local index, done = CS:ReagentIndex()
+    root:SetScrollMode(400)
+    root:CreateButton("All zones", function() Browser:Show("reagents:") end)
+    local here = GetRealZoneText()
+    if here and here ~= "" then
+        root:CreateButton(("This zone: %s"):format(here), function() Browser:Show("reagents:here") end)
+    end
+    root:CreateDivider()
+    if not index then root:CreateTitle(("Finding zones... %d%%"):format(done * 100)) end
+    for _, zone in ipairs(index and index.zones or {}) do
+        root:CreateButton(zone, function() Browser:Show("reagents:" .. zone) end)
+    end
+end
+
+-- An open zone menu follows the index as it is built, then lists the zones once it is done
+CS.OnIndexProgress = function()
+    if not (f and f:IsShown()) then return end
+    scrollBox:ForEachFrame(function(row)
+        if row.ZoneButton and row.ZoneButton:IsShown() and row.ZoneButton:IsMenuOpen() then row.ZoneButton:GenerateMenu() end
+    end)
+end
+
+-- How a reagent comes from a zone, the first two ways and a count of the rest
+local function Ways(how)
+    local ways = {}
+    for way in pairs(how) do ways[#ways + 1] = way end
+    table.sort(ways)
+    if #ways <= 2 then return table.concat(ways, ", ") end
+    return ways[1] .. ", " .. ways[2] .. GREY .. " +" .. (#ways - 2) .. "|r"
+end
+
+-- The compendium's own filters: reagents of your professions, ones they can get, and the ways to get them
+CS.COMPENDIUM_WAYS = { "Herbalism", "Mining", "Skinning", "Cultivation", "Fishing", "Drops", "Vendors", "Chests" }
+
+local function CompendiumFilters()
+    return CS.data.settings.cmpFilters or {}
+end
+
+-- The ways unticked; Cultivation only for tauren, the only ones the menu offers it to
+local function HiddenWays(cf)
+    local how = cf.how or {}
+    if not (how.Cultivation and not CanCultivate()) then return how end
+    local out = {}
+    for w in pairs(how) do if w ~= "Cultivation" then out[w] = true end end
+    return out
+end
+
+local function AnyCompendiumFilter()
+    local c = CompendiumFilters()
+    return (c.mine or c.gather or next(HiddenWays(c))) and true or false
+end
+
+local function MyGathering()
+    local me, out = CS.CharKey(), {}
+    for _, p in ipairs({ "Herbalism", "Mining", "Skinning", "Fishing" }) do
+        if CS:SkillOf(me, p) then out[p] = true end
+    end
+    if select(2, UnitRace("player")) == "Tauren" then out.Cultivation = true end
+    if CS:SkillOf(me, "Enchanting") then out.Disenchanting = true end
+    return out
+end
+
+-- Each kind's rows, kept until a filter, the counts, names or the index change: expanding a kind redraws the list
+-- and must not look up 500 reagents' recipes again
+local cmpVersion, cmpCache = 0, nil
+function Browser:CompendiumChanged()
+    cmpVersion = cmpVersion + 1
+end
+
+local function CompendiumRows(zone, index)
+    local key = (zone or "") .. "|" .. cmpVersion .. "|" .. (index and "i" or "")
+    -- recipes shown, proofs shared and skill ranks change the rows too; a skill scan replaces the ranks table
+    local vis, shared = CS.visVersion or 0, CS.sourceVersion and CS.sourceVersion.shared or 0
+    local ranks = CS.data.skills[CS.CharKey()]
+    local c = cmpCache
+    if c and c.key == key and c.index == index and c.vis == vis and c.shared == shared and c.ranks == ranks then
+        return c.sections
+    end
+    local cf = CompendiumFilters()
+    local hidden, gather = HiddenWays(cf), cf.gather and MyGathering()
+    local skills, sections = ranks or {}, {}
+    local source = zone and index.byZone[zone]
+    if not zone then
+        source = {}
+        for itemID in pairs(CS.usedIn) do source[itemID] = true end
+    end
+    for itemID, how in pairs(source or {}) do
+        local uses = CS:GetUses(itemID)
+        if uses and cf.mine then
+            local kept = {}
+            for _, id in ipairs(uses) do
+                if skills[CS.recipes[id].p] then kept[#kept + 1] = id end
+            end
+            uses = #kept > 0 and kept or nil
+        end
+        -- the ways to get it: in this zone, or anywhere once the index knows
+        local ways = zone and how or (index and index.allWays[itemID])
+        if uses and ways and (next(hidden) or gather) then
+            local shown, mine = false, not gather or (gather.Disenchanting and CS.DISENCHANTED[itemID]) or false
+            for way in pairs(ways) do
+                if not hidden[way] then shown = true end
+                if gather and gather[way] then mine = true end
+            end
+            -- one with no way listed, crafted only, stays: unticking a way never says anything about it
+            if (next(hidden) and not shown and next(ways)) or not mine then uses = nil end
+        end
+        if uses then
+            local kind = CS:ReagentType(itemID)
+            sections[kind] = sections[kind] or {}
+            table.insert(sections[kind], { itemID = itemID, lookup = itemID, how = zone and how, n = #uses })
+        end
+    end
+    cmpCache = { key = key, index = index, vis = vis, shared = shared, ranks = ranks, sections = sections }
+    return sections
+end
+
+-- Names, icons and order only for a section that opens: the headers' counts need none of them, and filters change fast
+local function FillRows(rows)
+    if rows.filled then return rows end
+    rows.filled = true
+    for _, row in ipairs(rows) do
+        row.icon, row.left = C_Item.GetItemIconByID(row.itemID), CS:ItemName(row.itemID) or ("item " .. row.itemID)
+        row.right = row.how and Ways(row.how) or (row.n .. " recipe" .. (row.n == 1 and "" or "s"))
+        row.how, row.n = nil, nil
+    end
+    table.sort(rows, function(a, b) return a.left < b.left end)
+    return rows
+end
+
+-- Names that arrived go into the kept rows, which are sorted again: true when an open section holds one. Rebuilding
+-- instead asked every reagent's name again, and the answers rebuilt it again, twice a second
+local function RenameCompendium(arrived)
+    if not cmpCache then return false end
+    local open = false
+    for kind, rows in pairs(cmpCache.sections) do
+        local touched = false
+        if not rows.filled then rows = {} end
+        for _, row in ipairs(rows) do
+            local name = arrived[row.itemID] and CS:ItemName(row.itemID, true)
+            if name and name ~= row.left then row.left, touched = name, true end
+        end
+        if touched then
+            table.sort(rows, function(a, b) return a.left < b.left end)
+            if not IsCollapsed("reagents:" .. CS.REAGENT_TYPES[kind][2]) then open = true end
+        end
+    end
+    return open
+end
+
+-- The reagent compendium: every reagent the shown recipes use, by kind, everywhere or from one zone ("here" follows
+-- the player). Everywhere lists at once; a zone waits for the index, built a little each frame the first time.
+local function CompendiumView(zone)
+    compendium = true
+    -- a redraw or Back keeps the picked reagent on the right; a new visit starts without one
+    if not (renderKeep or restoring) then cmpItem = nil end
+    if cmpItem then currentItem, itemPage = cmpItem, true end
+    -- the player is looking at it: the index may take a bigger share of each frame
+    CS.indexHurry = true
+    if zone == "here" then zone = GetRealZoneText() end
+    if zone == "" then zone = nil end
+    local index, done = CS:ReagentIndex(function()
+        Browser:CompendiumChanged()
+        if f and f:IsShown() and currentQuery:match("^reagents:") then Render(true) end
+    end)
+    -- one zone under several spellings ("Atal'Hakkar", "Atal'hakkar") is shown under the one the index keeps
+    if zone and index then zone = index.lookup[zone:lower()] or zone end
+    SetHeading("Interface\\Icons\\INV_Misc_Book_09", "Reagent compendium",
+        zone and ("Reagents from %s"):format(zone) or "Every reagent your recipes use")
+    local list = { { zoneMenu = true, zoneText = zone or "All zones" }, { spacer = true } }
+    if zone and not index then
+        list[3] = { left = GREY .. ("Finding where each reagent comes from... %d%%|r"):format(done * 100) }
+        return list
+    end
+    local sections = CompendiumRows(zone, index)
+    for kind, t in ipairs(CS.REAGENT_TYPES) do
+        local rows = sections[kind]
+        if rows then
+            local key = "reagents:" .. t[2]
+            list[#list + 1] = { header = true, key = key, text = t[2] .. "  " .. GREY .. #rows .. "|r" }
+            if not IsCollapsed(key) then
+                for _, row in ipairs(FillRows(rows)) do list[#list + 1] = row end
+                list[#list + 1] = { spacer = true }
+            end
+        end
+    end
+    if #list == 2 then
+        list[3] = { left = GREY .. (AnyCompendiumFilter() and "No reagent matches the filters."
+            or "No reagent your recipes use comes from this zone.") .. "|r" }
     end
     return list
 end
@@ -2106,11 +2402,14 @@ local function MadeView(itemID)
 end
 
 local function BuildView(query)
-    currentItem, madeView, picking, homeKeep = nil, false, false, false
+    currentItem, madeView, picking, homeKeep, compendium = nil, false, false, false, false
+    CS.indexHurry = false
     -- only the item view shows the item page, and it reads whether the page was up
     wasPage, itemPage = itemPage, false
     wipe(viewRecipes)
     if query == "" then return WelcomeView() end
+    local zone = query:match("^reagents:(.*)$")
+    if zone then return CompendiumView(zone) end
     local made = tonumber(query:match("^made:(%d+)$"))
     if made then return MadeView(made) end
     local itemID = CS.ItemIDFromText(query)
@@ -2231,13 +2530,19 @@ end
 
 -- show the item's name rather than item:123 or a raw link
 local function SearchText(query)
+    if query:match("^reagents:") then return searchBox:SetText("") end
     local itemID = CS.ItemIDFromText(query) or tonumber(query:match("^made:(%d+)$"))
     searchBox:SetText(itemID and CS:ItemName(itemID) or query)
 end
 
 -- fromTyping: the search box already holds the text, so don't overwrite it mid-edit
 function Browser:Show(query, fromTyping)
-    if not f then Build() end
+    if not f then
+        Build()
+        -- the compendium's zone index starts with the window, in small slices, so it is ready when wanted
+        f:HookScript("OnHide", function() CS.indexHurry = false end)
+        CS:ReagentIndex()
+    end
     f:Show()
     currentQuery = strtrim(query or "")
     Remember(currentQuery, fromTyping == true)
@@ -2253,6 +2558,10 @@ function Browser:PageName(step)
     local q = e.query
     local made = tonumber(q:match("^made:(%d+)$"))
     local itemID = made or CS.ItemIDFromText(q)
+    local zone = q:match("^reagents:(.*)$")
+    if zone then
+        return zone == "" and "The reagent compendium" or zone == "here" and "Reagents from this zone" or ("Reagents from " .. zone)
+    end
     local name = q == "" and "The start page"
         or made and ("Recipes that make " .. (CS:ItemName(made) or e.title or "an item"))
         or itemID and (CS:ItemName(itemID) or e.title or "An item")
@@ -2284,6 +2593,11 @@ end
 -- A name that arrived goes only where the window showed its id: list rows and the heading get it in place, and the
 -- right pane draws again, as it holds names inside sentences. The list is never searched again for it.
 local function Relabel(arrived)
+    local reordered = RenameCompendium(arrived)
+    if compendium then
+        if reordered then Render(true) end
+        return
+    end
     scrollBox:ForEachFrame(function(row)
         local id = row.itemID
         local data = id and arrived[id] and row.GetElementData and row:GetElementData()
@@ -2302,7 +2616,7 @@ end
 -- Names of uncached items arrive in bursts and are placed together. An item the server has no data for answers
 -- every time it is asked, and some answer yet stay nameless: each item counts once a session.
 local redrawSoon, arrivedNames, placed = nil, {}, {}
-function Browser:GET_ITEM_INFO_RECEIVED(_, itemID, success)
+function Browser:ItemDataArrived(_, itemID, success)
     if CS.IsSecret(itemID, success) or success == false or not CS.missingNames[itemID] or placed[itemID] then return end
     CS.missingNames[itemID] = nil
     placed[itemID], arrivedNames[itemID] = true, true
@@ -2334,13 +2648,15 @@ function Browser:TOOLTIP_DATA_UPDATE(_, dataInstanceID)
     end
 end
 
--- Skill ranks or tracked recipes: redraw where the reader is
+-- Tracked recipes: redraw where the reader is; the compendium shows none
 function Browser:ItemsChanged()
-    if f and f:IsShown() then Render(true) end
+    if f and f:IsShown() and not compendium then Render(true) end
 end
 
 -- Drop and gathering counts show only in the detail pane, so the list stays as it is
 function Browser:CountsChanged()
+    -- the compendium's rows change only with its index, which a later look rebuilds
+    CS:CompendiumStale()
     if f and f:IsShown() then ShowDetail(true) end
 end
 
@@ -2348,6 +2664,11 @@ end
 -- sorts craftable recipes first and the materials filter reads the bags; else the pane when its recipe does
 function Browser:BagsChanged(_, changed)
     if not (f and f:IsShown()) then return end
+    -- the compendium's list reads no bags; its picked reagent's page does
+    if compendium then
+        if itemPage and currentItem and (not changed or changed[currentItem]) then ShowDetail(true) end
+        return
+    end
     if not changed or currentQuery == "" then return Render(true) end
     local list, pane = false, false
     for itemID in pairs(changed) do
@@ -2366,6 +2687,8 @@ end
 
 -- A profession was hidden or shown in the settings
 function Browser:FilterChanged()
+    CS:VisibilityChanged()
+    Browser:CompendiumChanged()
     if f and f:IsShown() then Render(true) end
 end
 
@@ -2407,7 +2730,9 @@ function Browser:OnEnable()
     self:RegisterEvent("TRACKED_RECIPE_UPDATE", "ItemsChanged")
     -- loot and shared counts come in bursts; one redraw every few seconds at most
     self:RegisterBucketMessage("CRAFTSEEKER_COUNTS", 3, "CountsChanged")
-    self:RegisterEvent("GET_ITEM_INFO_RECEIVED")
+    -- our requests answer with ITEM_DATA_LOAD_RESULT (Blizzard's ItemEventListener waits on it); other lookups with this
+    self:RegisterEvent("GET_ITEM_INFO_RECEIVED", "ItemDataArrived")
+    self:RegisterEvent("ITEM_DATA_LOAD_RESULT", "ItemDataArrived")
     self:RegisterEvent("TOOLTIP_DATA_UPDATE")
     -- Alt+Click any item (bags, bank, loot...) to look it up; Shift+Click drops it into a focused search box
     hooksecurefunc("HandleModifiedItemClick", function(link)

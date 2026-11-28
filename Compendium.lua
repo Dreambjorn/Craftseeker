@@ -1,0 +1,232 @@
+-- Craftseeker: the reagent compendium's index, which zones each reagent comes from and how
+local _, CS = ...
+
+-- Compendium sections, alphabetical with Other last: { trade goods subclass or nil, title, item IDs placed there by hand }
+CS.REAGENT_TYPES = {
+    -- each "Blueprint:" camp station recipe (Master Forge, Loom...) needs one of these boss drops
+    { nil, "Camping items", { 273125, 273127, 273128, 273129, 273130, 273131 } },
+    { nil, "Class reagents" },
+    { 5, "Cloth" },
+    { 8, "Cooking ingredients", { 2678, 2692, 3713, 5051, 6358, 6359, 6522, 13422, 13755, 13890, 13893, 17194,
+        251524 } },
+    { nil, "Crafted items" },
+    { 10, "Elemental", { 11382, 17010, 17011 } },
+    { 12, "Enchanting materials" },
+    { nil, "Fangs, claws and glands", { 1288, 1475, 4402, 5635, 5637, 8146, 18512, 19441, 255645 } },
+    { nil, "Food and drink", { 9260 } },
+    { 9, "Herbs", { 11040, 252948 } },
+    { 6, "Leather and hides", { 4096, 4589, 7072 } },
+    { 7, "Ore, stone and gems", { 774, 818, 1206, 1210, 1529, 1705, 3864, 4611, 5498, 5500, 7909, 7910, 7971, 11184,
+        11185, 11186, 11188, 11754, 12361, 12363, 12364, 12799, 12800, 13926, 19774, 248819, 248820 } },
+    { 1, "Parts" },
+    { 11, "Trade goods" },
+    { nil, "Trade supplies", { 2324, 2325, 2604, 2605, 2880, 3371, 3372, 3466, 4340, 4341, 4342, 4470, 6260, 6261,
+        6370, 6371, 6530, 8925, 9210, 9262, 10290, 10648, 11291, 13423, 18240, 18256, 18567, 249409, 249410, 249430,
+        249431, 272941 } },
+    { nil, "Other" },
+}
+local TYPE_OF, PLACED, SECTION = {}, {}, {}
+for i, t in ipairs(CS.REAGENT_TYPES) do
+    if t[1] then TYPE_OF[t[1]] = i end
+    for _, id in ipairs(t[3] or {}) do PLACED[id] = i end
+    SECTION[t[2]] = i
+end
+
+-- What disenchanting gives: { quality, lowest item level, highest (99 = and up), true when only now and then }.
+-- Item level tiers are Forever's ItemDisenchantLoot; which material each tier gives is the classic loot table
+CS.DISENCHANT_RULES = {
+    [10938] = { { 2, 5, 15 } }, [10939] = { { 2, 16, 20 } }, [10940] = { { 2, 5, 25 } },
+    [10978] = { { 3, 21, 25 }, { 2, 16, 25, true } }, [10998] = { { 2, 21, 25 } }, [11082] = { { 2, 26, 30 } },
+    [11083] = { { 2, 26, 35 } }, [11084] = { { 3, 26, 30 }, { 2, 26, 30, true } }, [11134] = { { 2, 31, 35 } },
+    [11135] = { { 2, 36, 40 } }, [11137] = { { 2, 36, 45 } }, [11138] = { { 3, 31, 35 }, { 2, 31, 35, true } },
+    [11139] = { { 3, 36, 40 }, { 2, 36, 40, true } }, [11174] = { { 2, 41, 45 } }, [11175] = { { 2, 46, 50 } },
+    [11176] = { { 2, 46, 55 } }, [11177] = { { 3, 41, 45 }, { 4, 40, 45 }, { 2, 41, 45, true } },
+    [11178] = { { 3, 46, 50 }, { 4, 46, 50 }, { 2, 46, 50, true } },
+    [14343] = { { 3, 51, 55 }, { 4, 51, 55 }, { 2, 51, 55, true } }, [14344] = { { 3, 56, 99 }, { 2, 56, 99, true } },
+    [16202] = { { 2, 51, 55 } }, [16203] = { { 2, 56, 99 } }, [16204] = { { 2, 56, 99 } }, [20725] = { { 4, 56, 99 } },
+}
+CS.DISENCHANTED = CS.DISENCHANT_RULES
+
+-- The compendium section an item goes in: placed by hand, else from its class, which the client always has
+function CS:ReagentType(itemID)
+    if PLACED[itemID] then return PLACED[itemID] end
+    local _, _, _, _, _, classID, subclassID = C_Item.GetItemInfoInstant(itemID)
+    if classID == 7 and TYPE_OF[subclassID] then return TYPE_OF[subclassID] end
+    -- made by a recipe: potions, bombs and gear other recipes use
+    if self.madeBy[itemID] then return SECTION["Crafted items"] end
+    if classID == 0 and subclassID == 5 then return SECTION["Food and drink"] end
+    -- class 5 is reagents (Ankh); 15/1 is the misc reagents class spells and poisons use
+    if classID == 5 or (classID == 15 and subclassID == 1) then return SECTION["Class reagents"] end
+    return SECTION.Other
+end
+
+local MAX_DROPPERS = 300   -- creatures read per item: cloth drops from thousands, and their zones repeat
+local BUDGET_MS, HURRY_MS = 3, 12 -- index work per frame; more while the player waits on it
+local PROGRESS_EVERY = 0.5 -- seconds between progress calls
+local REBUILD_AFTER = 300  -- seconds a finished index serves before new counts may rebuild it
+
+local index, building, builtAt, stale = nil, nil, -REBUILD_AFTER, false
+
+-- Sources spell some zones differently ("Atal'Hakkar", "Atal'hakkar"): the first spelling met stands for all
+local spelling = {}
+
+local function Note(ways, zones, how)
+    for _, zone in ipairs(zones or {}) do
+        if zone and zone ~= "" then
+            local key = zone:lower()
+            zone = spelling[key] or zone
+            spelling[key] = zone
+            ways[zone] = ways[zone] or {}
+            ways[zone][how] = true
+        end
+    end
+end
+
+local function Merge(a, b)
+    local out, has = {}, {}
+    for _, list in ipairs({ a or {}, b or {} }) do
+        for _, z in ipairs(list) do
+            if not has[z] then out[#out + 1], has[z] = z, true end
+        end
+    end
+    return out
+end
+
+-- The index is built inside a coroutine that pauses whenever a frame's share of time is used, even mid-item
+local sliceStart = 0
+local function Pause()
+    if debugprofilestop() - sliceStart > (CS.indexHurry and HURRY_MS or BUDGET_MS) then coroutine.yield() end
+end
+
+-- Many reagents share droppers (humanoids drop all the cloth) and nodes: each one's zones are read once a build
+local npcZones, nodeZones = {}, {}
+
+local function NpcZones(npc)
+    local hit = npcZones[npc]
+    if hit then return hit end
+    local zones = CS:GetPlaces(npc)
+    if #zones == 0 then zones = CS:NpcZones(npc) or {} end
+    hit = Merge(CS:SeenNpc(npc).zones, zones)
+    npcZones[npc] = hit
+    return hit
+end
+
+local function NodeZones(id)
+    local hit = nodeZones[id]
+    if hit then return hit end
+    local _, qzones = CS:ObjectInfo(id)
+    hit = Merge(CS:SeenObjectZones(id), Merge(CS:NodeZones(id), qzones))
+    nodeZones[id] = hit
+    return hit
+end
+
+-- Every zone an item comes from, and how: { [zone] = { [way] = true } }; ways are professions, "Drops", "Fishing",
+-- "Vendors" and "Chests"
+local function ItemWays(itemID)
+    local ways, tauren = {}, select(2, UnitRace("player")) == "Tauren"
+    for _, g in ipairs(CS:GetGatherRates(itemID) or {}) do
+        if g.kind == "k" then
+            Note(ways, NpcZones(g.id), g.p or "Skinning")
+        elseif g.kind == "g" and (g.p ~= "Cultivation" or tauren) then
+            Note(ways, NodeZones(g.id), g.p == "Chest" and "Chests" or g.p or "Chests")
+        end
+        Pause()
+    end
+    local ids = CS:ItemSourceIds(itemID)
+    for _, id in ipairs(ids.objects) do
+        local how = CS:NodeProf(id)
+        if how ~= "Cultivation" or tauren then Note(ways, NodeZones(id), how or "Chests") end
+        Pause()
+    end
+    local npcs, listed = {}, {}
+    for _, r in ipairs(CS:GetDropRates(itemID) or {}) do
+        npcs[#npcs + 1], listed[r.npc] = r.npc, true
+    end
+    for _, npc in ipairs(ids.drops) do
+        if #npcs >= MAX_DROPPERS then break end
+        if not listed[npc] then npcs[#npcs + 1], listed[npc] = npc, true end
+    end
+    for _, npc in ipairs(npcs) do
+        Note(ways, NpcZones(npc), "Drops")
+        Pause()
+    end
+    for _, z in ipairs(CS:FishZones(itemID)) do Note(ways, { z.zone }, "Fishing") end
+    for _, npc in ipairs(ids.vendors) do
+        Note(ways, NpcZones(npc), "Vendors")
+        Pause()
+    end
+    for _, v in ipairs(CS:GetVendors(itemID) or {}) do Note(ways, { v.zone }, "Vendors") end
+    for npc in pairs((CS:SeenPrices(itemID))) do Note(ways, NpcZones(npc), "Vendors") end
+    return ways
+end
+
+-- New counts may add zones; the next look after a while rebuilds
+function CS:CompendiumStale()
+    stale = true
+end
+
+-- The index: { byZone = { [zone] = { [itemID] = { [way] = true } } }, zones = { sorted }, ways = { [itemID] = ... },
+-- lookup = { [lower-case zone] = zone }, allWays = { [itemID] = { [way] = true } } },
+-- or nil and the share done (0 to 1) while it is still being built a little each frame; done() runs once it is ready
+function CS:ReagentIndex(done)
+    if index and not (stale and GetTime() - builtAt > REBUILD_AFTER) then return index end
+    if building then
+        building.done = done or building.done
+        return nil, building.at / math.max(#building.items, 1)
+    end
+    local items = {}
+    for itemID in pairs(self.usedIn) do
+        if self:GetUses(itemID) then items[#items + 1] = itemID end
+    end
+    building = { items = items, at = 0, ways = {}, done = done }
+    npcZones, nodeZones = {}, {}
+    local job, lastProgress = building, 0
+    local work = coroutine.create(function()
+        for i, itemID in ipairs(items) do
+            job.ways[itemID] = ItemWays(itemID)
+            job.at = i
+            Pause()
+        end
+    end)
+    local ticker
+    -- profiled by name, so its slices show in /cs profiler instead of as unexplained frame time
+    ticker = C_Timer.NewTicker(0, CS.Profile("Compendium index", function()
+        sliceStart = debugprofilestop()
+        local ok, err = coroutine.resume(work)
+        if not ok then
+            ticker:Cancel()
+            building = nil
+            geterrorhandler()(err)
+            return
+        end
+        if coroutine.status(work) ~= "dead" then
+            if CS.OnIndexProgress and GetTime() - lastProgress > PROGRESS_EVERY then
+                lastProgress = GetTime()
+                CS.OnIndexProgress()
+            end
+            return
+        end
+        ticker:Cancel()
+        npcZones, nodeZones = {}, {}
+        local byZone, zones, lookup, allWays = {}, {}, {}, {}
+        for itemID, ways in pairs(job.ways) do
+            allWays[itemID] = {}
+            for zone, how in pairs(ways) do
+                if not byZone[zone] then
+                    byZone[zone] = {}
+                    zones[#zones + 1] = zone
+                    lookup[zone:lower()] = zone
+                end
+                byZone[zone][itemID] = how
+                for way in pairs(how) do allWays[itemID][way] = true end
+            end
+        end
+        table.sort(zones)
+        index, builtAt, stale = { byZone = byZone, zones = zones, ways = job.ways, lookup = lookup, allWays = allWays },
+            GetTime(), false
+        building = nil
+        if job.done then job.done() end
+        if CS.OnIndexProgress then CS.OnIndexProgress() end
+    end))
+    return nil, 0
+end

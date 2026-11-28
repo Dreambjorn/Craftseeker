@@ -21,6 +21,7 @@ Scanner.lua
 Recorder.lua
 Comms.lua
 Inventory.lua
+Compendium.lua
 Share.lua
 Listener.lua
 Browser.lua
