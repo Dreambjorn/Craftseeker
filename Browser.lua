@@ -819,7 +819,8 @@ local function AddObjects(itemID, qs, heading, key, rates)
     for _, e in ipairs(list) do
         if e.kind == "c" then
             CS:LoadItem(e.id)
-            e.name = CS:ItemName(e.id) or ("Item " .. e.id)
+            -- a recorded container keeps the name it was looted under, until the client has the item
+            e.name = CS:ItemName(e.id) or e.n or ("Item " .. e.id)
         else
             if not e.name then
                 local qname, qzones, qpin = CS:ObjectInfo(e.id)

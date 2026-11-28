@@ -781,11 +781,17 @@ function CS:LoadItem(itemID)
 end
 
 -- quiet: a search reading names, which marks nothing for a redraw
+-- The name built in for an item the client hasn't cached yet: reagents and recipe items, or the containers and devices
+-- they come from
+local function Baked(self, itemID)
+    return self.BUILTIN_ITEMS and self.BUILTIN_ITEMS[itemID] or self.BUILTIN_SOURCE_ITEMS and self.BUILTIN_SOURCE_ITEMS[itemID]
+end
+
 function CS:ItemName(itemID, quiet)
     local name = C_Item.GetItemNameByID(itemID)
     if name then return name end
     if not quiet then self.missingNames[itemID] = true end
-    local baked = self.BUILTIN_ITEMS and self.BUILTIN_ITEMS[itemID]
+    local baked = Baked(self, itemID)
     return baked and baked[1]
 end
 
@@ -801,7 +807,7 @@ end
 
 -- Built-in quality first: the client's answer arrives late for uncached items
 function CS:ItemQuality(itemID)
-    local baked = self.BUILTIN_ITEMS and self.BUILTIN_ITEMS[itemID]
+    local baked = Baked(self, itemID)
     return (baked and baked[2]) or C_Item.GetItemQualityByID(itemID)
 end
 

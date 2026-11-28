@@ -10302,6 +10302,24 @@ CS.BUILTIN_DEVICES = {
 [16203]={16202,20039,"",0,16202,2,1},
 [17202]={17716,21935,"Engineering",190,159,1,0},
 }
+-- Containers and devices reagents come from: [itemID] = { name, quality }
+CS.BUILTIN_SOURCE_ITEMS = {
+[5523]={"Small Barnacled Clam",1},
+[5524]={"Thick-shelled Clam",1},
+[7973]={"Big-mouth Clam",1},
+[11024]={"Evergreen Herb Casing",1},
+[11422]={"Goblin Engineer's Renewal Gift",1},
+[11423]={"Gnome Engineer's Renewal Gift",1},
+[17726]={"Smokywood Pastures Special Gift",1},
+[20469]={"Decoded True Believer Clippings",1},
+[20708]={"Tightly Sealed Trunk",1},
+[21113]={"Watertight Trunk",1},
+[21150]={"Iron Bound Trunk",1},
+[21164]={"Bloated Rockscale Cod",2},
+[21228]={"Mithril Bound Trunk",1},
+[271994]={"Undermine Satchel",1},
+[282285]={"Clearcutter Key",1},
+}
 -- Zones reagents are fished in, from AllTheThings (MIT): [itemID] = { uiMap, ... }
 CS.BUILTIN_FISH = {
 [4603]={1446,1435,1425},
