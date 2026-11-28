@@ -1872,6 +1872,8 @@ local function Build()
     -- the profession window's Filter menu; its red reset button shows while any filter is on
     local filterButton = CreateFrame("DropdownButton", nil, list, "WowStyle1FilterDropdownTemplate")
     filterButton:SetPoint("TOPRIGHT", -8, -9)
+    -- the reset button sits on the button's top-right corner, over the list border's top edge
+    filterButton.ResetButton:SetFrameLevel(listBorder:GetFrameLevel() + 5)
     -- Sources and Slots work like the profession window's: everything ticked, untick to hide
     local function Submenu(root, title, key, entries)
         local sub = root:CreateButton(title)
