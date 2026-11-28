@@ -591,6 +591,38 @@ function CS:GetTrainers(recipeID)
     return SeenNpcs(self.BUILTIN_TRAINERS and self.BUILTIN_TRAINERS[recipeID], 5)
 end
 
+-- For a trainer recipe no one saw taught: the profession's trainers seen teaching recipes of its skill or higher.
+-- Built once: [profession] = { [npc] = { highest skill taught, row offset in a recipe's list, that list } }
+local teachers
+function CS:LikelyTrainers(recipeID)
+    local rec, info = self.recipes[recipeID], self:GetLearnInfo(recipeID)
+    if not (rec and rec.p and info) then return nil end
+    if not teachers then
+        teachers = {}
+        for id, list in pairs(self.BUILTIN_TRAINERS or {}) do
+            local r, li = self.recipes[id], self:GetLearnInfo(id)
+            if r and r.p and li then
+                local byNpc = teachers[r.p] or {}
+                teachers[r.p] = byNpc
+                for i = 1, #list, 5 do
+                    local t = byNpc[list[i]]
+                    if not t or li.skill > t[1] then byNpc[list[i]] = { li.skill, i, list } end
+                end
+            end
+        end
+    end
+    local flat = {}
+    for _, t in pairs(teachers[rec.p] or {}) do
+        if t[1] >= info.skill then
+            local l, i = t[3], t[2]
+            -- the price differs per recipe, so none is shown
+            for k = 0, 3 do flat[#flat + 1] = l[i + k] end
+            flat[#flat + 1] = 0
+        end
+    end
+    return SeenNpcs(flat, 5)
+end
+
 -- Creatures whose blanks we fill: drop sources, our own loot of counted items, built-in vendors and trainers
 function CS:IsSourceNpc(npc)
     if not self.sourceNpcs then

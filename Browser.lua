@@ -1285,11 +1285,18 @@ local function AddQuests(recipeID, qs, teach)
     return true
 end
 
-local function AddTrainers(recipeID)
-    local list = CS:GetTrainers(recipeID)
+-- likely: no one saw this recipe taught, so the profession's trainers who teach its level stand in, said so
+local function AddTrainers(recipeID, likely)
+    local list = likely and CS:LikelyTrainers(recipeID) or not likely and CS:GetTrainers(recipeID)
     if not list then return false end
     table.sort(list, function(a, b) return (a.zone or "~") < (b.zone or "~") end)
-    AddHeading(("Taught by %d trainer%s"):format(#list, #list == 1 and "" or "s"), "trainer")
+    if likely then
+        AddHeading(("Likely taught by %d %s trainer%s"):format(#list, CS.recipes[recipeID].p, #list == 1 and "" or "s"),
+            "trainer")
+        AddText(GREY .. "Not seen taught yet; these teach recipes of this level or higher.|r")
+    else
+        AddHeading(("Taught by %d trainer%s"):format(#list, #list == 1 and "" or "s"), "trainer")
+    end
     local rows = {}
     for _, t in ipairs(list) do
         local seen = { zones = t.zone and { t.zone } or {}, pin = t.pin }
@@ -1403,6 +1410,7 @@ local function AddLearn(recipeID, rec)
         shown = true
     elseif how:find("t") then
         AddText((poisons and "Taught by Rogue trainers" or "Trainer") .. (info.cost > 0 and ("  " .. Money(info.cost)) or ""))
+        AddTrainers(recipeID, true)
         shown = true
     end
     if info.teach > 0 and AddVendors(info.teach, qs) then
