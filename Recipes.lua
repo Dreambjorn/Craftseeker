@@ -787,9 +787,14 @@ local function Baked(self, itemID)
     return self.BUILTIN_ITEMS and self.BUILTIN_ITEMS[itemID] or self.BUILTIN_SOURCE_ITEMS and self.BUILTIN_SOURCE_ITEMS[itemID]
 end
 
+-- A cached item's name never changes in a session; searches and list sorts ask for thousands
+local nameCache = {}
 function CS:ItemName(itemID, quiet)
-    local name = C_Item.GetItemNameByID(itemID)
-    if name then return name end
+    local name = nameCache[itemID] or C_Item.GetItemNameByID(itemID)
+    if name then
+        nameCache[itemID] = name
+        return name
+    end
     if not quiet then self.missingNames[itemID] = true end
     local baked = Baked(self, itemID)
     return baked and baked[1]
