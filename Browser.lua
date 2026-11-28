@@ -1424,7 +1424,7 @@ local function AddLearn(recipeID, rec)
     end
     if info.teach > 0 and CS.BUILTIN_AH and CS.BUILTIN_AH[info.teach] then
         AddHeading("Bought from the auction house", "buy")
-        AddText(GREY .. "Seen for sale on WoW: Forever's auction house, which either faction can buy from.|r")
+        AddText("Seen for sale there. Either faction can buy it.")
         shown = true
     end
     if info.teach > 0 and AddVendors(info.teach, qs) then
@@ -1669,6 +1669,11 @@ local function AddWhereToGet(itemID, makersShown)
         cursor = cursor - 6
         AddRow({ { "|A:cursor_repair_32:18:18|a " .. GOLD .. ("Made by %d recipe%s|r"):format(#makers, #makers == 1 and "" or "s"), DETAIL_W } },
             { "Click to see the recipes that make it" }, nil, function() Browser:Show("made:" .. itemID) end)
+        any = true
+    end
+    if CS.BUILTIN_AH and CS.BUILTIN_AH[itemID] then
+        AddHeading("Bought from the auction house", "buy")
+        AddText("Seen for sale there. Either faction can buy it.")
         any = true
     end
     any = AddVendors(itemID, qs, "Sold by %d vendor%s") or any
