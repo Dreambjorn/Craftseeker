@@ -319,6 +319,9 @@ local content, cursor
 local function ItemSlot(parent)
     local b = CreateFrame("ItemButton", nil, parent)
     b:SetSize(SLOT, SLOT)
+    -- the ItemButton intrinsic sizes its quality border 37 px; stretched to the slot it frames the icon like the bags
+    b.IconBorder:SetAllPoints()
+    b.IconOverlay:SetAllPoints()
     b:SetScript("OnEnter", ShowItemTooltip)
     b:SetScript("OnLeave", GameTooltip_Hide)
     b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
