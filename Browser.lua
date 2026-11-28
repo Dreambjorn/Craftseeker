@@ -33,6 +33,7 @@ local madeView       -- the list shows the recipes that make currentItem, not th
 local compendium     -- the list is the reagent compendium
 local cmpItem        -- the reagent picked in the compendium, shown on the right while the list stays
 local tabSpots = {}  -- [1] Workbench, [2] Compendium: each as it was left, to return to exactly
+local cmpSearch = "" -- the compendium's own search: reagent names it narrows its list to, lower case
 local ZoneMenuItems  -- the compendium's zone menu, defined with the compendium
 local picking        -- search results with recipes in them: one the player picks stays on the right
 local AddSkill
@@ -2047,8 +2048,15 @@ local function Build()
     searchBox:SetPoint("TOPLEFT", 13, -8)
     searchBox:SetPoint("RIGHT", filterButton, "LEFT", -4, 0)
     searchBox.Instructions:SetText("Item or recipe")
+    -- the compendium narrows its own list by reagent name; the Workbench looks items and recipes up
+    local function NarrowCompendium(text)
+        cmpSearch = strtrim(text):lower()
+        Browser:CompendiumChanged()
+        Render(true)
+    end
     searchBox:SetScript("OnEnterPressed", function(self)
         self:ClearFocus()
+        if compendium then return NarrowCompendium(self:GetText()) end
         Browser:Show(self:GetText())
     end)
     -- live search; a short delay keeps each keystroke from rebuilding the list
@@ -2056,8 +2064,11 @@ local function Build()
     searchBox:HookScript("OnTextChanged", function(self, userInput)
         -- the clear button empties the box without user input: back to the start page and your reagents
         if not userInput then
-            -- the compendium empties the box itself, maybe a frame later: that is no clearing by the player
-            if self:GetText() == "" and currentQuery ~= "" and not currentQuery:match("^reagents:") then
+            -- the clear button in the compendium widens its list again; a tab switch fills the box itself
+            -- the query, not the list: a tab switch sets the box before the list is drawn
+            if (currentQuery or ""):match("^reagents:") then
+                if self:GetText() == "" and cmpSearch ~= "" and compendium then NarrowCompendium("") end
+            elseif self:GetText() == "" and currentQuery ~= "" then
                 Browser:Show("", true)
             end
             return
@@ -2066,6 +2077,7 @@ local function Build()
         pending = C_Timer.NewTimer(0.3, function()
             pending = nil
             local text = strtrim(self:GetText())
+            if compendium then return NarrowCompendium(text) end
             if text == "" or #text >= 2 then Browser:Show(text, true) end
         end)
     end)
@@ -2271,7 +2283,7 @@ end
 
 local function AnyCompendiumFilter()
     local c = CompendiumFilters()
-    return (c.mine or c.gather or next(HiddenWays(c))) and true or false
+    return (c.mine or c.gather or next(HiddenWays(c)) or cmpSearch ~= "") and true or false
 end
 
 local function MyGathering()
@@ -2326,6 +2338,9 @@ local function CompendiumRows(zone, index)
     end
     for itemID, how in pairs(source or {}) do
         local uses = CS:GetUses(itemID)
+        if uses and cmpSearch ~= "" and not (CS:ItemName(itemID, true) or ""):lower():find(cmpSearch, 1, true) then
+            uses = nil
+        end
         if uses and cf.mine then
             local kept = {}
             for _, id in ipairs(uses) do
@@ -2684,6 +2699,7 @@ function Render(keepScroll)
     local list, message = BuildView(currentQuery)
     list = list and Trim(list) or {}
     PanelTemplates_SetTab(f, compendium and 2 or 1)
+    searchBox.Instructions:SetText(compendium and "Reagent" or "Item or recipe")
     if not currentItem and not picking and not ((keepScroll or restoring) and homeKeep) then selectedRecipe = nil end
     if keepScroll and SameRows(shownList, list) then
         scrollBox:ForEachFrame(Refresh)
@@ -2743,7 +2759,7 @@ end
 
 -- show the item's name rather than item:123 or a raw link
 local function SearchText(query)
-    if query:match("^reagents:") then return searchBox:SetText("") end
+    if query:match("^reagents:") then return searchBox:SetText(cmpSearch) end
     local itemID = CS.ItemIDFromText(query) or tonumber(query:match("^made:(%d+)$"))
     searchBox:SetText(itemID and CS:ItemName(itemID) or query)
 end
