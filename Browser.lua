@@ -2717,7 +2717,9 @@ local function Remember(query, typed, cmp)
     SaveSpot()
     local h = histories[TabOf(query)]
     local e = h[h.at]
-    if e and ((e.query == query and e.cmp == cmp) or (typed and e.typed)) then
+    -- the same lookup again is one step, unless a recipe was picked there: the item's page again is a new one
+    local same = e and e.query == query and e.cmp == cmp and not (e.recipe and not e.page)
+    if e and (same or (typed and e.typed)) then
         e.query, e.typed = query, typed
         return
     end
