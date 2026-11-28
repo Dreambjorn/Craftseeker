@@ -1609,6 +1609,17 @@ local function HasCreatures(qs, drops, gathers)
     return false
 end
 
+-- This account's own record split into the source tables' columns, so it lines up with them: "Defias Miner
+-- (The Deadmines) (9x)" gives name, zone and count; a vendor's price takes the count's place
+local function SplitSeen(text)
+    local count = text:match("|c%x%x%x%x%x%x%x%x %((%d+x)%)|r$")
+    if count then text = text:gsub("|c%x%x%x%x%x%x%x%x %(%d+x%)|r$", "") end
+    local head, price = text:match("^(.-)  (.+)$")
+    text = head or text
+    local name, place = text:match("^(.-) %(([^()]*)%)$")
+    return name or text, place or "", price or (count and (GREY .. "(" .. count .. ")|r") or "")
+end
+
 local function AddWhereToGet(itemID, makersShown)
     local qs = CS:GetItemSources(itemID)
     local settings = CS.data.settings
@@ -1653,12 +1664,13 @@ local function AddWhereToGet(itemID, makersShown)
     local seen = {}
     for _, l in ipairs(CS:SourceLines(itemID, 50)) do
         if not zone or l[2]:find("(" .. zone .. ")", 1, true) then
-            seen[#seen + 1] = { cells = { l[2], GREY .. l[1] .. "|r" }, tip = { l[2] } }
+            local name, place, count = SplitSeen(l[2])
+            seen[#seen + 1] = { cells = { name, "", place, GREY .. l[1] .. "|r", count }, tip = { l[2] } }
         end
     end
     if #seen > 0 then
         AddHeading("Where you found it", "inspect")
-        AddTable(nil, seen, { nil, "RIGHT" }, "seen")
+        AddTable(nil, seen, SOURCE_COLUMNS, "seen", "sources")
     elseif not any and filtered then
         AddText(GREY .. "No source matches the switches above.|r")
     elseif not any then
