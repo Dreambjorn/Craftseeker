@@ -74,6 +74,21 @@ function CS:OnInitialize()
     self:RegisterChatCommand("craftseeker", "SlashCommand")
 end
 
+-- Containers opened and items disenchanted, by anyone: their names load early, so a page never shows "Item 12345"
+function CS:OnEnable()
+    C_Timer.After(5, function()
+        for _, book in ipairs({ self.data.gather.c, self.data.gather.e }) do
+            for id in pairs(book or {}) do self:LoadItem(id) end
+        end
+        for _, peer in pairs(self.data.shared) do
+            local g = peer.gather or {}
+            for _, book in ipairs({ g.c, g.e }) do
+                for id in pairs(book or {}) do self:LoadItem(id) end
+            end
+        end
+    end)
+end
+
 function CS:SlashCommand(input)
     local msg = strtrim(input or "")
     local cmd = (self:GetArgs(msg, 1) or ""):lower()
