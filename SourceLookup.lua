@@ -49,13 +49,50 @@ local function SpawnPin(spawns)
     end
 end
 
+-- Questie's corrections empty the spawns of 24 herb and ore nodes in the shared QuestieDB, as it never maps them;
+-- the uncorrected base data still holds them
+local function ObjectSpawns(id)
+    local spawns = ObjectDB.Get(id, "spawns")
+    if type(spawns) == "table" and next(spawns) then return spawns end
+    return ObjectDB.GetRaw and ObjectDB.GetRaw(id, "spawns") or spawns
+end
+
 -- QuestieDB's name for a creature, or nil
 function CS:NpcName(npcID)
     if not npcID then return nil end
     return self:HasQuestieDB() and NpcDB.Get(npcID, "name") or (self.BUILTIN_NAMES and self.BUILTIN_NAMES[npcID]) or nil
 end
 
--- A node's or chest's name, zones and map pin, from QuestieDB or the built-in data, or nil
+-- Herb nodes only the tauren Cultivation opens (lock 4522, spell 1312650). Which lock a node has is server data, not
+-- in DB2, so the ids are listed; each was checked on its object page (2026-11-27)
+CS.CULTIVATION_NODES = {}
+for _, range in ipairs({ { 657380, 657380 }, { 657382, 657406 }, { 657408, 657411 }, { 657454, 657468 } }) do
+    for id = range[1], range[2] do CS.CULTIVATION_NODES[id] = true end
+end
+
+local NODE_PROF = { [2] = "Mining", [3] = "Herbalism" }
+
+-- The maps a herb or ore node grows on in Forever, most spots first, or nil when the built-in data lacks it
+function CS:NodeZones(objectID)
+    local z = self.BUILTIN_NODE_ZONES and self.BUILTIN_NODE_ZONES[objectID]
+    if not z then return nil end
+    local out, has = {}, {}
+    for i = 1, #z, 2 do
+        local info = C_Map.GetMapInfo(z[i])
+        if info and info.name and not has[info.name] then out[#out + 1], has[info.name] = info.name, true end
+    end
+    return out
+end
+
+-- The profession that opens a herb or ore node, or nil for anything else
+function CS:NodeProf(objectID)
+    if self.CULTIVATION_NODES[objectID] then return "Cultivation" end
+    return NODE_PROF[self.BUILTIN_NODES and self.BUILTIN_NODES[objectID]]
+end
+
+-- A node's or chest's name, zones and map pin, from QuestieDB or the built-in data, or nil. QuestieDB's are kept: a
+-- node's spawns run to thousands, and decoding them made 90 KB of garbage a look
+local objectInfo = {}
 function CS:ObjectInfo(objectID)
     if not objectID then return nil end
     local name = self:HasQuestieDB() and ObjectDB.Get(objectID, "name")

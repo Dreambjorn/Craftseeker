@@ -270,7 +270,7 @@ function Listener.ParseFD(text)
     if not id or not rev or not k or k < 0 or k > 1000000 or k ~= math.floor(k) then return nil end
     if gather and not prof then
         for _, v in ipairs(f) do
-            if v == "Mining" or v == "Herbalism" or v == "Chest" then prof = v end
+            if v == "Mining" or v == "Herbalism" or v == "Cultivation" or v == "Chest" then prof = v end
         end
     end
     local items = {}

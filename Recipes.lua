@@ -351,7 +351,13 @@ local gatherStamp = 0 -- grows whenever any gathering index is rebuilt
 local gatherFor = {} -- [source] = the version its index was built for
 local builtinGather, builtinSkins, liveSkinItems -- built-in index, most skins per creature, live skins over it
 local measuredGather -- [itemID] = { [key] = built-in entry Craftseeker users measured }, kept apart from the live counts
-local GATHER_PROF = { "Skinning", "Mining", "Herbalism", "Chest" }
+local GATHER_PROF = { "Skinning", "Mining", "Herbalism", "Chest", "Cultivation" }
+
+-- A real profession beats "Chest": older versions saved every herb node as a chest, and one such peer moved the node
+local function Prof(a, b)
+    if a and a ~= "Chest" then return a end
+    return b or a
+end
 
 local function AddGather(index, kind, id, e, own)
     if not e or not e.k or e.k <= 0 then return end
@@ -368,7 +374,7 @@ local function AddGather(index, kind, id, e, own)
             byKey[key] = t
         end
         t.k, t.drops = t.k + e.k, t.drops + drops
-        t.p, t.n = t.p or e.p, t.n or e.n
+        t.p, t.n = Prof(t.p, e.p), t.n or e.n
         if own then t.own = t.own + e.k end
     end
 end
@@ -444,15 +450,20 @@ end
 local function GatherRates(self, itemID)
     BuildGather(self)
     local merged = {}
-    for _, index in ipairs({ sharedGather, dtGather, fdGather, ownGather }) do
+    -- names come in the sender's language: ours wins, then the one most times gathered
+    local nameK = {}
+    for _, index in ipairs({ ownGather, sharedGather, dtGather, fdGather }) do
         for key, t in pairs(index[itemID] or {}) do
             local m = merged[key]
             if not m then
-                m = { kind = t.kind, id = t.id, p = t.p, n = t.n, k = 0, drops = 0, own = 0 }
+                m = { kind = t.kind, id = t.id, k = 0, drops = 0, own = 0 }
                 merged[key] = m
             end
             m.k, m.drops, m.own = m.k + t.k, m.drops + t.drops, m.own + t.own
-            m.p, m.n = m.p or t.p, m.n or t.n
+            m.p = Prof(m.p, t.p)
+            if t.n and (nameK[key] or 0) < (index == ownGather and math.huge or t.k) then
+                m.n, nameK[key] = t.n, index == ownGather and math.huge or t.k
+            end
         end
     end
     -- live counts replace an item's built-in figure only when they hold that item; otherwise it stays
@@ -465,20 +476,22 @@ local function GatherRates(self, itemID)
                 merged[key] = m
             end
             m.k, m.drops = m.k + t.k, m.drops + t.drops
-            m.p, m.n = m.p or t.p, m.n or t.n
+            m.p, m.n = Prof(m.p, t.p), m.n or t.n
         end
     end
     -- built-in figures Craftseeker users measured already hold their windows: the bigger of them and the live counts
     for key, b in pairs(measuredGather[itemID] or {}) do
         local m = merged[key]
         if not m or m.k < b.k then
-            merged[key] = { kind = b.kind, id = b.id, p = b.p or (m and m.p), n = b.n or (m and m.n), k = b.k,
+            merged[key] = { kind = b.kind, id = b.id, p = Prof(b.p, m and m.p), n = b.n or (m and m.n), k = b.k,
                 drops = b.drops, own = m and m.own or 0 }
         end
     end
     local out = {}
     for _, m in pairs(merged) do
         m.chance = math.min(m.drops / m.k, 1) * 100
+        -- a known node's profession beats whatever a recording said
+        if m.kind == "g" then m.p = self:NodeProf(m.id) or m.p end
         out[#out + 1] = m
     end
     if #out == 0 then return nil end

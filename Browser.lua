@@ -355,7 +355,14 @@ local function RowTooltip(self)
     if not self.tip then return end
     GameTooltip:SetOwner(self, "ANCHOR_NONE")
     GameTooltip:AddLine(self.tip[1], 1, 1, 1)
-    for i = 2, #self.tip do GameTooltip:AddLine(self.tip[i], 0.8, 0.8, 0.8, true) end
+    for i = 2, #self.tip do
+        local line = self.tip[i]
+        if type(line) == "table" then
+            GameTooltip:AddDoubleLine(line[1], line[2] or "", 1, 1, 1, 1, 1, 1)
+        else
+            GameTooltip:AddLine(line, 0.8, 0.8, 0.8, true)
+        end
+    end
     GameTooltip:Show()
     PlaceTip(self)
 end
@@ -662,12 +669,25 @@ local function Money(copper)
     return copper and copper > 0 and CS.Money(copper) or ""
 end
 
--- Blanks the game data left (zones, level, map pin) filled from what we and other Craftseeker users saw
+-- Zones players saw first, most seen first, then the database's: QuestieDB and AllTheThings hold classic spawns,
+-- and Forever moved many. Never changes either list
+local function WithSeen(seen, zones)
+    if #seen == 0 then return zones or {} end
+    local out, has = {}, {}
+    for _, list in ipairs({ seen, zones or {} }) do
+        for _, z in ipairs(list) do
+            -- sources spell some zones differently: "Atal'Hakkar", "Atal'hakkar"
+            if not has[z:lower()] then out[#out + 1], has[z:lower()] = z, true end
+        end
+    end
+    return out
+end
+
+-- Adds what we and other Craftseeker users saw: zones always, level, rank and map pin where the game data left blanks
 local function FillSeen(entry, npc)
-    local complete = #(entry.zones or {}) > 0 and entry.pin and (entry.level and entry.rank or not entry.npc)
-    if not npc or complete then return end
+    if not npc then return end
     local seen = CS:SeenNpc(npc)
-    if #(entry.zones or {}) == 0 then entry.zones = seen.zones end
+    entry.zones = WithSeen(seen.zones, entry.zones)
     if entry.npc and not entry.level then entry.level = seen.level end
     if entry.npc and not entry.rank then entry.rank = seen.rank end
     entry.pin = entry.pin or seen.pin
@@ -682,11 +702,46 @@ local function ZoneCell(zones)
     return icon .. zones[1] .. (#zones > 1 and (GREY .. " +" .. (#zones - 1) .. "|r") or "")
 end
 
+-- Adds a row tooltip's zones: one by name, several two to a line, so a long list scans at a glance
+local function ZoneTip(tip, zones)
+    if #zones < 2 then
+        tip[#tip + 1] = zones[1] and ("Zone: |cffffffff" .. zones[1] .. "|r") or "Zone not recorded"
+        return
+    end
+    tip[#tip + 1] = ("%d zones:"):format(#zones)
+    for i = 1, #zones, 2 do tip[#tip + 1] = { zones[i], zones[i + 1] } end
+end
+
 -- Chests and other objects an item comes from, and bag items that hold it when opened (clams, lockboxes), with how
 -- often each gave it where players counted; QuestieDB lacks spawns for many objects, and where players looted them
 -- fills in. Counted sources the lists lack are added, so whatever gave the item shows.
 local function IsLooted(g)
     return g.kind == "c" or g.kind == "g" and g.p == "Chest"
+end
+
+-- Only tauren cast Cultivation, so its nodes are nobody else's source
+local function CanCultivate()
+    return select(2, UnitRace("player")) == "Tauren"
+end
+
+-- QuestieDB lists herb and ore nodes among an item's objects. Gathered ones show under gathering, and so do known
+-- nodes and nodes named like gathered ones: returns those, and every node id kept out of loot
+local function NodesOf(qs, rates)
+    local ids, names, spare, tauren = {}, {}, {}, CanCultivate()
+    for _, g in ipairs(rates or {}) do
+        if g.kind == "g" and not IsLooted(g) then
+            ids[g.id] = true
+            local name = CS:ObjectInfo(g.id) or g.n
+            if name then names[name] = true end
+        end
+    end
+    for _, o in ipairs(qs and qs.objects or {}) do
+        if not ids[o.id] and (names[o.name] or CS:NodeProf(o.id)) then
+            if tauren or not CS.CULTIVATION_NODES[o.id] then spare[#spare + 1] = o end
+            ids[o.id] = true
+        end
+    end
+    return spare, ids
 end
 
 local function AddObjects(itemID, qs, heading, key, rates)
@@ -700,12 +755,15 @@ local function AddObjects(itemID, qs, heading, key, rates)
         end
         return e
     end
+    if rates == nil then rates = CS:GetGatherRates(itemID) end
+    local _, nodes = NodesOf(qs, rates)
     for _, o in ipairs(qs and qs.objects or {}) do
-        local e = Entry("g", o.id)
-        e.name, e.zones, e.pin = o.name, o.zones, o.pin
+        if not nodes[o.id] then
+            local e = Entry("g", o.id)
+            e.name, e.zones, e.pin = o.name, o.zones, o.pin
+        end
     end
     for _, c in ipairs(qs and qs.containers or {}) do Entry("c", c.id) end
-    if rates == nil then rates = CS:GetGatherRates(itemID) end
     for _, g in ipairs(rates or {}) do
         if IsLooted(g) then
             local e = Entry(g.kind, g.id)
@@ -724,7 +782,7 @@ local function AddObjects(itemID, qs, heading, key, rates)
                 local qname, qzones, qpin = CS:ObjectInfo(e.id)
                 e.name, e.zones, e.pin = qname or e.n or ("Object " .. e.id), qzones, qpin
             end
-            e.zones = e.zones and #e.zones > 0 and e.zones or CS:SeenObjectZones(e.id)
+            e.zones = WithSeen(CS:SeenObjectZones(e.id), e.zones)
             e.pin = e.pin or CS:SeenObjectPin(e.id)
         end
         local m = byName[e.kind .. e.name]
@@ -758,12 +816,13 @@ local function AddObjects(itemID, qs, heading, key, rates)
     AddHeading(heading, "lootall")
     local rows = {}
     for i = 1, math.min(#list, TableLimit(key)) do
-        local e, zones, tip = list[i], nil, nil
+        local e, zones, tip = list[i], nil
         if e.kind == "c" then
             tip = { e.name, "Can contain " .. (CS:ItemName(itemID) or "this item") }
         else
             zones = e.zones
-            tip = { e.name, #zones > 0 and ("Zones: " .. table.concat(zones, ", ")) or "Zone not recorded" }
+            tip = { e.name }
+            ZoneTip(tip, zones)
         end
         tip[#tip + 1] = e.chance and ("%.2f%% over %d times opened"):format(e.chance, e.k) or "No measured rate yet"
         if e.own and e.own > 0 then
@@ -780,11 +839,25 @@ local function AddObjects(itemID, qs, heading, key, rates)
 end
 
 -- Skinning, mining and herb gathering corpses and nodes, with how often each gave the item; chests go with the objects
-local function AddGathering(itemID, rates)
+local function AddGathering(itemID, rates, qs)
     local list = {}
     if rates == nil then rates = CS:GetGatherRates(itemID) end
+    local tauren = CanCultivate()
     for _, g in ipairs(rates or {}) do
-        if not IsLooted(g) then list[#list + 1] = g end
+        if not IsLooted(g) and g.kind ~= "e" and (tauren or g.p ~= "Cultivation") then list[#list + 1] = g end
+    end
+    for _, o in ipairs((NodesOf(qs, rates))) do
+        local zones = WithSeen(CS:SeenObjectZones(o.id), WithSeen(CS:NodeZones(o.id) or {}, o.zones))
+        -- a node with no spawn anywhere and never seen isn't in the game
+        if #zones > 0 then
+            -- named like a gathered node: opened the same way
+            local p = CS:NodeProf(o.id)
+            for _, g in ipairs(p and {} or rates or {}) do
+                if g.kind == "g" and not IsLooted(g) and (CS:ObjectInfo(g.id) or g.n) == o.name then p = g.p end
+            end
+            list[#list + 1] = { kind = "g", id = o.id, label = o.name, zones = zones,
+                pin = o.pin or CS:SeenObjectPin(o.id), k = 0, own = 0, p = p }
+        end
     end
     if #list == 0 then return false end
     -- a row's name, places and level; skinning lists hundreds of creatures, so only shown rows get them unless the
@@ -800,12 +873,13 @@ local function AddGathering(itemID, rates)
         else
             local qname, qzones, qpin = CS:ObjectInfo(g.id)
             g.label = qname or g.n or ("Object " .. g.id)
-            g.zones = qzones and #qzones > 0 and qzones or CS:SeenObjectZones(g.id)
+            -- players' zones, then Forever's from the built-in data, then QuestieDB's, which are classic's
+            g.zones = WithSeen(CS:SeenObjectZones(g.id), WithSeen(CS:NodeZones(g.id) or {}, qzones))
             g.pin = qpin or CS:SeenObjectPin(g.id)
         end
     end
     local columns = { { function(g) return Lower(g.label) end }, { function(g) return g.p end },
-        { function(g) return Lower(g.zones[1]) end }, { function(g) return CS.RateFloor(g.chance / 100, g.k) end, true },
+        { function(g) return Lower(g.zones[1]) end }, { function(g) return CS.RateFloor(g.chance and g.chance / 100, g.k) end, true },
         { function(g) return g.k end, true } }
     local sortBy = SortChoice("gathering", columns)
     if sourceFilter or sortBy then
@@ -822,13 +896,17 @@ local function AddGathering(itemID, rates)
         local g = list[i]
         Complete(g)
         local label, zones, pin = g.label, g.zones, g.pin
-        local tip = { label .. (g.p and (" - " .. g.p) or ""),
-            #zones > 0 and ("Zones: " .. table.concat(zones, ", ")) or "Zone not recorded",
-            ("%.2f%% over %d times gathered"):format(g.chance, g.k) }
-        tip[#tip + 1] = g.own > 0 and ("%d of those are your own"):format(g.own) or "All counted by other players"
+        local tip = { label .. (g.p and (" - " .. g.p) or "") }
+        if g.p == "Cultivation" then tip[2] = "Grows where a tauren casts Cultivation on a herb" end
+        ZoneTip(tip, zones)
+        tip[#tip + 1] = g.chance and ("%.2f%% over %d times gathered"):format(g.chance, g.k) or "Nobody gathered it yet"
+        if g.chance then
+            tip[#tip + 1] = g.own > 0 and ("%d of those are your own"):format(g.own) or "All counted by other players"
+        end
         -- the profession sits in the level column, so names keep their room
-        rows[#rows + 1] = { cells = { label, g.p and (GREY .. g.p .. "|r") or "", ZoneCell(zones), ("%s%.2f%%|r"):format(GOLD, g.chance),
-            ("%s(%d)|r"):format(GREY, g.k) }, tip = tip, pin = pin }
+        rows[#rows + 1] = { cells = { label, g.p and (GREY .. g.p .. "|r") or "", ZoneCell(zones),
+            g.chance and ("%s%.2f%%|r"):format(GOLD, g.chance) or (GREY .. "no data|r"),
+            g.chance and ("%s(%d)|r"):format(GREY, g.k) or "" }, tip = tip, pin = pin }
     end
     AddHeading(("Gathered from %d source%s"):format(#list, #list == 1 and "" or "s"), "mine")
     AddTable({ "Source", "How", "Zone", "Chance", "" }, rows, SOURCE_COLUMNS, "gathering", "sources", #list, columns)
@@ -921,7 +999,7 @@ local function AddDrops(itemID, qs, heading, key, rates)
         local tip = { e.name }
         if e.rank then tip[#tip + 1] = e.rank end
         if e.level then tip[#tip + 1] = "Level " .. e.level end
-        tip[#tip + 1] = #e.zones > 0 and ("Zones: " .. table.concat(e.zones, ", ")) or "Zone not recorded"
+        ZoneTip(tip, e.zones)
         tip[#tip + 1] = e.chance and (("%.2f%% over %d corpses looted by other players"):format(e.chance, e.kills))
             or "No measured drop rate yet"
         if e.own and e.own > 0 then tip[#tip + 1] = ("%d of those corpses are your own"):format(e.own) end
@@ -984,8 +1062,9 @@ local function AddVendors(itemID, qs, heading)
     AddHeading((heading or "Recipe sold by %d vendor%s"):format(#list, #list == 1 and "" or "s"), "buy")
     local rows = {}
     for _, v in ipairs(list) do
-        rows[#rows + 1] = { cells = { v.name, "", ZoneCell(v.zones), v.price, "" },
-            tip = { v.name, #v.zones > 0 and ("Zones: " .. table.concat(v.zones, ", ")) or "Zone not recorded" }, pin = v.pin }
+        local tip = { v.name }
+        ZoneTip(tip, v.zones)
+        rows[#rows + 1] = { cells = { v.name, "", ZoneCell(v.zones), v.price, "" }, tip = tip, pin = v.pin }
     end
     AddTable({ "Vendor", "", "Zone", "Price", "" }, rows, SOURCE_COLUMNS, key, "sources", nil, columns)
     return true
@@ -1384,7 +1463,7 @@ local function AddWhereToGet(itemID, makersShown)
     end
     any = AddVendors(itemID, qs, "Sold by %d vendor%s") or any
     any = AddDrops(itemID, qs, "Drops from %d creature%s", "reagentDrops", drops) or any
-    any = AddGathering(itemID, gathers) or any
+    any = AddGathering(itemID, gathers, qs) or any
     any = AddFishing(itemID) or any
     any = AddObjects(itemID, qs, "Looted from", "reagentObjects", gathers) or any
     local filtered = sourceFilter ~= nil

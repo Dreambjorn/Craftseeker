@@ -16,6 +16,7 @@ generated from the sources below. Tables are named as `Data.lua` defines them. E
 | `BUILTIN_SOURCES` | How each recipe is learned | WhatsTraining | MIT |
 | `BUILTIN_ITEM_SOURCES`, `BUILTIN_OBJECTS`, `BUILTIN_REWARDS` | Creatures, vendors, objects, quests and containers each recipe item and reagent comes from | AllTheThings, Craftseeker users | MIT |
 | `BUILTIN_FISH` | Zones each reagent is fished in | AllTheThings | MIT |
+| `BUILTIN_NODES`, `BUILTIN_NODE_ZONES` | Which profession opens each herb and ore node, and the maps it grows on | GatherLite | MIT |
 | `BUILTIN_NAMES`, `BUILTIN_LEVELS` | Creature names, levels, ranks and factions | AllTheThings, Drop Tables, EG Link, game client, Craftseeker users | CC BY-SA 4.0 |
 | `BUILTIN`, `BUILTIN_ITEMS`, `BUILTIN_SKILL`, `BUILTIN_AREAMAPS`, `BUILTIN_CLASS`, `BUILTIN_INSTANCES`, `BUILTIN_CATEGORIES`, `BUILTIN_CATEGORY` | Recipes, items, skill colours, zone maps, class spells, dungeon and raid names, profession window categories | Game client | Game data |
 | `BUILTIN_UNCONFIRMED` | Recipes no player has seen on WoW: Forever yet | Worked out from the sources above | MIT |
@@ -123,6 +124,38 @@ SOFTWARE.
 - Used in: `BUILTIN_QUESTS` (quest names, givers and places), `BUILTIN_ITEM_SOURCES`, `BUILTIN_OBJECTS` and `BUILTIN_REWARDS` (where recipe items and reagents come from),
   creature names in `BUILTIN_NAMES`, factions in `BUILTIN_LEVELS`, `BUILTIN_PLACES` (instance names and places) and the map pins in `BUILTIN_PINS`
   that EG Link has no position for, and the fishing zones in `BUILTIN_FISH`.
+
+## GatherLite
+
+GatherLite's node catalog and Forever node data, https://github.com/Wuild/GatherLite (`scripts/nodes.lua` and
+`plugins/database/data/forever.lua`), reduced to which node
+ids are ore and which are herbs, and how many spots each has per map, without coordinates, under the MIT License:
+
+```
+MIT License
+
+Copyright (c) 2019 Wuild
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+- Used in: `BUILTIN_NODES` (ore nodes as Mining, herb nodes as Herbalism) and `BUILTIN_NODE_ZONES` (maps per node).
 
 ## WhatsTraining
 
