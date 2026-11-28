@@ -1058,7 +1058,7 @@ end
 local GOLD, WHITE = "|cffffd100", "|cffffffff"
 local function N(n) return WHITE .. n .. "|r" end
 local ROUTES = { BN = "Battle.net", WHISPER = "whisper", CHANNEL = "channel", PARTY = "party", RAID = "raid",
-    GUILD = "guild", INSTANCE_CHAT = "instance", relay = "relay" }
+    GUILD = "guild", INSTANCE_CHAT = "instance", relay = "relay", ["BATTLE.NET"] = "Battle.net" }
 local RELAYS = { c = "from Craftseeker users", f = "from other loot addons", d = "from Drop Tables" }
 
 local function Breakdown(t, names)
