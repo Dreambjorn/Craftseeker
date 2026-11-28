@@ -89,7 +89,7 @@ local function ShowItemTooltip(self)
             GameTooltip:AddLine("Only the opposite faction can learn this", 1, 0.25, 0.25)
         end
         if not CS:IsProven(self.recipeID) then
-            GameTooltip:AddLine("Not seen on WoW: Forever yet; it may not be in the game", 0.6, 0.6, 0.6, true)
+            GameTooltip:AddLine("Not seen in game yet; it may not exist", 0.6, 0.6, 0.6, true)
         end
     elseif self.itemID then
         local have, alts, bank = CS:ItemCounts(self.itemID)
@@ -1823,7 +1823,7 @@ function DrawDetail(keep)
     detail.Sub:SetText((rec.p or "?") .. "   " .. (CS.BUILTIN_CLASS and CS.BUILTIN_CLASS[selectedRecipe] and "class spell"
         or who == "me" and "|cff40ff40You know this|r"
         or who == "alt" and (GOLD .. "Known by " .. alt .. "|r")
-        or not CS:IsProven(selectedRecipe) and (GREY .. "Not seen on WoW: Forever yet|r")
+        or not CS:IsProven(selectedRecipe) and (GREY .. "Not seen in game yet|r")
         or (GREY .. "None of your characters know this|r")))
     cursor = -6 - SLOT
 

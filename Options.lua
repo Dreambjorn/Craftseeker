@@ -46,7 +46,7 @@ function Options:BuildSettings()
             self:SendMessage("CRAFTSEEKER_FILTER")
         end, false)
     AddCheckbox(category, "unconfirmed", "Show unconfirmed recipes",
-        "Also lists, in grey, recipes no player has seen on WoW: Forever yet. They may not be in the game. One shows normally once you, or two other Craftseeker users, find it in play.",
+        "Also lists, in grey, recipes no player has seen in game yet. They may not exist. One shows normally once you, or two other Craftseeker users, find it in play.",
         function() return data.settings.unconfirmed end,
         function(value)
             data.settings.unconfirmed = value
