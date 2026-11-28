@@ -2473,7 +2473,28 @@ local function PickerView(hits, uses, items, profs, recipes, query)
         list[#list + 1] = { spacer = true }
     end
     ItemSection("Reagents", hits, function(id) return uses[id] .. " recipe" .. (uses[id] == 1 and "" or "s") end)
-    ItemSection("Recipe items", items, function(id) return profs[id] end)
+    -- recipe items under one divider per profession, like a profession's categories, so long names keep their room
+    if #items > 0 then
+        local title, byProf, names = "Recipe items", {}, {}
+        for _, id in ipairs(items) do
+            local p = profs[id] or "?"
+            if not byProf[p] then byProf[p], names[#names + 1] = {}, p end
+            table.insert(byProf[p], id)
+        end
+        table.sort(names)
+        if kinds > 1 then list[#list + 1] = { header = true, key = title, text = title .. "  " .. GREY .. #items .. "|r" } end
+        if kinds < 2 or not collapsed[title] then
+            for _, p in ipairs(names) do
+                local key = title .. ": " .. p
+                list[#list + 1] = { divider = true, key = key, text = p .. "  " .. GREY .. #byProf[p] .. "|r" }
+                for _, itemID in ipairs(collapsed[key] and {} or byProf[p]) do
+                    list[#list + 1] = { itemID = itemID, lookup = itemID, icon = C_Item.GetItemIconByID(itemID),
+                        left = CS:ItemName(itemID) or ("item " .. itemID) }
+                end
+            end
+            list[#list + 1] = { spacer = true }
+        end
+    end
     for _, row in ipairs(ProfessionSections(recipes, nil, true)) do list[#list + 1] = row end
     if #list == 0 then return nil, FILTERED end
     return list
