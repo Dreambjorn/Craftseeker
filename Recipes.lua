@@ -834,6 +834,8 @@ end
 function CS:IsObtainable(recipeID)
     local info = self:GetLearnInfo(recipeID)
     if not info then return true end
+    -- a recipe item seen on the auction house reaches either faction, whoever sells it
+    if info.teach > 0 and self.BUILTIN_AH and self.BUILTIN_AH[info.teach] then return true end
     local mine = self.PlayerFaction()
     if not ForMe(info.side, mine) then return false end
     -- vendors and quests are the only faction-bound ways to learn a recipe

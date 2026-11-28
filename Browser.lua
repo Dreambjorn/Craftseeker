@@ -1418,6 +1418,11 @@ local function AddLearn(recipeID, rec)
         AddTrainers(recipeID, true)
         shown = true
     end
+    if info.teach > 0 and CS.BUILTIN_AH and CS.BUILTIN_AH[info.teach] then
+        AddHeading("Bought from the auction house", "buy")
+        AddText(GREY .. "Seen for sale on WoW: Forever's auction house, which either faction can buy from.|r")
+        shown = true
+    end
     if info.teach > 0 and AddVendors(info.teach, qs) then
         shown = true
     elseif how:find("v") then

@@ -12,6 +12,7 @@ generated from the sources below. Tables are named as `Data.lua` defines them. E
 | `BUILTIN_PLACES` | Where each creature is | Drop Tables, AllTheThings, Craftseeker users | CC BY-SA 4.0 |
 | `BUILTIN_TRAINERS`, `BUILTIN_VENDORS` | Trainers and vendors, with prices and places | EG Link, Craftseeker users; the Salt Shaker's Tanaris trainer from Wowhead's WoW: Forever pages | CC BY 4.0; facts |
 | `BUILTIN_QUESTS` | Quests that teach recipes, with givers and places | AllTheThings | MIT |
+| `BUILTIN_AH` | Recipe items seen for sale on a WoW: Forever auction house | Profitmancer's public auction scans, item ids only | facts |
 | `BUILTIN_TRAINED_BY` | Which trainers teach a recipe no player saw taught: the regular ones, or a specialization or special trainer | AllTheThings | MIT |
 | `BUILTIN_PINS` | Map pins | EG Link, AllTheThings, Craftseeker users | CC BY 4.0 |
 | `BUILTIN_SOURCES` | How each recipe is learned | WhatsTraining | MIT |
