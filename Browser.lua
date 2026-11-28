@@ -23,7 +23,7 @@ local collapsed = {} -- [section title] = true, kept for the session
 -- The compendium's kinds start folded: a click opens one and it stays open for the session
 local function IsCollapsed(key)
     local c = collapsed[key]
-    if c == nil then return key ~= nil and key:find("^reagents:") ~= nil end
+    if c == nil then return key ~= nil and (key:find("^reagents:") or key:find("^mine:")) ~= nil end
     return c
 end
 local expanded = {}  -- [table] = true: shown in full, until another recipe is picked
@@ -2161,6 +2161,44 @@ local function RecipeSection(list, title, ids)
     list[#list + 1] = { spacer = true }
 end
 
+-- Each of this character's professions on the start page, folded: what it knows, then what it can still learn, by
+-- the skill each needs, so the red ones are what it will be able to make
+local SKILL_FIRST = function(a, b)
+    local sa, sb = CS:SkillRange(a) or 0, CS:SkillRange(b) or 0
+    if sa ~= sb then return sa < sb end
+    return (CS.recipes[a].n or "") < (CS.recipes[b].n or "")
+end
+local function MyProfessionSections(list)
+    local skills = CS.data.skills[CS.CharKey()] or {}
+    local byProf, names = {}, {}
+    for id, rec in pairs(CS.recipes) do
+        if rec.p and skills[rec.p] and CS:Shown(id) and CS:PassesFilters(id) then
+            if not byProf[rec.p] then byProf[rec.p], names[#names + 1] = { known = {}, learn = {} }, rec.p end
+            local t = byProf[rec.p]
+            table.insert(CS:WhoKnows(id) == "me" and t.known or t.learn, id)
+        end
+    end
+    table.sort(names)
+    for _, p in ipairs(names) do
+        local t, key = byProf[p], "mine:" .. p
+        list[#list + 1] = { header = true, key = key, text = ("Your %s  %s%d|r"):format(p, GREY, #t.known + #t.learn) }
+        if not IsCollapsed(key) then
+            for _, part in ipairs({ { "Known", t.known }, { "To learn", t.learn } }) do
+                if #part[2] > 0 then
+                    table.sort(part[2], SKILL_FIRST)
+                    local sub = key .. ":" .. part[1]
+                    list[#list + 1] = { divider = true, key = sub, text = part[1] .. "  " .. GREY .. #part[2] .. "|r" }
+                    for _, id in ipairs(collapsed[sub] and {} or part[2]) do
+                        if id == selectedRecipe then homeKeep = true end
+                        list[#list + 1] = RecipeRow(id)
+                    end
+                end
+            end
+            list[#list + 1] = { spacer = true }
+        end
+    end
+end
+
 -- A start-page section of reagents, by name; with filters on, each counts only the recipes that pass them
 local function ReagentSection(list, title, ids)
     local rows, filtered = {}, CS:AnyFilter()
@@ -2230,6 +2268,7 @@ local function WelcomeView()
     end
     ReagentSection(list, "Reagents in your bags", bags)
     ReagentSection(list, "Reagents in your bank", bank)
+    MyProfessionSections(list)
     if #list == 0 then
         return list, CS:AnyFilter() and FILTERED or "Your favorites, tracked recipes and the reagents you carry show up here."
     end
