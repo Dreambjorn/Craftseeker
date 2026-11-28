@@ -74,6 +74,22 @@ local function TopEntries(bucket, limit, fmt)
     return out
 end
 
+-- Names of herb and ore nodes and of gathered creatures' professions, read once: what a gather record says it came from
+local nodeNames
+local GATHER_WORDS = { Skinning = true, Mining = true, Herbalism = true, Cultivation = true, Fishing = true }
+function CS:IsChestRecord(text)
+    if not nodeNames then
+        nodeNames = {}
+        for id in pairs(self.BUILTIN_NODES or {}) do
+            local name = self:ObjectInfo(id)
+            if name then nodeNames[name] = true end
+        end
+    end
+    local name = text:match("^(.-) %(") or text
+    if name == "Node/object" or GATHER_WORDS[name:match("^(%a+) ") or ""] then return false end
+    return not nodeNames[name]
+end
+
 -- { label, text } pairs for where an item has come from
 function CS:SourceLines(itemID, limit)
     local lines = {}
@@ -85,7 +101,10 @@ function CS:SourceLines(itemID, limit)
             end
         end
         if s.gather then
-            for _, t in ipairs(TopEntries(s.gather, limit, function(k) return k end)) do lines[#lines + 1] = { "Gathered", t } end
+            -- objects share one record with herbs and ore: a chest's is looted, a node's gathered
+            for _, t in ipairs(TopEntries(s.gather, limit, function(k) return k end)) do
+                lines[#lines + 1] = { self:IsChestRecord(t) and "Looted" or "Gathered", t }
+            end
         end
         if s.loot then
             -- older records keep "NPC #id" when no name was known then; name and merge them now when possible
