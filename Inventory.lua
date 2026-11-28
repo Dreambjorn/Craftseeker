@@ -14,19 +14,24 @@ local function Mine()
     return items[key]
 end
 
--- Only reagents and recipe items are kept, so the saved data stays small
+-- Only reagents, recipe items and gear an enchanter could disenchant are kept, so the saved data stays small
 local function Scan(range)
-    local out = {}
+    local out, gear = {}, {}
     for bag = range[1], range[2] do
         for slot = 1, C_Container.GetContainerNumSlots(bag) or 0 do
             local info = C_Container.GetContainerItemInfo(bag, slot)
             local id = info and info.itemID
-            if id and not CS.IsSecret(id) and (CS.usedIn[id] or CS.recipeItems[id]) then
-                out[id] = (out[id] or 0) + (info.stackCount or 1)
+            if id and not CS.IsSecret(id) then
+                if CS.usedIn[id] or CS.recipeItems[id] then
+                    out[id] = (out[id] or 0) + (info.stackCount or 1)
+                elseif (info.quality or 0) >= 2 and info.quality <= 4 then
+                    local classID = select(6, C_Item.GetItemInfoInstant(id))
+                    if classID == 2 or classID == 4 then gear[id] = (gear[id] or 0) + 1 end
+                end
             end
         end
     end
-    return out
+    return out, gear
 end
 
 -- The game knows the bank's contents without a visit: an item's count with the bank, less the one without it
@@ -55,15 +60,18 @@ end
 
 -- Only a change in reagent or recipe-item counts is news: moving items or looting other things redraws nothing
 function Inventory:Update()
-    local mine, changed = Mine(), {}
-    local bags = Scan(BAGS)
+    local mine, changed, gearChanged = Mine(), {}, {}
+    local bags, gear = Scan(BAGS)
     Diff(mine.bags or {}, bags, changed)
-    mine.bags = bags
+    Diff(mine.bagGear or {}, gear, gearChanged)
+    mine.bags, mine.bagGear = bags, gear
     -- the bank tabs fill in while the bank is open. A closed bank can't change, so item counts (two calls for every
     -- reagent, tens of ms) stand in only once, for a character whose bank Craftseeker hasn't seen open
     local bank
     if bankOpen then
-        bank = Scan(BANK)
+        bank, gear = Scan(BANK)
+        Diff(mine.bankGear or {}, gear, gearChanged)
+        mine.bankGear = gear
         mine.bankSeen = true
     elseif not bankReadAt and not mine.bankSeen then
         bankReadAt = GetTime()
@@ -76,6 +84,7 @@ function Inventory:Update()
         mine.bank = bank
     end
     if next(changed) then self:SendMessage("CRAFTSEEKER_ITEMS", changed) end
+    if next(gearChanged) then self:SendMessage("CRAFTSEEKER_GEAR") end
 end
 
 -- At login: counts stand in for a bank this character never had open

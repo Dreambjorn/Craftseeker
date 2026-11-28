@@ -13,7 +13,7 @@ local defaults = {
         counts = {},               -- [npcID] = { name, opened = corpses looted, items = { [itemID] = drops } }
         shared = {},               -- [install] = { stamp, from, counts, prices }: other Craftseeker users' counts
         objects = {},              -- [objectID] = { [zone] = times }: where we looted reagents and recipes from objects
-        gather = { k = {}, g = {}, c = {} }, -- skinning etc. by creature (k), nodes/chests by object (g), containers by item (c): { p, k, i, n }
+        gather = { k = {}, g = {}, c = {}, e = {} }, -- skinning etc. by creature (k), nodes/chests by object (g), containers (c) and disenchanted items (e) by item: { p, k, i, n }
         objectPins = {},           -- [objectID] = { uiMap, x, y } in thousandths, where we stood looting it
         npcs = {},                 -- [npcID] = { n = name, lo, hi = level range, z = { [zone] = times }, p = pin }
         quests = {},               -- [questID] = { n = name, g = giver npcID, s = factions (1, 2, 3 both), i = { [itemID] = true } }

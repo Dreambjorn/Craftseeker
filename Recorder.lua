@@ -115,10 +115,33 @@ end
 function Recorder:PLAYER_TARGET_CHANGED() Remember("target") end
 function Recorder:UPDATE_MOUSEOVER_UNIT() Remember("mouseover") end
 
-function Recorder:UNIT_SPELLCAST_SENT(_, unit, target)
+-- The bag item a cast names, the locked one first: Disenchant's target is the item's name
+local function BagItemNamed(name)
+    local found
+    for bag = 0, NUM_TOTAL_EQUIPPED_BAG_SLOTS or NUM_BAG_SLOTS or 4 do
+        for slot = 1, C_Container.GetContainerNumSlots(bag) or 0 do
+            local info = C_Container.GetContainerItemInfo(bag, slot)
+            local id = info and not CS.IsSecret(info.itemID) and info.itemID
+            if id and C_Item.GetItemNameByID(id) == name then
+                if info.isLocked then return id end
+                found = found or id
+            end
+        end
+    end
+    return found
+end
+
+local disenchanting -- { id, at }: the item a Disenchant cast was sent at
+
+function Recorder:UNIT_SPELLCAST_SENT(_, unit, target, _, spellID)
     -- the whole payload can be secret, and comparing a secret value errors
-    if CS.IsSecret(unit) or CS.IsSecret(target) or unit ~= "player" then return end
+    if CS.IsSecret(unit) or CS.IsSecret(target) or CS.IsSecret(spellID) or unit ~= "player" then return end
     lastCast = target and target ~= "" and { target = target, t = GetTime() } or nil
+    local spell = spellID and C_Spell.GetSpellName(spellID)
+    if spell == "Disenchant" and target and target ~= "" and not CS.IsSecret(spell) then
+        local id = BagItemNamed(target)
+        disenchanting = id and { id = id, at = GetTime() } or nil
+    end
 end
 
 function Recorder:MERCHANT_SHOW()
@@ -183,8 +206,10 @@ local function RecordSource(itemID, guid, gathering)
     end
 end
 
--- Profession casts that open a loot window: skinning, mining or herb gathering a corpse, or a node
-local GATHER_SPELLS = { Skinning = "Skinning", Mining = "Mining", ["Herb Gathering"] = "Herbalism" }
+-- Profession casts that open a loot window: skinning, mining or herb gathering a corpse, or a node. Forever's DB2
+-- names the herb cast (2366) "Herbalism", and the tauren Cultivation (1312650) opens herbs only it can pick
+local GATHER_SPELLS = { Skinning = "Skinning", Mining = "Mining", Herbalism = "Herbalism", ["Herb Gathering"] = "Herbalism",
+    Cultivation = "Cultivation", Disenchant = "Disenchanting" }
 local GATHER_WINDOW = 1.5   -- seconds from the cast finishing to its loot window
 local LOOTED_TTL = 600      -- a corpse or node reopened within this (full bags) counts once
 local lastGather            -- { prof, at } of the last gathering cast
@@ -222,10 +247,12 @@ end
 -- Gathering counts, kept apart from creature drops: "k" a corpse skinned (or mined, herb-gathered) by creature,
 -- "g" a node or chest by object, "c" a container opened from the bags by item
 local function Gather(kind, id, prof, name, items)
-    local e = CS.data.gather[kind][id]
+    local book = CS.data.gather[kind] or {}
+    CS.data.gather[kind] = book
+    local e = book[id]
     if not e then
         e = { k = 0, i = {} }
-        CS.data.gather[kind][id] = e
+        book[id] = e
     end
     e.k, e.p = e.k + 1, prof
     if name then e.n = name end
@@ -256,6 +283,26 @@ function Recorder:LOOT_READY()
     local fishing = IsFishingLoot()
     local gathering = lastGather and now - lastGather.at < GATHER_WINDOW and lastGather.prof or nil
     lastGather = nil
+    -- a disenchant counts once per item, whatever source the loot names; the item is gone by now
+    if gathering == "Disenchanting" then
+        local item = disenchanting and now - disenchanting.at < 10 and disenchanting.id
+        disenchanting = nil
+        local items = {}
+        for slot = 1, GetNumLootItems() do
+            local link = GetLootSlotLink(slot)
+            local itemID = link and CS.ItemIDFromText(link)
+            if itemID and CS.usedIn[itemID] then
+                CS:ProveItem(itemID)
+                items[itemID] = true
+            end
+        end
+        if item then
+            Gather("e", item, "Disenchanting", nil, items)
+            CS.data.countsStamp = time()
+            CS:CountsChanged(true)
+        end
+        return
+    end
     local opened, gathered, placed, fished = {}, {}, {}, false
     for slot = 1, GetNumLootItems() do
         local link = GetLootSlotLink(slot)

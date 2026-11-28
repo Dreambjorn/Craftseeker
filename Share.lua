@@ -78,7 +78,8 @@ local function Send(chatType, target, msg, prio, onSent)
     CS.Transmit(PREFIX, chatType, target, msg, prio, onSent)
 end
 
-local GATHER_PROFS = { Skinning = true, Mining = true, Herbalism = true, Chest = true, Container = true }
+local GATHER_PROFS = { Skinning = true, Mining = true, Herbalism = true, Cultivation = true, Chest = true, Container = true,
+    Disenchanting = true }
 
 -- Zone names can hold the separators, so ",", ";", ":" and "%" travel as %XX
 local function Escape(text)
@@ -144,8 +145,8 @@ local function SerializeSource(src, own, cap)
     end
     for _, fields in pairs(byNpc) do Add(fields) end
     -- gathering as "k<npc>,profession,times,,item:drops,..." (corpses), "g<object>,profession,times,name,..." (nodes) and
-    -- "c<item>,Container,times,,..." (containers; older versions skip it)
-    for kind, book in pairs(CS.data.gather) do
+    -- "c<item>,Container,times,,..." (containers) and "e<item>,Disenchanting,times,,..." (older versions skip both)
+    for kind, book in pairs(src.gather or {}) do
         for id, e in pairs(book) do
             if (e.k or 0) > 0 and e.i and next(e.i) then
                 local fields = { kind .. id, e.p or "", e.k, Escape(e.n or "") }
@@ -221,7 +222,7 @@ function Share.Parse(text)
                 end
             end
         end
-        local gkind, gid = fields[1]:match("^([kgc])(%d+)$")
+        local gkind, gid = fields[1]:match("^([kgce])(%d+)$")
         local times = tonumber(fields[3])
         gid = tonumber(gid)
         if gkind and gid and GATHER_PROFS[fields[2]] and times and times > 0 and times == math.floor(times) then

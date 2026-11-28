@@ -199,6 +199,10 @@ Recipe names and reagents (`BUILTIN`), item names and qualities (`BUILTIN_ITEMS`
 skill colours (`BUILTIN_SKILL`), zone maps (`BUILTIN_AREAMAPS`) and class spells with reagents (`BUILTIN_CLASS`) come from the game client's data
 tables. Game data © Blizzard Entertainment, used as facts.
 
+Disenchanting (`DISENCHANT_RULES` in `Compendium.lua`): the item-level tiers by quality are the client's ItemDisenchantLoot
+table. Which dust, essence or shard each tier gives is the classic game's rule, checked against the cmangos
+classic-db loot tables, https://github.com/cmangos/classic-db (GPL-3.0). Facts only: no data or code of it is shipped.
+
 ## Read in game, not shipped
 
 - Creature, vendor and quest names from an installed QuestieDB; none of it is stored in Craftseeker.

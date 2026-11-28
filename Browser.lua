@@ -954,6 +954,69 @@ local function AddGathering(itemID, rates, qs)
 end
 
 -- Zones an item was fished in, ours and other users' catches; casts aren't counted, so there is no rate
+-- Items players disenchanted into this one, with how often each gave it
+local function AddDisenchants(itemID, rates)
+    local list = {}
+    if rates == nil then rates = CS:GetGatherRates(itemID) end
+    for _, g in ipairs(rates or {}) do
+        if g.kind == "e" then
+            list[#list + 1] = { id = g.id, name = CS:ItemName(g.id) or ("Item " .. g.id), chance = g.chance, k = g.k, own = g.own }
+        end
+    end
+    if #list == 0 then return false end
+    local columns = { { function(e) return Lower(e.name) end }, nil, nil,
+        { function(e) return CS.RateFloor(e.chance and e.chance / 100, e.k) end, true }, { function(e) return e.k end, true } }
+    ApplySort(list, "disenchants", columns)
+    local rows = {}
+    for i = 1, math.min(#list, TableLimit("disenchants")) do
+        local e = list[i]
+        local tip = { e.name, ("%.2f%% over %d disenchanted"):format(e.chance or 0, e.k) }
+        tip[3] = (e.own or 0) > 0 and ("%d of those are your own"):format(e.own) or "All counted by other players"
+        rows[#rows + 1] = { cells = { e.name, "", "", ("%s%.2f%%|r"):format(GOLD, e.chance or 0), ("%s(%d)|r"):format(GREY, e.k) },
+            tip = tip }
+    end
+    AddHeading(("Disenchanted from %d item%s"):format(#list, #list == 1 and "" or "s"), "enchant")
+    AddTable({ "Item", "", "", "Chance", "" }, rows, SOURCE_COLUMNS, "disenchants", "sources", #list, columns)
+    return true
+end
+
+-- Which items an enchanter disenchants for it, by quality and item level; only enchanters see it
+local QUALITY_NAME = { "White", "Green", "Blue", "Purple" }
+local function AddDisenchantRule(itemID)
+    local rules = CS.DISENCHANT_RULES[itemID]
+    if not rules or not CS:SkillOf(CS.CharKey(), "Enchanting") then return false end
+    AddHeading(("Disenchanted from %d item type%s"):format(#rules, #rules == 1 and "" or "s"), "enchant")
+    for _, r in ipairs(rules) do
+        local color = ITEM_QUALITY_COLORS[r[1]]
+        -- tooltips hide item level; required level runs about 5 below it (Forever's items, checked per tier)
+        local low, high = r[2] - 5, r[3] == 99 and 60 or r[3] - 5
+        local levels = low <= 0 and ("up to about level %d"):format(high) or ("about level %d to %d"):format(low, high)
+        AddText(("%s%s items|r for %s%s"):format(color.hex, QUALITY_NAME[r[1]], levels,
+            r[4] and ", now and then" or ""))
+    end
+    -- this character's own gear that gives it; the addon reads item level the tooltip hides
+    local mine, rows = CS.data.items[CS.CharKey()] or {}, {}
+    for _, place in ipairs({ { "bagGear", "Bags" }, { "bankGear", "Bank" } }) do
+        for id, n in pairs(mine[place[1]] or {}) do
+            local name, _, quality, level = C_Item.GetItemInfo(id)
+            for _, r in ipairs(level and rules or {}) do
+                if r[1] == quality and level >= r[2] and level <= r[3] then
+                    rows[#rows + 1] = { cells = { ITEM_QUALITY_COLORS[quality].hex .. name .. "|r",
+                        GREY .. place[2] .. (n > 1 and (" " .. n) or "") .. "|r" }, tip = { name, r[4] and
+                        "Gives it now and then" or nil }, name = name }
+                    break
+                end
+            end
+        end
+    end
+    if #rows > 0 then
+        table.sort(rows, function(a, b) return a.name < b.name end)
+        AddHeading(("In your bags and bank, %d item%s"):format(#rows, #rows == 1 and "" or "s"), "pickup")
+        AddTable(nil, rows, { nil, "RIGHT" }, "deGear")
+    end
+    return true
+end
+
 local function AddFishing(itemID)
     local list = Keep(CS:FishZones(itemID), function(z) return Passes({ z.zone }) end)
     if #list == 0 then return false end
@@ -1529,6 +1592,8 @@ local function AddWhereToGet(itemID, makersShown)
     any = AddGathering(itemID, gathers, qs) or any
     any = AddFishing(itemID) or any
     any = AddObjects(itemID, qs, "Looted from", "reagentObjects", gathers) or any
+    any = AddDisenchantRule(itemID) or any
+    any = AddDisenchants(itemID, gathers) or any
     local filtered = sourceFilter ~= nil
     sourceFilter = nil
     -- this account's own records name the zone in brackets, so the zone switch reads it there
@@ -2686,6 +2751,11 @@ function Browser:BagsChanged(_, changed)
 end
 
 -- A profession was hidden or shown in the settings
+-- Gear came or went: an open dust, essence or shard page lists the enchanter's gear that gives it
+function Browser:GearChanged()
+    if f and f:IsShown() and itemPage and currentItem and CS.DISENCHANT_RULES[currentItem] then ShowDetail(true) end
+end
+
 function Browser:FilterChanged()
     CS:VisibilityChanged()
     Browser:CompendiumChanged()
@@ -2726,6 +2796,7 @@ function Browser:OnEnable()
         TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, CS.Profile("Browser ReagentLine", ReagentLine))
     end
     self:RegisterMessage("CRAFTSEEKER_ITEMS", "BagsChanged")
+    self:RegisterMessage("CRAFTSEEKER_GEAR", "GearChanged")
     self:RegisterBucketMessage("CRAFTSEEKER_FILTER", 0.2, "FilterChanged")
     self:RegisterEvent("TRACKED_RECIPE_UPDATE", "ItemsChanged")
     -- loot and shared counts come in bursts; one redraw every few seconds at most
