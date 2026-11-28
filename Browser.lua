@@ -1030,6 +1030,18 @@ local function AddAbility(itemID)
     return true
 end
 
+-- An item whose use makes it: the Salt Shaker refines Deeprock Salt for a leatherworker
+local function AddDevice(itemID)
+    local d = CS.DEVICE_SOURCES[itemID]
+    if not d then return false end
+    CS:LoadItem(d[1])
+    CS:LoadItem(d[5])
+    AddHeading("Made with an item", "repair")
+    AddText(("%s, with %s %d, from %s"):format(CS:ItemName(d[1]) or ("item " .. d[1]), d[3], d[4],
+        CS:ItemName(d[5]) or ("item " .. d[5])))
+    return true
+end
+
 local function AddFishing(itemID)
     local list = Keep(CS:FishZones(itemID), function(z) return Passes({ z.zone }) end)
     if #list == 0 then return false end
@@ -1606,6 +1618,7 @@ local function AddWhereToGet(itemID, makersShown)
     any = AddFishing(itemID) or any
     any = AddObjects(itemID, qs, "Looted from", "reagentObjects", gathers) or any
     any = AddAbility(itemID) or any
+    any = AddDevice(itemID) or any
     any = AddDisenchantRule(itemID) or any
     any = AddDisenchants(itemID, gathers) or any
     local filtered = sourceFilter ~= nil
@@ -2230,6 +2243,8 @@ end
 
 -- My professions make it, or my class's ability does (a warlock's Drain Soul)
 local function MyCraft(itemID, skills)
+    local d = CS.DEVICE_SOURCES[itemID]
+    if d and (skills[d[3]] or 0) >= d[4] then return true end
     for _, id in ipairs(CS:GetMakers(itemID) or {}) do
         if skills[CS.recipes[id].p] then return true end
     end

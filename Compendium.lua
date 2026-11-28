@@ -53,6 +53,10 @@ CS.FISHING_BOBBER = 35591
 -- Reagents a class ability makes: { spell, class }. Forever's Drain Soul (1284382) gives a warlock a Soul Shard
 CS.ABILITY_SOURCES = { [6265] = { 1284382, "Warlock" } }
 
+-- Reagents an item's use makes: { device, its spell, profession, skill, reagent used }. The Salt Shaker turns Deeprock
+-- Salt into Refined Deeprock Salt
+CS.DEVICE_SOURCES = { [15409] = { 15846, 19566, "Leatherworking", 250, 8150 } }
+
 -- The compendium section an item goes in: placed by hand, else from its class, which the client always has
 function CS:ReagentType(itemID)
     if PLACED[itemID] then return PLACED[itemID] end
@@ -132,7 +136,7 @@ end
 -- "Vendors" and "Chests". Also every way met, zones or not: crafting, disenchanting, containers and class abilities have none
 local function ItemWays(itemID)
     local ways, any, tauren = {}, {}, select(2, UnitRace("player")) == "Tauren"
-    if CS:GetMakers(itemID) then any.Crafting = true end
+    if CS:GetMakers(itemID) or CS.DEVICE_SOURCES[itemID] then any.Crafting = true end
     if CS.DISENCHANT_RULES[itemID] then any.Disenchanting = true end
     if CS.ABILITY_SOURCES[itemID] then any["Class abilities"] = true end
     for _, g in ipairs(CS:GetGatherRates(itemID) or {}) do
