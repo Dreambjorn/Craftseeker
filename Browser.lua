@@ -933,12 +933,18 @@ local function AddFishing(itemID)
     return true
 end
 
--- Every creature that drops an item, best measured rate first, then this zone's, then by name; nothing is cut. heading
--- formats the count ("Recipe dropped by %d creature%s" when nil); key names the table
-local function AddDrops(itemID, qs, heading, key, rates)
+-- An item's creature list, kept per table until the counts change: a pane redraws on every loot, and rebuilding 1,700
+-- entries each time made megabytes of garbage. Entries keep what Complete fills in
+local dropLists = {}
+
+local function DropList(itemID, qs, key, rates)
+    local slot = key .. itemID
+    local kept = dropLists[slot]
+    if kept and kept.version == CS.countsVersion and kept.qs == qs then return kept.list end
     local byNpc, list = {}, {}
     for _, e in ipairs(qs and qs.drops or {}) do
-        local entry = { npc = e.npc, name = e.name, level = e.level, rank = e.rank, zones = e.zones, pin = e.pin }
+        local entry = { npc = e.npc, name = e.name, level = e.level, rank = e.rank, zones = e.zones, pin = e.pin,
+            main = e.main, source = e.lazy and e or nil }
         byNpc[e.npc] = entry
         list[#list + 1] = entry
     end
@@ -952,27 +958,44 @@ local function AddDrops(itemID, qs, heading, key, rates)
         end
         entry.chance, entry.kills, entry.own, entry.sample = r.chance, r.kills, r.own, r.sample
     end
-    if #list == 0 then return false end
     -- QuestieDB has no spawns for many Forever creatures; the built-in places, then its main zone, fill in
     for _, e in ipairs(list) do
-        if #e.zones == 0 then e.zones = CS:GetPlaces(e.npc) end
-        if #e.zones == 0 then e.zones = CS:NpcZones(e.npc) or {} end
+        if e.zones and #e.zones == 0 then e.zones = CS:GetPlaces(e.npc) end
+        if e.zones and #e.zones == 0 then e.zones = CS:NpcZones(e.npc) or {} end
     end
+    dropLists[slot] = { version = CS.countsVersion, qs = qs, list = list }
+    return list
+end
+
+-- Every creature that drops an item, best measured rate first, then this zone's, then by name; nothing is cut. heading
+-- formats the count ("Recipe dropped by %d creature%s" when nil); key names the table
+local function AddDrops(itemID, qs, heading, key, rates)
+    key = key or "drops"
+    local list = DropList(itemID, qs, key, rates)
+    if #list == 0 then return false end
     local here = GetRealZoneText()
+    -- a light entry's main zone stands in for its places until a row shows it
+    local function ZoneOf(e) return e.zones and e.zones[1] or e.main end
     table.sort(list, function(a, b)
         if (a.chance or -1) ~= (b.chance or -1) then return (a.chance or -1) > (b.chance or -1) end
-        local ah, bh = a.zones[1] == here, b.zones[1] == here
+        local ah, bh = ZoneOf(a) == here, ZoneOf(b) == here
         if ah ~= bh then return ah end
         return a.name < b.name
     end)
     local function Complete(e)
+        if e.source then
+            CS:FillDropper(e.source)
+            e.zones, e.pin, e.level, e.rank, e.source = e.source.zones, e.source.pin, e.source.level, e.source.rank, nil
+        end
         if not e.level then
             local level, rank = CS:NpcLevel(e.npc)
             e.level, e.rank = level, e.rank or rank
         end
-        FillSeen(e, e.npc)
+        if e.seen ~= CS.countsVersion then
+            e.seen = CS.countsVersion
+            FillSeen(e, e.npc)
+        end
     end
-    key = key or "drops"
     local columns = { { function(e) return Lower(e.name) end }, { function(e) return (CS.LevelRange(e.level)) end },
         { function(e) return Lower(e.zones[1]) end }, { function(e) return CS.RateFloor(e.chance and e.chance / 100, e.sample) end, true },
         { function(e) return e.chance and e.kills end, true } }
@@ -2131,16 +2154,48 @@ local function Trim(list)
     return out
 end
 
+-- The rows last handed to the ScrollBox: a new provider rebuilds every frame, so a redraw with equal rows only
+-- refreshes the frames shown
+local shownList
+
+local function SameRows(a, b)
+    if not a or #a ~= #b then return false end
+    for i = 1, #a do
+        local x, y = a[i], b[i]
+        if x ~= y then
+            for k, v in pairs(x) do if y[k] ~= v then return false end end
+            for k in pairs(y) do if x[k] == nil then return false end end
+        end
+    end
+    return true
+end
+
+local function Refresh(frame, data)
+    data = data or frame:GetElementData()
+    if data.header then
+        InitHeader(frame, data)
+    elseif data.divider then
+        InitDivider(frame, data)
+    elseif not data.spacer then
+        InitRow(frame, data)
+    end
+end
+
 function Render(keepScroll)
     renderKeep = keepScroll
     if not keepScroll and not restoring then wipe(listedAll) end
     local list, message = BuildView(currentQuery)
     if list then list = Trim(list) end
     if not currentItem and not picking and not ((keepScroll or restoring) and homeKeep) then selectedRecipe = nil end
-    scrollBox:SetDataProvider(CreateDataProvider(list or {}),
-        keepScroll and ScrollBoxConstants.RetainScrollPosition or ScrollBoxConstants.DiscardScrollPosition)
+    if keepScroll and SameRows(shownList, list) then
+        scrollBox:ForEachFrame(Refresh)
+    else
+        shownList = list
+        scrollBox:SetDataProvider(CreateDataProvider(list),
+            keepScroll and ScrollBoxConstants.RetainScrollPosition or ScrollBoxConstants.DiscardScrollPosition)
+    end
     -- under the item page row when there is one, clear of it
-    listEmpty:SetPoint("TOP", 0, list and #list > 0 and -95 or -60)
+    listEmpty:SetPoint("TOP", 0, #list > 0 and -95 or -60)
     listEmpty:SetText(message or "")
     ShowDetail(keepScroll)
 end
@@ -2338,9 +2393,10 @@ local function ReagentLine(tooltip, data)
         GREY), 1, 1, 1)
 end
 
--- the window's own drawing, which the method profiling can't see
+-- the window's own drawing, which the method profiling can't see; Render's own time is then the ScrollBox's
 Render, ShowDetail, DrawDetail = CS.Profile("Browser Render", Render), CS.Profile("Browser ShowDetail", ShowDetail),
     CS.Profile("Browser DrawDetail", DrawDetail)
+BuildView = CS.Profile("Browser BuildView", BuildView)
 
 function Browser:OnEnable()
     if TooltipDataProcessor and Enum.TooltipDataType then

@@ -20,17 +20,23 @@ local function ZoneName(areaID)
     return areaID and areaID > 0 and C_Map.GetAreaInfo(areaID) or nil
 end
 
--- Zones an NPC or object spawns in, falling back to its main zone; empty when nothing is recorded
+-- Zones an NPC or object spawns in, most spawns first, falling back to its main zone; empty when nothing is recorded
 local function Zones(spawns, mainZone)
-    local out = {}
+    local out, count = {}, {}
     if type(spawns) == "table" then
-        for areaID in pairs(spawns) do
+        for areaID, points in pairs(spawns) do
             local name = ZoneName(areaID)
-            if name then out[#out + 1] = name end
+            if name then
+                if not count[name] then out[#out + 1] = name end
+                count[name] = (count[name] or 0) + (type(points) == "table" and #points or 0)
+            end
         end
     end
     if #out == 0 then out[1] = ZoneName(mainZone) end
-    table.sort(out)
+    table.sort(out, function(a, b)
+        if count[a] ~= count[b] then return (count[a] or 0) > (count[b] or 0) end
+        return a < b
+    end)
     return out
 end
 
@@ -95,10 +101,14 @@ end
 local objectInfo = {}
 function CS:ObjectInfo(objectID)
     if not objectID then return nil end
+    local hit = objectInfo[objectID]
+    if hit then return hit[1], hit[2], hit[3] end
     local name = self:HasQuestieDB() and ObjectDB.Get(objectID, "name")
     if name then
-        local spawns = ObjectDB.Get(objectID, "spawns")
-        return name, Zones(spawns, ObjectDB.Get(objectID, "zoneID")), SpawnPin(spawns)
+        local spawns = ObjectSpawns(objectID)
+        hit = { name, Zones(spawns, ObjectDB.Get(objectID, "zoneID")), SpawnPin(spawns) }
+        objectInfo[objectID] = hit
+        return hit[1], hit[2], hit[3]
     end
     local o = self.BUILTIN_OBJECTS and self.BUILTIN_OBJECTS[objectID]
     if not o then return nil end
@@ -146,6 +156,26 @@ local function NpcEntries(ids, onlyFriendly)
     return out
 end
 
+-- A dropper by name and main zone alone: an item can drop from 1,700 creatures, and reading every one's spawns took
+-- 60 ms on the first look. CS:FillDropper reads the rest for the rows shown
+local function LightNpcs(ids)
+    local out = {}
+    for _, id in ipairs(ids or {}) do
+        local name = NpcDB.Get(id, "name")
+        if name then out[#out + 1] = { npc = id, name = name, main = ZoneName(NpcDB.Get(id, "zoneID")), lazy = true } end
+    end
+    return out
+end
+
+-- Places, map pin, level and rank of a dropper listed light
+function CS:FillDropper(e)
+    if not e.lazy then return end
+    e.lazy = nil
+    local spawns = NpcDB.Get(e.npc, "spawns")
+    e.zones, e.pin = Zones(spawns, NpcDB.Get(e.npc, "zoneID")), SpawnPin(spawns) or CS:GetPin(e.npc)
+    e.level, e.rank = Level(e.npc), RANK[NpcDB.Get(e.npc, "rank")]
+end
+
 local function QuestForMe(id)
     local races = QuestDB.Get(id, "requiredRaces")
     if not races or races == 0 then return true end
@@ -160,7 +190,7 @@ end
 local function Lookup(self, itemID)
     if not ItemDB.Exists(itemID) then return nil end
     local out = {
-        drops = NpcEntries(ItemDB.Get(itemID, "npcDrops")),
+        drops = LightNpcs(ItemDB.Get(itemID, "npcDrops")),
         vendors = NpcEntries(ItemDB.Get(itemID, "vendors"), true),
         objects = {},
         quests = {},
@@ -170,7 +200,7 @@ local function Lookup(self, itemID)
     for _, id in ipairs(ItemDB.Get(itemID, "objectDrops") or {}) do
         local name = ObjectDB.Get(id, "name")
         if name then
-            local spawns = ObjectDB.Get(id, "spawns")
+            local spawns = ObjectSpawns(id)
             out.objects[#out.objects + 1] = { id = id, name = name, zones = Zones(spawns, ObjectDB.Get(id, "zoneID")),
                 pin = SpawnPin(spawns) }
         end
@@ -241,6 +271,35 @@ local function BuiltinLookup(itemID)
         end
     end
     for _, id in ipairs(src[5] or {}) do out.containers[#out.containers + 1] = { id = id } end
+    return out
+end
+
+-- The ids alone of what an item comes from, built-in and QuestieDB's, this faction's vendors only: { drops, vendors,
+-- objects }. Cheap where GetItemSources reads every creature's spawns, which takes tens of ms for cloth
+function CS:ItemSourceIds(itemID)
+    local out, seen = { drops = {}, vendors = {}, objects = {} }, {}
+    local function Add(kind, id)
+        if id and not seen[kind .. id] then
+            seen[kind .. id] = true
+            out[kind][#out[kind] + 1] = id
+        end
+    end
+    local src, mine = self.BUILTIN_ITEM_SOURCES and self.BUILTIN_ITEM_SOURCES[itemID], MySide()
+    if src then
+        for _, id in ipairs(src[1]) do Add("drops", id) end
+        for _, id in ipairs(src[2]) do
+            local l = self.BUILTIN_LEVELS and self.BUILTIN_LEVELS[id]
+            if not l or l[4] == 0 or l[4] == mine then Add("vendors", id) end
+        end
+        for _, id in ipairs(src[3]) do Add("objects", id) end
+    end
+    if self:HasQuestieDB() and ItemDB.Exists(itemID) then
+        for _, id in ipairs(ItemDB.Get(itemID, "npcDrops") or {}) do Add("drops", id) end
+        for _, id in ipairs(ItemDB.Get(itemID, "vendors") or {}) do
+            if FriendlyToMe(NpcDB.Get(id, "friendlyToFaction")) then Add("vendors", id) end
+        end
+        for _, id in ipairs(ItemDB.Get(itemID, "objectDrops") or {}) do Add("objects", id) end
+    end
     return out
 end
 

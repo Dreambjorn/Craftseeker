@@ -21,7 +21,14 @@ local function AddIndex(index, key, recipeID)
     list[#list + 1] = recipeID
 end
 
+-- What is listed changes only with known recipes, proofs, favourites, new recipes or the settings: each bumps this, and
+-- the visibility and use lists kept below start over
+function CS:VisibilityChanged()
+    self.visVersion = (self.visVersion or 0) + 1
+end
+
 function CS:IndexRecipe(recipeID, rec)
+    self:VisibilityChanged()
     -- a built-in record indexes from its flat list, so its reagent tables are only made when something reads them
     local flat = rawget(rec, "rl")
     if flat then
@@ -114,6 +121,7 @@ end
 function CS:Prove(recipeID)
     if self.data.proven[recipeID] then return end
     self.data.proven[recipeID] = true
+    self:VisibilityChanged()
     if self:NeedsProof(recipeID) then
         self.data.countsStamp = time()
         self:CountsChanged(true)
@@ -145,11 +153,16 @@ function CS:SharedProof(recipeID)
     return sharedProof[recipeID] == true
 end
 
+-- Kept until a recipe, proof or known list changes: the start page redraws on every bag change
+local recipeCount, countVis, countShared
 function CS:CountRecipes()
+    local vis, shared = self.visVersion or 0, self.sourceVersion and self.sourceVersion.shared or 0
+    if recipeCount and countVis == vis and countShared == shared then return recipeCount end
     local n = 0
     for id in pairs(self.recipes) do
         if self:IsProven(id) then n = n + 1 end
     end
+    recipeCount, countVis, countShared = n, vis, shared
     return n
 end
 
@@ -794,6 +807,7 @@ end
 
 function CS:KnownChanged()
     self.knownBy = nil
+    self:VisibilityChanged()
 end
 
 -- Who knows a recipe? returns "me", "alt" (with name), or nil. One pass over every character, kept until a window
@@ -829,7 +843,29 @@ end
 
 -- Listed when this character knows it or can get it, and its profession isn't hidden in the settings; a recipe not
 -- seen on Forever yet only with "Show unconfirmed recipes" on or as a favourite
+local shownCache = {}
+
+-- True when the kept visibility answers still hold: ours and the shared proofs' versions are unchanged. Two numbers,
+-- not a string, so the check makes no garbage on every call
+local function StillVisible(self, cache)
+    local vis, shared = self.visVersion or 0, self.sourceVersion and self.sourceVersion.shared or 0
+    if cache.vis == vis and cache.shared == shared then return true end
+    cache.vis, cache.shared = vis, shared
+    return false
+end
+local shownState, obtainableState = {}, {}
+
 function CS:Shown(recipeID, who)
+    if not StillVisible(self, shownState) then wipe(shownCache) end
+    local hit = shownCache[recipeID]
+    if hit == nil then
+        hit = self:IsShown(recipeID, who)
+        shownCache[recipeID] = hit
+    end
+    return hit
+end
+
+function CS:IsShown(recipeID, who)
     local rec = self.recipes[recipeID]
     local settings = self.data.settings
     if not rec or settings.hidden[rec.p or "?"] then return false end
@@ -844,6 +880,7 @@ end
 
 function CS:SetFavorite(recipeID, on)
     self.data.favorites[recipeID] = on or nil
+    self:VisibilityChanged()
 end
 
 -- Class spells and reagent-free recipes have nothing to track
@@ -876,7 +913,7 @@ end
 
 -- The Filter menu's Sources, as the learn data's letters; class spells come from class trainers
 CS.SOURCE_FILTERS = { { "t", "Trainer" }, { "v", "Vendor" }, { "d", "Drop" }, { "q", "Quest" }, { "w", "World object" },
-    { "c", "Another profession" }, { "a", "Learned with the profession" } }
+    { "c", "Crafted by another profession" }, { "a", "Learned with the profession" } }
 
 function CS:LearnSources(recipeID)
     if self.BUILTIN_CLASS and self.BUILTIN_CLASS[recipeID] then return "t" end
@@ -951,8 +988,23 @@ function CS:AnyFilter()
 end
 
 -- The recipes of a list this character can get: known first, then alts, then by profession and name
+-- Kept per list until visibility changes: a redraw asks for the same items' recipes again and again. Callers only read
+-- the lists they get
+local obtainableCache = {}
+local Sorted
+
 local function Obtainable(self, list)
     if not list then return nil end
+    if not StillVisible(self, obtainableState) then wipe(obtainableCache) end
+    local hit = obtainableCache[list]
+    if hit == nil then
+        hit = Sorted(self, list) or false
+        obtainableCache[list] = hit
+    end
+    return hit or nil
+end
+
+function Sorted(self, list)
     local out, rankOf = {}, {}
     local rank = { me = 0, alt = 1 }
     for i = 1, #list do

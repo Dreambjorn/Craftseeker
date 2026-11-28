@@ -56,6 +56,7 @@ function Options:BuildSettings()
         function() return data.settings.opposite end,
         function(value)
             data.settings.opposite = value
+            CS:VisibilityChanged()
             self:SendMessage("CRAFTSEEKER_FILTER")
         end, false)
     AddCheckbox(category, "unconfirmed", "Show unconfirmed recipes",
@@ -63,6 +64,7 @@ function Options:BuildSettings()
         function() return data.settings.unconfirmed end,
         function(value)
             data.settings.unconfirmed = value
+            CS:VisibilityChanged()
             self:SendMessage("CRAFTSEEKER_FILTER")
         end, false)
     AddCheckbox(category, "debug", "Show debug messages",
@@ -100,6 +102,7 @@ function Options:AddProfessions()
             function() return not data.settings.hidden[p] end,
             function(value)
                 data.settings.hidden[p] = not value or nil
+                CS:VisibilityChanged()
                 self:SendMessage("CRAFTSEEKER_FILTER")
             end)
     end
