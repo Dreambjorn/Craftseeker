@@ -2179,7 +2179,8 @@ local function Ways(how)
 end
 
 -- The compendium's own filters: reagents of your professions, ones they can get, and the ways to get them
-CS.COMPENDIUM_WAYS = { "Herbalism", "Mining", "Skinning", "Cultivation", "Fishing", "Drops", "Vendors", "Chests" }
+CS.COMPENDIUM_WAYS = { "Herbalism", "Mining", "Skinning", "Cultivation", "Fishing", "Drops", "Vendors", "Chests",
+    "Containers", "Crafting", "Disenchanting", "Class abilities" }
 
 local function CompendiumFilters()
     return CS.data.settings.cmpFilters or {}
@@ -2216,6 +2217,18 @@ function Browser:CompendiumChanged()
     cmpVersion = cmpVersion + 1
 end
 
+-- My professions make it, or my class's ability does (a warlock's Drain Soul)
+local function MyCraft(itemID, skills)
+    for _, id in ipairs(CS:GetMakers(itemID) or {}) do
+        if skills[CS.recipes[id].p] then return true end
+    end
+    return false
+end
+local function MyAbility(itemID)
+    local a = CS.ABILITY_SOURCES[itemID]
+    return a and select(2, UnitClass("player")) == a[2]:upper() or false
+end
+
 local function CompendiumRows(zone, index)
     local key = (zone or "") .. "|" .. cmpVersion .. "|" .. (index and "i" or "")
     -- recipes shown, proofs shared and skill ranks change the rows too; a skill scan replaces the ranks table
@@ -2245,12 +2258,13 @@ local function CompendiumRows(zone, index)
         -- the ways to get it: in this zone, or anywhere once the index knows
         local ways = zone and how or (index and index.allWays[itemID])
         if uses and ways and (next(hidden) or gather) then
-            local shown, mine = false, not gather or (gather.Disenchanting and CS.DISENCHANTED[itemID]) or false
+            local shown, mine = false, not gather or (gather.Disenchanting and CS.DISENCHANTED[itemID]) or MyCraft(itemID, skills)
+                or MyAbility(itemID)
             for way in pairs(ways) do
                 if not hidden[way] then shown = true end
                 if gather and gather[way] then mine = true end
             end
-            -- one with no way listed, crafted only, stays: unticking a way never says anything about it
+            -- one with no way listed at all stays: unticking a way never says anything about it
             if (next(hidden) and not shown and next(ways)) or not mine then uses = nil end
         end
         if uses then

@@ -47,6 +47,12 @@ CS.DISENCHANT_RULES = {
 }
 CS.DISENCHANTED = CS.DISENCHANT_RULES
 
+-- The object a fishing catch is looted from: QuestieDB lists fish caught where it has no zone as its drops
+CS.FISHING_BOBBER = 35591
+
+-- Reagents a class ability makes: { spell, class }. Forever's Drain Soul (1284382) gives a warlock a Soul Shard
+CS.ABILITY_SOURCES = { [6265] = { 1284382, "Warlock" } }
+
 -- The compendium section an item goes in: placed by hand, else from its class, which the client always has
 function CS:ReagentType(itemID)
     if PLACED[itemID] then return PLACED[itemID] end
@@ -70,7 +76,9 @@ local index, building, builtAt, stale = nil, nil, -REBUILD_AFTER, false
 -- Sources spell some zones differently ("Atal'Hakkar", "Atal'hakkar"): the first spelling met stands for all
 local spelling = {}
 
-local function Note(ways, zones, how)
+-- any: every way met, with a zone or not, so a source whose zone is unknown still counts
+local function Note(ways, zones, how, any)
+    any[how] = true
     for _, zone in ipairs(zones or {}) do
         if zone and zone ~= "" then
             local key = zone:lower()
@@ -121,14 +129,21 @@ local function NodeZones(id)
 end
 
 -- Every zone an item comes from, and how: { [zone] = { [way] = true } }; ways are professions, "Drops", "Fishing",
--- "Vendors" and "Chests"
+-- "Vendors" and "Chests". Also every way met, zones or not: crafting, disenchanting, containers and class abilities have none
 local function ItemWays(itemID)
-    local ways, tauren = {}, select(2, UnitRace("player")) == "Tauren"
+    local ways, any, tauren = {}, {}, select(2, UnitRace("player")) == "Tauren"
+    if CS:GetMakers(itemID) then any.Crafting = true end
+    if CS.DISENCHANT_RULES[itemID] then any.Disenchanting = true end
+    if CS.ABILITY_SOURCES[itemID] then any["Class abilities"] = true end
     for _, g in ipairs(CS:GetGatherRates(itemID) or {}) do
         if g.kind == "k" then
-            Note(ways, NpcZones(g.id), g.p or "Skinning")
+            Note(ways, NpcZones(g.id), g.p or "Skinning", any)
         elseif g.kind == "g" and (g.p ~= "Cultivation" or tauren) then
-            Note(ways, NodeZones(g.id), g.p == "Chest" and "Chests" or g.p or "Chests")
+            Note(ways, NodeZones(g.id), g.p == "Chest" and "Chests" or g.p or "Chests", any)
+        elseif g.kind == "c" then
+            any.Containers = true
+        elseif g.kind == "e" then
+            any.Disenchanting = true
         end
         Pause()
     end
@@ -147,17 +162,18 @@ local function ItemWays(itemID)
         if not listed[npc] then npcs[#npcs + 1], listed[npc] = npc, true end
     end
     for _, npc in ipairs(npcs) do
-        Note(ways, NpcZones(npc), "Drops")
+        Note(ways, NpcZones(npc), "Drops", any)
         Pause()
     end
-    for _, z in ipairs(CS:FishZones(itemID)) do Note(ways, { z.zone }, "Fishing") end
+    for _, z in ipairs(CS:FishZones(itemID)) do Note(ways, { z.zone }, "Fishing", any) end
     for _, npc in ipairs(ids.vendors) do
-        Note(ways, NpcZones(npc), "Vendors")
+        Note(ways, NpcZones(npc), "Vendors", any)
         Pause()
     end
-    for _, v in ipairs(CS:GetVendors(itemID) or {}) do Note(ways, { v.zone }, "Vendors") end
-    for npc in pairs((CS:SeenPrices(itemID))) do Note(ways, NpcZones(npc), "Vendors") end
-    return ways
+    for _, v in ipairs(CS:GetVendors(itemID) or {}) do Note(ways, { v.zone }, "Vendors", any) end
+    for npc in pairs((CS:SeenPrices(itemID))) do Note(ways, NpcZones(npc), "Vendors", any) end
+    if #ids.containers > 0 then any.Containers = true end
+    return ways, any
 end
 
 -- New counts may add zones; the next look after a while rebuilds
@@ -178,12 +194,12 @@ function CS:ReagentIndex(done)
     for itemID in pairs(self.usedIn) do
         if self:GetUses(itemID) then items[#items + 1] = itemID end
     end
-    building = { items = items, at = 0, ways = {}, done = done }
+    building = { items = items, at = 0, ways = {}, any = {}, done = done }
     npcZones, nodeZones = {}, {}
     local job, lastProgress = building, 0
     local work = coroutine.create(function()
         for i, itemID in ipairs(items) do
-            job.ways[itemID] = ItemWays(itemID)
+            job.ways[itemID], job.any[itemID] = ItemWays(itemID)
             job.at = i
             Pause()
         end
@@ -210,7 +226,7 @@ function CS:ReagentIndex(done)
         npcZones, nodeZones = {}, {}
         local byZone, zones, lookup, allWays = {}, {}, {}, {}
         for itemID, ways in pairs(job.ways) do
-            allWays[itemID] = {}
+            allWays[itemID] = job.any[itemID]
             for zone, how in pairs(ways) do
                 if not byZone[zone] then
                     byZone[zone] = {}
@@ -218,7 +234,6 @@ function CS:ReagentIndex(done)
                     lookup[zone:lower()] = zone
                 end
                 byZone[zone][itemID] = how
-                for way in pairs(how) do allWays[itemID][way] = true end
             end
         end
         table.sort(zones)

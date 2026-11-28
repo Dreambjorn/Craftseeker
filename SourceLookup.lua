@@ -277,7 +277,7 @@ end
 -- The ids alone of what an item comes from, built-in and QuestieDB's, this faction's vendors only: { drops, vendors,
 -- objects }. Cheap where GetItemSources reads every creature's spawns, which takes tens of ms for cloth
 function CS:ItemSourceIds(itemID)
-    local out, seen = { drops = {}, vendors = {}, objects = {} }, {}
+    local out, seen = { drops = {}, vendors = {}, objects = {}, containers = {} }, {}
     local function Add(kind, id)
         if id and not seen[kind .. id] then
             seen[kind .. id] = true
@@ -292,6 +292,7 @@ function CS:ItemSourceIds(itemID)
             if not l or l[4] == 0 or l[4] == mine then Add("vendors", id) end
         end
         for _, id in ipairs(src[3]) do Add("objects", id) end
+        for _, id in ipairs(src[5] or {}) do Add("containers", id) end
     end
     if self:HasQuestieDB() and ItemDB.Exists(itemID) then
         for _, id in ipairs(ItemDB.Get(itemID, "npcDrops") or {}) do Add("drops", id) end
@@ -299,6 +300,7 @@ function CS:ItemSourceIds(itemID)
             if FriendlyToMe(NpcDB.Get(id, "friendlyToFaction")) then Add("vendors", id) end
         end
         for _, id in ipairs(ItemDB.Get(itemID, "objectDrops") or {}) do Add("objects", id) end
+        for _, id in ipairs(ItemDB.Get(itemID, "itemDrops") or {}) do Add("containers", id) end
     end
     return out
 end
