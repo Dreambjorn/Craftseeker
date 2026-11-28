@@ -12,7 +12,9 @@ What it shows:
 - Recipes that make an item
 - How to learn each recipe
 - Where to get a reagent, with drop rates
+- Reagent compendium: every reagent by kind, or what a zone gives and how
 - Chests and containers, with their rates
+- Which items enchanters disenchant for each dust, essence and shard, and which of their own gear gives it
 - Recipe items and what they teach
 - Recipes in the profession window's categories
 - Skill-up arrows
@@ -27,7 +29,7 @@ What it shows:
 
 ---
 
-The start page lists your favorite and tracked recipes, then the reagents in your bags and bank. Search for any item or recipe and narrow the lists with the Filter button. Sort source tables by clicking a column title, or limit them to your zone or creatures near your level. Hide any profession or class in the settings.
+Two tabs sit under the window. Workbench lists your favorite and tracked recipes, then the reagents in your bags and bank; search there for any item or recipe and narrow the lists with the Filter button. Compendium lists every reagent your recipes use by kind, or what a zone gives and how; pick one to see where it comes from while the list stays. Each tab returns to where you left it. Sort source tables by clicking a column title, or limit them to your zone or creatures near your level. Hide any profession or class in the settings.
 
 <img alt="Shopping list with the cheapest vendor" src="https://raw.githubusercontent.com/Dreambjorn/Craftseeker/main/.github/images/shopping-list.webp" />
 
@@ -37,7 +39,7 @@ The start page lists your favorite and tracked recipes, then the reagents in you
 
 ---
 
-Drop rates improve as you play. Every loot, gathered node and catch is counted and shared with other Craftseeker users online.
+Drop rates improve as you play. Every loot, gathered node, disenchant and catch is counted and shared with other Craftseeker users online, who pass it on to players you never meet.
 
 <img alt="Drop rates by creature and the containers a reagent comes from" src="https://raw.githubusercontent.com/Dreambjorn/Craftseeker/main/.github/images/source-tables.webp" />
 
@@ -106,6 +108,7 @@ With [QuestieDB](https://github.com/Questie/QuestieDB) installed, Craftseeker al
 - Drop rates and skinning: Drop Tables contributors, https://github.com/valcheffnet/DropTables (CC BY-SA 4.0), and the Polestar authors' Recorder sessions, https://github.com/fitzforge/polestar (CC BY 4.0). The rate, gathering and creature-place tables are shared under CC BY-SA 4.0.
 - Drop Tables' database also carries data from Blackthornes Farmer, https://github.com/Blackthornes/Blackthornes_Farmer (MIT), and Everloot, https://everloot.app (CC BY-SA 4.0).
 - Recipe sources: WhatsTraining, https://github.com/fusionpit/WhatsTraining (MIT).
+- Which profession opens each herb and ore node: GatherLite, https://github.com/Wuild/GatherLite (MIT).
 - Trainers, vendors and creature names: Data from Efficient Games (https://efficient.games), licensed under CC BY 4.0.
 - Creature places, quest names and givers, fishing zones: AllTheThings, https://github.com/ATTWoWAddon/AllTheThings (MIT).
 - Libraries: Ace3, LibDataBroker, LibDBIcon, ChatThrottleLib and LibDeflate, each under its own licence in its `Libs` folder or file header; LibDataBroker states none.
