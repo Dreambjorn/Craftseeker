@@ -74,15 +74,19 @@ local function TopEntries(bucket, limit, fmt)
     return out
 end
 
--- Names of herb and ore nodes and of gathered creatures' professions, read once: what a gather record says it came from
-local nodeNames
+-- Names of herb and ore nodes, built in and as players' gathering records name them, read again when ours change:
+-- what a gather record says it came from
+local nodeNames, nodeNamesFor
 local GATHER_WORDS = { Skinning = true, Mining = true, Herbalism = true, Cultivation = true, Fishing = true }
 function CS:IsChestRecord(text)
-    if not nodeNames then
-        nodeNames = {}
+    if not nodeNames or nodeNamesFor ~= self.ownVersion then
+        nodeNames, nodeNamesFor = {}, self.ownVersion
         for id in pairs(self.BUILTIN_NODES or {}) do
             local name = self:ObjectInfo(id)
             if name then nodeNames[name] = true end
+        end
+        for _, e in pairs(self.data.gather.g or {}) do
+            if e.n and e.p and e.p ~= "Chest" then nodeNames[e.n] = true end
         end
     end
     local name = text:match("^(.-) %(") or text
