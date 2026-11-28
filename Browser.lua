@@ -1044,15 +1044,26 @@ local function ItemSlotLine(itemID, note, col)
     slot.Text:SetWidth(REAGENT_COL - SLOT - 20)
 end
 
--- An item whose use makes it: the Salt Shaker refines Deeprock Salt for a leatherworker
+-- Items whose use makes it: the Salt Shaker refines Deeprock Salt, essences turn lesser or greater. Each device:
+-- { item, spell, skill, rank, reagent, count, consumed }
 local function AddDevice(itemID)
-    local d = CS.DEVICE_SOURCES[itemID]
+    local d = CS.BUILTIN_DEVICES and CS.BUILTIN_DEVICES[itemID]
     if not d then return false end
-    AddHeading("Made with an item", "repair")
+    AddHeading(#d > 7 and "Made with items" or "Made with an item", "repair")
     cursor = cursor - 2
-    ItemSlotLine(d[1], ("Needs %s %d"):format(d[3], d[4]), 0)
-    ItemSlotLine(d[5], "Used up each time", 1)
-    cursor = cursor - REAGENT_STEP
+    for i = 1, #d, 7 do
+        local device, skill, rank, reagent, count, consumed = d[i], d[i + 2], d[i + 3], d[i + 4], d[i + 5], d[i + 6]
+        if reagent == device then
+            -- the essences: combining spends the one used as well
+            ItemSlotLine(device, ("%d used up each time"):format(count + consumed), 0)
+        else
+            local note = rank > 0 and ("Needs %s %d"):format(skill, rank) or consumed == 1 and "Used up each time"
+                or "Use it"
+            ItemSlotLine(device, note, 0)
+            if reagent > 0 then ItemSlotLine(reagent, ("%d used up each time"):format(count), 1) end
+        end
+        cursor = cursor - REAGENT_STEP
+    end
     return true
 end
 
@@ -2257,8 +2268,10 @@ end
 
 -- My professions make it, or my class's ability does (a warlock's Drain Soul)
 local function MyCraft(itemID, skills)
-    local d = CS.DEVICE_SOURCES[itemID]
-    if d and (skills[d[3]] or 0) >= d[4] then return true end
+    local d = CS.BUILTIN_DEVICES and CS.BUILTIN_DEVICES[itemID] or {}
+    for i = 1, #d, 7 do
+        if d[i + 3] > 0 and (skills[d[i + 2]] or 0) >= d[i + 3] then return true end
+    end
     for _, id in ipairs(CS:GetMakers(itemID) or {}) do
         if skills[CS.recipes[id].p] then return true end
     end

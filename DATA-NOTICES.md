@@ -19,6 +19,7 @@ generated from the sources below. Tables are named as `Data.lua` defines them. E
 | `BUILTIN_NODES`, `BUILTIN_NODE_ZONES` | Which profession opens each herb and ore node, and the maps it grows on | GatherLite | MIT |
 | `BUILTIN_NAMES`, `BUILTIN_LEVELS` | Creature names, levels, ranks and factions | AllTheThings, Drop Tables, EG Link, game client, Craftseeker users | CC BY-SA 4.0 |
 | `BUILTIN`, `BUILTIN_ITEMS`, `BUILTIN_SKILL`, `BUILTIN_AREAMAPS`, `BUILTIN_CLASS`, `BUILTIN_INSTANCES`, `BUILTIN_CATEGORIES`, `BUILTIN_CATEGORY` | Recipes, items, skill colours, zone maps, class spells, dungeon and raid names, profession window categories | Game client | Game data |
+| `BUILTIN_DEVICES` | Reagents made by using an item: the Salt Shaker, essences turned lesser or greater | Game client | Game data |
 | `BUILTIN_UNCONFIRMED` | Recipes no player has seen on WoW: Forever yet | Worked out from the sources above | MIT |
 
 `BUILTIN_RATES`, `BUILTIN_GATHER`, `BUILTIN_PLACES`, `BUILTIN_NAMES` and `BUILTIN_LEVELS` hold data adapted from CC BY-SA 4.0 sources, so they are shared under CC BY-SA 4.0
