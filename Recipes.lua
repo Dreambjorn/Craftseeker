@@ -591,12 +591,13 @@ function CS:GetTrainers(recipeID)
     return SeenNpcs(self.BUILTIN_TRAINERS and self.BUILTIN_TRAINERS[recipeID], 5)
 end
 
--- For a trainer recipe no one saw taught: the profession's trainers seen teaching recipes of its skill or higher.
+-- For a trainer recipe no one saw taught that the profession's regular trainers teach (BUILTIN_TRAINED_BY 1): those
+-- trainers seen teaching recipes of its skill or higher. Specializations and special trainers get none.
 -- Built once: [profession] = { [npc] = { highest skill taught, row offset in a recipe's list, that list } }
 local teachers
 function CS:LikelyTrainers(recipeID)
     local rec, info = self.recipes[recipeID], self:GetLearnInfo(recipeID)
-    if not (rec and rec.p and info) then return nil end
+    if not (rec and rec.p and info and self.BUILTIN_TRAINED_BY and self.BUILTIN_TRAINED_BY[recipeID] == 1) then return nil end
     if not teachers then
         teachers = {}
         for id, list in pairs(self.BUILTIN_TRAINERS or {}) do
@@ -611,9 +612,13 @@ function CS:LikelyTrainers(recipeID)
             end
         end
     end
+    -- ranks teach in bands (apprentice to 75, journeyman 150, expert 225, artisan 300): one seen teaching anything
+    -- in the recipe's band teaches the whole band
+    local s = info.skill
+    local floor = s <= 75 and 0 or s <= 150 and 76 or s <= 225 and 151 or 226
     local flat = {}
     for _, t in pairs(teachers[rec.p] or {}) do
-        if t[1] >= info.skill then
+        if t[1] >= floor then
             local l, i = t[3], t[2]
             -- the price differs per recipe, so none is shown
             for k = 0, 3 do flat[#flat + 1] = l[i + k] end

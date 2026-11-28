@@ -1409,7 +1409,11 @@ local function AddLearn(recipeID, rec)
     if AddTrainers(recipeID) then
         shown = true
     elseif how:find("t") then
-        AddText((poisons and "Taught by Rogue trainers" or "Trainer") .. (info.cost > 0 and ("  " .. Money(info.cost)) or ""))
+        -- special trainers (a specialization, Shadoweave) have none recorded; say which kind teaches it
+        local special = CS.BUILTIN_TRAINED_BY and CS.BUILTIN_TRAINED_BY[recipeID]
+        special = type(special) == "string" and special or nil
+        AddText((poisons and "Taught by Rogue trainers" or special and ("Taught by %s trainers"):format(special)
+            or "Trainer") .. (info.cost > 0 and ("  " .. Money(info.cost)) or ""))
         AddTrainers(recipeID, true)
         shown = true
     end
