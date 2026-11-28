@@ -19,11 +19,15 @@ local itemPage   -- the right pane shows currentItem's own page (where to get it
 local renderKeep -- the list redraws in place rather than for a new lookup
 local wasPage    -- the item page was up before this redraw
 local restoring  -- Back or Forward redraws a page as it was left
-local collapsed = {} -- [section title] = true, kept for the session
--- The compendium's kinds start folded: a click opens one and it stays open for the session
+local collapsed = {} -- [section title] = true, kept until the window opens again
+-- The start page's sections, your professions and the compendium's kinds start folded each time the window opens
+local START_SECTIONS = { Favorites = true, Tracked = true, ["Shopping list"] = true, ["Reagents in your bags"] = true,
+    ["Reagents in your bank"] = true }
 local function IsCollapsed(key)
     local c = collapsed[key]
-    if c == nil then return key ~= nil and (key:find("^reagents:") or key:find("^mine:")) ~= nil end
+    if c == nil then
+        return key ~= nil and (START_SECTIONS[key] or key:find("^reagents:") or key:find("^mine:")) ~= nil
+    end
     return c
 end
 local expanded = {}  -- [table] = true: shown in full, until another recipe is picked
@@ -2153,7 +2157,7 @@ local function RecipeSection(list, title, ids)
     if #kept == 0 then return end
     table.sort(kept, function(a, b) return (CS.recipes[a].n or "") < (CS.recipes[b].n or "") end)
     list[#list + 1] = { header = true, key = title, text = title .. "  " .. GREY .. #kept .. "|r" }
-    if collapsed[title] then return end
+    if IsCollapsed(title) then return end
     for _, id in ipairs(kept) do
         if id == selectedRecipe then homeKeep = true end
         list[#list + 1] = RecipeRow(id)
@@ -2223,7 +2227,7 @@ local function ReagentSection(list, title, ids)
     if #rows == 0 then return end
     table.sort(rows, function(a, b) return a.left < b.left end)
     list[#list + 1] = { header = true, key = title, text = title .. "  " .. GREY .. #rows .. "|r" }
-    if collapsed[title] then return end
+    if IsCollapsed(title) then return end
     for _, row in ipairs(rows) do list[#list + 1] = row end
     list[#list + 1] = { spacer = true }
 end
@@ -2245,7 +2249,7 @@ local function ShoppingSection(list)
     table.sort(rows, function(a, b) return a.left < b.left end)
     local key = "Shopping list"
     list[#list + 1] = { header = true, key = key, text = key .. "  " .. GREY .. #rows .. "|r" }
-    if collapsed[key] then return end
+    if IsCollapsed(key) then return end
     for _, row in ipairs(rows) do list[#list + 1] = row end
     list[#list + 1] = { spacer = true }
 end
@@ -2835,6 +2839,8 @@ function Browser:Show(query, fromTyping)
         Build()
         -- the compendium's zone index starts with the window, in small slices, so it is ready when wanted
         f:HookScript("OnHide", function() CS.indexHurry = false end)
+        -- every opening starts with the sections folded again
+        f:HookScript("OnShow", function() wipe(collapsed) end)
         CS:ReagentIndex()
     end
     f:Show()
