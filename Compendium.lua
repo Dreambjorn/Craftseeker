@@ -149,8 +149,8 @@ local function ItemWays(itemID)
     end
     local ids = CS:ItemSourceIds(itemID)
     for _, id in ipairs(ids.objects) do
-        local how = CS:NodeProf(id)
-        if how ~= "Cultivation" or tauren then Note(ways, NodeZones(id), how or "Chests") end
+        local how = id == CS.FISHING_BOBBER and "Fishing" or CS:NodeProf(id)
+        if how ~= "Cultivation" or tauren then Note(ways, NodeZones(id), how or "Chests", any) end
         Pause()
     end
     local npcs, listed = {}, {}

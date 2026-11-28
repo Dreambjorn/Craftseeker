@@ -823,7 +823,8 @@ local function AddObjects(itemID, qs, heading, key, rates)
         else
             if not e.name then
                 local qname, qzones, qpin = CS:ObjectInfo(e.id)
-                e.name, e.zones, e.pin = qname or e.n or ("Object " .. e.id), qzones, qpin
+                e.name, e.zones, e.pin = qname or e.n or (e.id == CS.FISHING_BOBBER and "Fishing Bobber")
+                    or ("Object " .. e.id), qzones, qpin
             end
             e.zones = WithSeen(CS:SeenObjectZones(e.id), e.zones)
             e.pin = e.pin or CS:SeenObjectPin(e.id)
