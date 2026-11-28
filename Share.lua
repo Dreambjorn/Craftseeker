@@ -1038,10 +1038,19 @@ function Share:BN_CHAT_MSG_ADDON(_, prefix, msg, _, bnAccount)
     self:OnMessage(msg, "BN", nil, bnAccount)
 end
 
--- Lines for /cs status: whether the channel works, and what was heard and sent this session
-local function Breakdown(t)
+-- Lines for /cs status: whether the channel works, and what was heard and sent this session. Labels gold, numbers white
+local GOLD, WHITE = "|cffffd100", "|cffffffff"
+local function N(n) return WHITE .. n .. "|r" end
+local ROUTES = { BN = "Battle.net", WHISPER = "whisper", CHANNEL = "channel", PARTY = "party", RAID = "raid",
+    GUILD = "guild", INSTANCE_CHAT = "instance", relay = "relay" }
+local RELAYS = { c = "from Craftseeker users", f = "from other loot addons", d = "from Drop Tables" }
+
+local function Breakdown(t, names)
     local out = {}
-    for key, n in pairs(t) do out[#out + 1] = key:lower() .. " " .. n end
+    for key, n in pairs(t) do
+        local name = (names and names[key]) or (ROUTES[key:upper()] or ROUTES[key] or key:lower())
+        out[#out + 1] = names and (N(n) .. " " .. name) or (name .. " " .. N(n))
+    end
     table.sort(out)
     return #out > 0 and table.concat(out, ", ") or "none"
 end
@@ -1055,20 +1064,22 @@ end
 function Share:Status()
     local channel = not Enabled() and "sharing is off (/cs share)"
         or not channelId and "not joined"
-        or channelOk and ("joined as channel %d, self-test passed"):format(channelId)
-        or channelOk == false and ("joined as channel %d, self-test failed: addon messages don't cross it"):format(channelId)
-        or ("joined as channel %d, self-test waiting"):format(channelId)
+        or channelOk and ("joined as channel %s, self-test passed"):format(N(channelId))
+        or channelOk == false and ("joined as channel %s, self-test failed: addon messages don't cross it"):format(N(channelId))
+        or ("joined as channel %s, self-test waiting"):format(N(channelId))
     local wait = BROADCAST_EVERY - (GetTime() - lastBroadcast)
+    local function L(label) return GOLD .. label .. "|r" end
     return {
-        ("Channel %s: %s. You are %s."):format(CHANNEL, channel, MyFaction() == "H" and "Horde" or "Alliance"),
-        ("Hellos heard: %s, from %d installs, %d of them the opposite faction."):format(Breakdown(heard.hellos),
-            Count(heard.installs), Count(heard.opposite)),
-        ("Data asked for: %s. Data received: %s."):format(Breakdown(heard.asked), Breakdown(heard.data)),
-        ("Sent: %d replies, %d channel broadcasts%s."):format(heard.replies, heard.broadcasts,
-            wait > 0 and heard.broadcasts > 0 and (" (next in %d min)"):format(math.ceil(wait / 60)) or ""),
-        ("Kept: counts from %d other Craftseeker users."):format(Count(CS.data.shared)),
-        ("Relayed: %d sources sent on, received %s. Digests: %s; %d sources waiting to go out, %d to ask for."):format(
-            heard.relays, Breakdown(heard.relayed), Breakdown(heard.digests), #pushQueue, #pulls),
+        ("%s %s: %s. You are %s."):format(L("Channel"), CHANNEL, channel, MyFaction() == "H" and "Horde" or "Alliance"),
+        ("%s from %s installs, %s of them the opposite faction: %s."):format(L("Hellos heard"), N(Count(heard.installs)),
+            N(Count(heard.opposite)), Breakdown(heard.hellos)),
+        ("%s %s. %s %s."):format(L("You asked for data:"), Breakdown(heard.asked), L("Data received:"), Breakdown(heard.data)),
+        ("%s %s replies, %s channel broadcasts%s."):format(L("You sent"), N(heard.replies), N(heard.broadcasts),
+            wait > 0 and heard.broadcasts > 0 and (" (next in %s min)"):format(N(math.ceil(wait / 60))) or ""),
+        ("%s counts from %s other Craftseeker users."):format(L("Kept"), N(Count(CS.data.shared))),
+        ("%s sent on %s sources; received %s."):format(L("Relays:"), N(heard.relays), Breakdown(heard.relayed, RELAYS)),
+        ("%s %s. Waiting: %s sources to send, %s to ask for."):format(L("Digests:"), Breakdown(heard.digests),
+            N(#pushQueue), N(#pulls)),
     }
 end
 

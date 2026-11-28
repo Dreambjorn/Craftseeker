@@ -135,13 +135,17 @@ function CS:SlashCommand(input)
         for id in pairs(self.recipes) do
             if not self:IsProven(id) then unseen = unseen + 1 end
         end
-        self:Print(self:CountRecipes() .. " recipes, " .. unseen .. " more not seen on Forever yet, " .. reagents
-            .. " reagents, sources for " .. srcs .. " items, "
-            .. "loot counts from " .. peers .. " other Craftseeker user" .. (peers == 1 and "" or "s")
-            .. ", " .. dt .. " Drop Tables and " .. fd .. " other loot addon users")
-        for p, n in pairs(profs) do
-            print("  " .. p .. ": " .. n)
-        end
+        -- labels gold, numbers white
+        local function N(n) return "|cffffffff" .. n .. "|r" end
+        local function L(label) return "|cffffd100" .. label .. "|r" end
+        self:Print(("%s %s, %s more not seen on Forever yet. %s %s. %s for %s items."):format(L("Recipes:"),
+            N(self:CountRecipes()), N(unseen), L("Reagents:"), N(reagents), L("Sources you found:"), N(srcs)))
+        print(("  %s %s other Craftseeker user%s, %s Drop Tables and %s other loot addon users."):format(
+            L("Loot counts from"), N(peers), peers == 1 and "" or "s", N(dt), N(fd)))
+        local names = {}
+        for p in pairs(profs) do names[#names + 1] = p end
+        table.sort(names)
+        for _, p in ipairs(names) do print(("  %s %s"):format(L(p .. ":"), N(profs[p]))) end
     elseif cmd == "reset" then
         wipe(data.recipes); wipe(data.known); wipe(data.sources); wipe(data.verified); wipe(data.counts); wipe(data.shared); wipe(data.prices); wipe(data.objects); wipe(data.objectPins); wipe(data.npcs); wipe(data.gather.k); wipe(data.gather.g); wipe(data.gather.c); wipe(data.quests); wipe(data.proven)
         wipe(data.bridges.dt); wipe(data.bridges.fd); wipe(data.bridges.dtSkins)
