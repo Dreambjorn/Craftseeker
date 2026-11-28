@@ -10,7 +10,7 @@ generated from the sources below. Tables are named as `Data.lua` defines them. E
 | `BUILTIN_RATES`, `BUILTIN_OWN_RATES` | Drop rates of recipe items and reagents, with creature names | Drop Tables, Polestar Recorder sessions, EG Link, Craftseeker users | CC BY-SA 4.0 |
 | `BUILTIN_GATHER`, `BUILTIN_OWN_GATHER` | Gathering rates of reagents: skinned creatures, mining and herb nodes, chests | Drop Tables (skinning), Polestar Recorder sessions (objects), Craftseeker users | CC BY-SA 4.0 |
 | `BUILTIN_PLACES` | Where each creature is | Drop Tables, AllTheThings, Craftseeker users | CC BY-SA 4.0 |
-| `BUILTIN_TRAINERS`, `BUILTIN_VENDORS` | Trainers and vendors, with prices and places | EG Link, Craftseeker users | CC BY 4.0 |
+| `BUILTIN_TRAINERS`, `BUILTIN_VENDORS` | Trainers and vendors, with prices and places | EG Link, Craftseeker users; the Salt Shaker's Tanaris trainer from Wowhead's WoW: Forever pages | CC BY 4.0; facts |
 | `BUILTIN_QUESTS` | Quests that teach recipes, with givers and places | AllTheThings | MIT |
 | `BUILTIN_PINS` | Map pins | EG Link, AllTheThings, Craftseeker users | CC BY 4.0 |
 | `BUILTIN_SOURCES` | How each recipe is learned | WhatsTraining | MIT |
