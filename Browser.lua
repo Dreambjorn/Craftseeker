@@ -2682,8 +2682,9 @@ function Browser:PageName(step)
     local itemID = made or CS.ItemIDFromText(q)
     local zone = q:match("^reagents:(.*)$")
     if zone then
-        local page = zone == "" and "The reagent compendium" or zone == "here" and "Reagents from this zone" or ("Reagents from " .. zone)
-        return e.cmp and (page .. ", " .. (CS:ItemName(e.cmp) or "a reagent")) or page
+        -- Back and Forward stay in the tab, so a picked reagent's name says enough
+        if e.cmp then return CS:ItemName(e.cmp) or "A reagent" end
+        return zone == "" and "The reagent compendium" or zone == "here" and "Reagents from this zone" or ("Reagents from " .. zone)
     end
     local name = q == "" and "The start page"
         or made and ("Recipes that make " .. (CS:ItemName(made) or e.title or "an item"))
