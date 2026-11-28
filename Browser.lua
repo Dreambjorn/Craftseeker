@@ -169,7 +169,7 @@ local function OnRowClick(self, button)
         ShowDetail()
     elseif compendium and self.lookup and button ~= "RightButton" and not IsShiftKeyDown() then
         -- the compendium stays on the left, like the profession window's list
-        cmpItem, currentItem, itemPage, selectedRecipe = self.lookup, self.lookup, true, nil
+        Browser:PickReagent(self.lookup)
         scrollBox:ForEachFrame(function(frame)
             if frame.Selected then frame.Selected:SetShown(IsSelected(frame)) end
         end)
@@ -2606,14 +2606,18 @@ function Render(keepScroll)
     ShowDetail(keepScroll)
 end
 
--- Pages visited, for Back and Forward: { query, recipe, page, typed }. A search typed letter by letter is one entry.
+-- Pages visited, for Back and Forward: { query, recipe, page, typed, cmp }. A search typed letter by letter is one
+-- entry. Each tab keeps its own, so Back and Forward stay inside the tab shown; cmp is a reagent picked in the compendium
 local HISTORY_MAX = 50
-local history, at = {}, 0
+local histories = { { at = 0 }, { at = 0 } }
+local function TabOf(query) return query:match("^reagents:") and 2 or 1 end
+local function History() return histories[compendium and 2 or 1] end
 
 -- the page being left keeps the recipe or item page the reader had up, and its heading: an item's name may not be
 -- cached when Back names it later
 local function SaveSpot()
-    local e = history[at]
+    local h = History()
+    local e = h[h.at]
     if e then e.recipe, e.page, e.title, e.scroll = selectedRecipe, itemPage, title:GetText(), scrollBox:GetScrollPercentage() end
     -- the tab being left, whatever leaves it, keeps all of it: what is picked, shown in full and scrolled to
     if currentQuery then
@@ -2624,21 +2628,23 @@ local function SaveSpot()
 end
 
 local function UpdateNav()
-    navBack:SetEnabled(at > 1)
-    navForward:SetEnabled(at < #history)
+    local h = History()
+    navBack:SetEnabled(h.at > 1)
+    navForward:SetEnabled(h.at < #h)
 end
 
-local function Remember(query, typed)
+local function Remember(query, typed, cmp)
     SaveSpot()
-    local e = history[at]
-    if e and (e.query == query or (typed and e.typed)) then
+    local h = histories[TabOf(query)]
+    local e = h[h.at]
+    if e and ((e.query == query and e.cmp == cmp) or (typed and e.typed)) then
         e.query, e.typed = query, typed
         return
     end
-    for i = #history, at + 1, -1 do history[i] = nil end
-    if #history >= HISTORY_MAX then table.remove(history, 1) end
-    history[#history + 1] = { query = query, typed = typed }
-    at = #history
+    for i = #h, h.at + 1, -1 do h[i] = nil end
+    if #h >= HISTORY_MAX then table.remove(h, 1) end
+    h[#h + 1] = { query = query, typed = typed, cmp = cmp }
+    h.at = #h
 end
 
 -- show the item's name rather than item:123 or a raw link
@@ -2668,14 +2674,16 @@ end
 
 -- What Back (step -1) or Forward (1) leads to, in words: the item, recipe list or search, and the recipe left open
 function Browser:PageName(step)
-    local e = history[at + step]
+    local h = History()
+    local e = h[h.at + step]
     if not e then return nil end
     local q = e.query
     local made = tonumber(q:match("^made:(%d+)$"))
     local itemID = made or CS.ItemIDFromText(q)
     local zone = q:match("^reagents:(.*)$")
     if zone then
-        return zone == "" and "The reagent compendium" or zone == "here" and "Reagents from this zone" or ("Reagents from " .. zone)
+        local page = zone == "" and "The reagent compendium" or zone == "here" and "Reagents from this zone" or ("Reagents from " .. zone)
+        return e.cmp and (page .. ", " .. (CS:ItemName(e.cmp) or "a reagent")) or page
     end
     local name = q == "" and "The start page"
         or made and ("Recipes that make " .. (CS:ItemName(made) or e.title or "an item"))
@@ -2689,11 +2697,13 @@ end
 
 -- step -1 goes back a page, 1 forward again, each as the reader left it
 function Browser:Go(step)
-    local e = history[at + step]
+    local h = History()
+    local e = h[h.at + step]
     if not e then return end
     SaveSpot()
-    at = at + step
+    h.at = h.at + step
     currentQuery, selectedRecipe, itemPage = e.query, e.recipe, e.page
+    if TabOf(e.query) == 2 then cmpItem = e.cmp end
     SearchText(currentQuery)
     restoring = true
     Render(false)
@@ -2702,13 +2712,19 @@ function Browser:Go(step)
     UpdateNav()
 end
 
--- A tab returns to where it was left; only Home goes to the start page
+-- A reagent picked in the compendium: a step of its own, so Back returns to the one before
+function Browser:PickReagent(itemID)
+    Remember(currentQuery, false, itemID)
+    cmpItem, currentItem, itemPage, selectedRecipe = itemID, itemID, true, nil
+    UpdateNav()
+end
+
+-- A tab returns to where it was left, adding no step; only Home goes to the start page
 function Browser:SwitchTab(tab)
     if (compendium and 2 or 1) == tab then return end
     SaveSpot()
     local spot = tabSpots[tab]
     if not spot then return self:Show(tab == 2 and "reagents:" or "") end
-    Remember(spot.query)
     currentQuery, selectedRecipe, itemPage, cmpItem = spot.query, spot.recipe, spot.page, spot.cmpItem
     wipe(listedAll)
     for k, v in pairs(spot.listedAll) do listedAll[k] = v end
