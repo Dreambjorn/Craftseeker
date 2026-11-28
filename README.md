@@ -3,7 +3,7 @@ Craftseeker is a reagent and recipe browser for WoW: Forever, laid out like the 
 
 Alt+Click any item to see every recipe it goes into, how to learn each one, and where to get it.
 
-<img alt="Start page with tracked recipes, shopping list and reagents" src="https://raw.githubusercontent.com/Dreambjorn/Craftseeker/main/.github/images/start-page.webp" />
+<img alt="Start page with your reagents and professions" src="https://raw.githubusercontent.com/Dreambjorn/Craftseeker/main/.github/images/start-page.webp" />
 
 ---
 What it shows:
@@ -27,7 +27,7 @@ What it shows:
 
 ---
 
-Two tabs sit under the window. Workbench lists your favorite and tracked recipes, the reagents in your bags and bank, and each of your professions with what it knows and can still learn; search there for any item or recipe and narrow the lists with the Filter button. Compendium lists every reagent your recipes use by kind, or what a zone gives and how; pick one to see where it comes from while the list stays. Each tab returns to where you left it. Sort source tables by clicking a column title, or limit them to your zone or creatures near your level. Hide any profession or class in the settings.
+Workbench holds your favorites, tracked recipes, reagents and professions, while Compendium lists every reagent by kind or zone. You can search, filter, sort source tables, and hide any profession or class in the settings.
 
 <img alt="Shopping list with the cheapest vendor" src="https://raw.githubusercontent.com/Dreambjorn/Craftseeker/main/.github/images/shopping-list.webp" />
 
@@ -79,7 +79,7 @@ With [QuestieDB](https://github.com/Questie/QuestieDB) installed, Craftseeker al
 
 **Q: Why don't I see the opposite faction's recipes?**
 
-**A:** The factions can't trade, so they're hidden. Tick "Show opposite faction" in the settings to list them.
+**A:** They come from the other faction's trainers, vendors or quests, so they're hidden. Recipes either faction can buy at the auction house show for both. Tick "Show opposite faction" in the settings to list the rest.
 
 <br>
 
