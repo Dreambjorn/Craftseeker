@@ -67,6 +67,7 @@ function CS:OnInitialize()
     self.db = LibStub("AceDB-3.0"):New("CraftseekerDB", defaults, true)
     self.data = self.db.global
     self.data.settings.sources = nil -- source tracking is always on now; the old switch is dropped
+    self.data.settings.dt, self.data.settings.fd = true, true -- other loot addons are always read; the switch is gone
     self:DropBuiltinCopies()
     self:RebuildIndex()
     self:RegisterChatCommand("cs", "SlashCommand")
