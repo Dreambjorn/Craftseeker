@@ -1020,6 +1020,15 @@ local function AddDisenchantRule(itemID)
     return true
 end
 
+-- A class ability that makes it: a warlock's Drain Soul gives a Soul Shard
+local function AddAbility(itemID)
+    local a = CS.ABILITY_SOURCES[itemID]
+    if not a then return false end
+    AddHeading("Made by a class ability", "cast")
+    AddText(("%s, a %s ability"):format(C_Spell.GetSpellName(a[1]) or ("spell " .. a[1]), a[2]))
+    return true
+end
+
 local function AddFishing(itemID)
     local list = Keep(CS:FishZones(itemID), function(z) return Passes({ z.zone }) end)
     if #list == 0 then return false end
@@ -1595,6 +1604,7 @@ local function AddWhereToGet(itemID, makersShown)
     any = AddGathering(itemID, gathers, qs) or any
     any = AddFishing(itemID) or any
     any = AddObjects(itemID, qs, "Looted from", "reagentObjects", gathers) or any
+    any = AddAbility(itemID) or any
     any = AddDisenchantRule(itemID) or any
     any = AddDisenchants(itemID, gathers) or any
     local filtered = sourceFilter ~= nil
