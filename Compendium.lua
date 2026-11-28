@@ -54,9 +54,19 @@ CS.FISHING_BOBBER = 35591
 CS.ABILITY_SOURCES = { [6265] = { 1284382, "Warlock" } }
 
 -- The compendium section an item goes in: placed by hand, else from its class, which the client always has
+-- An item's class never changes: one client lookup per item a session. Only the class is kept; the section also
+-- reads which items recipes make, which can grow
+local classOf = {}
+CS.itemClasses = classOf -- the headless tests swap item classes and start it over
 function CS:ReagentType(itemID)
     if PLACED[itemID] then return PLACED[itemID] end
-    local _, _, _, _, _, classID, subclassID = C_Item.GetItemInfoInstant(itemID)
+    local c = classOf[itemID]
+    if not c then
+        local _, _, _, _, _, classID, subclassID = C_Item.GetItemInfoInstant(itemID)
+        c = { classID, subclassID }
+        if classID then classOf[itemID] = c end
+    end
+    local classID, subclassID = c[1], c[2]
     if classID == 7 and TYPE_OF[subclassID] then return TYPE_OF[subclassID] end
     -- made by a recipe: potions, bombs and gear other recipes use
     if self.madeBy[itemID] then return SECTION["Crafted items"] end
