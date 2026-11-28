@@ -16,7 +16,11 @@ function CS:HasQuestieDB()
     return available
 end
 
+-- QuestieDB's own ids for dungeon parts the client has no area for: Shadowforge City, Dire Maul's wings
+local AREA_ALIAS = { [1585] = 1584, [10022] = 2557, [10023] = 2557, [10024] = 2557, [10025] = 2557, [10026] = 2557,
+    [10027] = 2557 }
 local function ZoneName(areaID)
+    areaID = AREA_ALIAS[areaID] or areaID
     return areaID and areaID > 0 and C_Map.GetAreaInfo(areaID) or nil
 end
 
