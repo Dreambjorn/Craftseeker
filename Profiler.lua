@@ -286,10 +286,14 @@ function Profiler:Refresh()
     end
     cursor = -4
     local s = self:Summary()
-    win.Toggle:SetText(self.active and "Stop" or "Start again")
+    win.Toggle:SetText(self.active and "Stop" or self.startedAt and "Start again" or "Start")
     win.Status:SetText(self.active and ("Measuring for %d s"):format(s.seconds) or (self.startedAt and "Stopped" or "Not started"))
 
-    if self.active then
+    if not self.startedAt then
+        Line(GREY .. "Press Start, play and use Craftseeker as usual for a few minutes, then press Stop and Report.|r")
+        content:SetHeight(-cursor + 10)
+        return
+    elseif self.active then
         Line(GREY .. "Play and use Craftseeker as usual for a few minutes, then press Stop and Report.|r")
     end
 
@@ -364,7 +368,7 @@ local function Build()
     toggle:SetScript("OnClick", function() Profiler:Toggle() end)
     win.Toggle = toggle
     ButtonTip(toggle, function()
-        return Profiler.active and "Stop measuring and save the report" or "Measure again from now"
+        return Profiler.active and "Stop measuring and save the report" or "Measure from now"
     end)
     local clean = CreateFrame("Button", nil, win, "UIPanelButtonTemplate")
     clean:SetSize(BUTTON_W, 22)
@@ -447,6 +451,7 @@ local function Build()
     title:SetJustifyH("LEFT")
     title:SetWordWrap(false)
     title:SetText("Time and memory")
+    win.Heading = title
     win.Status = win:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     win.Status:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -3)
     win.Status:SetPoint("RIGHT", report, "LEFT", -12, 0)
@@ -473,13 +478,43 @@ local function Build()
     win.Size = size
 end
 
+-- Minimized, the portrait ring's corner art is taller than the window, so the window drops the portrait as the game's
+-- frames without one do; the top corners draw over the bottom ones' edges
+local MIN_H, CORNER_TOP = 80, 6
+local compactBorder
+local function FitBorder(on)
+    -- the portrait-less corners sit 5 further right; moved back, the title bar stays where it was
+    if not compactBorder then
+        compactBorder = CopyTable(NineSliceUtil.GetLayout("ButtonFrameTemplateNoPortrait"))
+        compactBorder.TopLeftCorner.x, compactBorder.BottomLeftCorner.x = -13, -13
+    end
+    if on then NineSliceUtil.ApplyLayout(win.NineSlice, compactBorder) else win:SetBorder("PortraitFrameTemplate") end
+    win:SetPortraitShown(not on)
+    win.NineSlice.TopLeftCorner:SetDrawLayer("OVERLAY", 1)
+    win.NineSlice.TopRightCorner:SetDrawLayer("OVERLAY", 1)
+    win.Heading:SetPoint("TOPLEFT", on and 18 or 66, -30)
+    if not on then return end
+    -- the bottom corners' edges would rise above the window: their top is cut off, from the loaded texture's own coords
+    for _, corner in ipairs({ win.NineSlice.BottomLeftCorner, win.NineSlice.BottomRightCorner }) do
+        local full, h = corner:GetHeight(), MIN_H + 3 - CORNER_TOP
+        if full > h then
+            local ulx, uly, llx, lly, urx, ury, lrx, lry = corner:GetTexCoord()
+            local cut = 1 - h / full
+            corner:SetHeight(h)
+            corner:SetTexCoord(ulx + (llx - ulx) * cut, uly + (lly - uly) * cut, llx, lly,
+                urx + (lrx - urx) * cut, ury + (lry - ury) * cut, lrx, lry)
+        end
+    end
+end
+
 -- The top edge stays put while the window grows or shrinks under it
 function Profiler:SetMinimized(on)
     local left, top = win:GetLeft(), win:GetTop()
     win:ClearAllPoints()
     win:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left, top)
     CS.data.settings.profilerAt = { left, top }
-    win:SetHeight(on and 120 or 560) -- shorter, the portrait corner's art runs into the bottom corner's
+    win:SetHeight(on and MIN_H or 560)
+    FitBorder(on)
     win.minimized = on
     win.Panel:SetShown(not on)
     if on and win.Copy:IsShown() then self:ShowReport(false) end
@@ -496,7 +531,8 @@ function Profiler:ShowReport(on)
         win.CopyBox:ClearFocus()
         return self:Refresh()
     end
-    local lines = self:ReportLines()
+    -- nothing measured since the last /reload: the saved report
+    local lines = not self.startedAt and CS.data.profileReport or self:ReportLines()
     win.CopyBox.report = table.concat(lines, "\n")
     win.CopyBox:SetText(win.CopyBox.report)
     win.CopyBox:SetHeight(#lines * 30 + 20) -- long lines wrap, so room for two each
@@ -505,14 +541,12 @@ function Profiler:ShowReport(on)
     win.Status:SetText("Ctrl+C copies it, all selected")
 end
 
--- /cs profiler: the window, measuring from the moment it opens
+-- /cs profiler: the window; measuring waits for Start
 function Profiler:Open()
     if not win then Build() end
     cleaned = nil
     win:Show()
     self:ShowReport(false)
-    self:Start()
-    self:Refresh()
 end
 
 function Profiler:Toggle()
