@@ -1781,7 +1781,7 @@ local function Build()
     title:SetWordWrap(false)
     summary = Text(f, "GameFontHighlight")
     summary:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -3)
-    summary:SetPoint("RIGHT", -96, 0)
+    summary:SetPoint("RIGHT", -156, 0)
     summary:SetTextColor(0.7, 0.7, 0.7)
 
     -- Back and Forward, drawn like the game's own page buttons
@@ -1818,6 +1818,42 @@ local function Build()
     navBack = NavButton("Prev", "Back", -1)
     navBack:SetPoint("RIGHT", navForward, "LEFT", -4, 0)
     Browser.navBack, Browser.navForward = navBack, navForward
+    local home = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+    home:SetSize(56, 22)
+    home:SetText("Home")
+    home:SetPoint("RIGHT", navBack, "LEFT", -4, 0)
+    home:SetScript("OnClick", function() Browser:Show("") end)
+    home:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_NONE")
+        GameTooltip_AddHighlightLine(GameTooltip, "The start page")
+        GameTooltip:Show()
+        PlaceTip(self)
+    end)
+    home:SetScript("OnLeave", GameTooltip_Hide)
+    Browser.home = home
+
+    -- two tabs under the window, as the game's panels have: each returns to where it was left
+    local tabs = {
+        { "Workbench", "Your favorite and tracked recipes, your reagents, and any item or recipe you look up" },
+        { "Compendium", "Every reagent your recipes use, by kind or by zone, and where each comes from" },
+    }
+    for i, t in ipairs(tabs) do
+        local tab = CreateFrame("Button", nil, f, "PanelTabButtonTemplate")
+        tab:SetID(i)
+        tab:SetText(t[1])
+        tab:SetScript("OnClick", function() Browser:SwitchTab(i) end)
+        tab:SetScript("OnEnter", function(self)
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+            GameTooltip_AddHighlightLine(GameTooltip, t[1])
+            GameTooltip_AddNormalLine(GameTooltip, t[2])
+            GameTooltip:Show()
+        end)
+        tab:SetScript("OnLeave", GameTooltip_Hide)
+    end
+    f.Tabs[1]:SetPoint("TOPLEFT", f, "BOTTOMLEFT", 11, 2)
+    PanelTemplates_SetNumTabs(f, #tabs)
+    PanelTemplates_SetTab(f, 1)
+    Browser.tabs = f.Tabs
 
     local list = CreateFrame("Frame", nil, f)
     list:SetWidth(LIST_W)
@@ -2549,7 +2585,8 @@ function Render(keepScroll)
     renderKeep = keepScroll
     if not keepScroll and not restoring then wipe(listedAll) end
     local list, message = BuildView(currentQuery)
-    if list then list = Trim(list) end
+    list = list and Trim(list) or {}
+    PanelTemplates_SetTab(f, compendium and 2 or 1)
     if not currentItem and not picking and not ((keepScroll or restoring) and homeKeep) then selectedRecipe = nil end
     if keepScroll and SameRows(shownList, list) then
         scrollBox:ForEachFrame(Refresh)
@@ -2572,7 +2609,13 @@ local history, at = {}, 0
 -- cached when Back names it later
 local function SaveSpot()
     local e = history[at]
-    if e then e.recipe, e.page, e.title = selectedRecipe, itemPage, title:GetText() end
+    if e then e.recipe, e.page, e.title, e.scroll = selectedRecipe, itemPage, title:GetText(), scrollBox:GetScrollPercentage() end
+    -- the tab being left, whatever leaves it, keeps all of it: what is picked, shown in full and scrolled to
+    if currentQuery then
+        tabSpots[compendium and 2 or 1] = { query = currentQuery, recipe = selectedRecipe, page = itemPage, cmpItem = cmpItem,
+            scroll = scrollBox:GetScrollPercentage(), detail = detail.scroll:GetVerticalScroll(),
+            listedAll = CopyTable(listedAll), expanded = CopyTable(expanded) }
+    end
 end
 
 local function UpdateNav()
@@ -2609,8 +2652,10 @@ function Browser:Show(query, fromTyping)
         CS:ReagentIndex()
     end
     f:Show()
-    currentQuery = strtrim(query or "")
-    Remember(currentQuery, fromTyping == true)
+    -- remembered first: the page being left is saved with its own query
+    local q = strtrim(query or "")
+    Remember(q, fromTyping == true)
+    currentQuery = q
     if not fromTyping then SearchText(currentQuery) end
     Render(false)
     UpdateNav()
@@ -2648,6 +2693,31 @@ function Browser:Go(step)
     restoring = true
     Render(false)
     restoring = false
+    if e.scroll then scrollBox:SetScrollPercentage(e.scroll) end
+    UpdateNav()
+end
+
+-- A tab returns to where it was left; only Home goes to the start page
+function Browser:SwitchTab(tab)
+    if (compendium and 2 or 1) == tab then return end
+    SaveSpot()
+    local spot = tabSpots[tab]
+    if not spot then return self:Show(tab == 2 and "reagents:" or "") end
+    Remember(spot.query)
+    currentQuery, selectedRecipe, itemPage, cmpItem = spot.query, spot.recipe, spot.page, spot.cmpItem
+    wipe(listedAll)
+    for k, v in pairs(spot.listedAll) do listedAll[k] = v end
+    SearchText(currentQuery)
+    restoring = true
+    Render(false)
+    restoring = false
+    -- tables shown in full need a second draw; the first one cleared them
+    if next(spot.expanded) then
+        for k, v in pairs(spot.expanded) do expanded[k] = v end
+        ShowDetail(true)
+    end
+    scrollBox:SetScrollPercentage(spot.scroll)
+    detail.scroll:SetVerticalScroll(spot.detail)
     UpdateNav()
 end
 
