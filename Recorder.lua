@@ -404,7 +404,10 @@ function Recorder:TRAINER_UPDATE()
     local names, step = {}, GetTrainerServiceStepIndex()
     for i = 1, GetNumTrainerServices() do
         local name = i ~= step and GetTrainerServiceInfo(i)
-        if name and not CS.IsSecret(name) then names[name] = true end
+        if name and not CS.IsSecret(name) then
+            local cost = GetTrainerServiceCost(i)
+            names[name] = cost and not CS.IsSecret(cost) and cost or 0
+        end
     end
     local byProf, best = {}, nil
     for id, rec in pairs(CS.recipes) do
@@ -418,8 +421,21 @@ function Recorder:TRAINER_UPDATE()
     for p, list in pairs(byProf) do
         if not best or Size(list) > Size(byProf[best]) then best = p end
     end
+    -- and what this trainer teaches, at what price: shared, so every recipe's trainers fill in
+    local npc = NpcOf(UnitGUID("npc"))
+    local book = npc and CS.data.trainers[npc] or {}
+    local news = false
     for _, id in pairs(best and byProf[best] or {}) do
-        if id then CS:Prove(id) end
+        if id then
+            CS:Prove(id)
+            local cost = names[CS.recipes[id].n]
+            if npc and book[id] ~= cost then book[id], news = cost, true end
+        end
+    end
+    if news then
+        CS.data.trainers[npc] = book
+        CS.data.countsStamp = time()
+        CS:CountsChanged(true)
     end
 end
 

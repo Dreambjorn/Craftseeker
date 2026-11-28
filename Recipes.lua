@@ -588,8 +588,51 @@ function CS:GetRecipeQuests(recipeID)
     return #out > 0 and out or nil
 end
 
+-- Trainers players spoke to, ours and other Craftseeker users': [recipeID] = { npc, name, faction, uiMap, copper, ... },
+-- rebuilt when either changes
+local recorded, recordedFor
+local function Recorded(self)
+    local key = (self.ownVersion or 0) .. ":" .. (self.sourceVersion and self.sourceVersion.shared or 0)
+    if recorded and recordedFor == key then return recorded end
+    recorded, recordedFor = {}, key
+    local function Add(npc, id, copper, npcs)
+        local list = recorded[id] or {}
+        recorded[id] = list
+        for i = 1, #list, 5 do
+            if list[i] == npc then return end
+        end
+        local e = self.data.npcs[npc] or npcs and npcs[npc] or {}
+        local f = e.f == 1 and 1 or e.f == 2 and 2 or 0
+        for _, v in ipairs({ npc, self:NpcName(npc) or e.n or ("NPC " .. npc), f, e.p and e.p[1] or 0, copper }) do
+            list[#list + 1] = v
+        end
+    end
+    for npc, book in pairs(self.data.trainers or {}) do
+        for id, copper in pairs(book) do Add(npc, id, copper) end
+    end
+    for _, peer in pairs(self.data.shared) do
+        for npc, book in pairs(peer.trainers or {}) do
+            for id, copper in pairs(book) do Add(npc, id, copper, peer.npcs) end
+        end
+    end
+    return recorded
+end
+
 function CS:GetTrainers(recipeID)
-    return SeenNpcs(self.BUILTIN_TRAINERS and self.BUILTIN_TRAINERS[recipeID], 5)
+    local built, seen = self.BUILTIN_TRAINERS and self.BUILTIN_TRAINERS[recipeID], Recorded(self)[recipeID]
+    if not seen then return SeenNpcs(built, 5) end
+    -- the built-in list first; players' records add the trainers it lacks
+    local flat, has = {}, {}
+    for i = 1, #(built or {}), 5 do
+        has[built[i]] = true
+        for k = 0, 4 do flat[#flat + 1] = built[i + k] end
+    end
+    for i = 1, #seen, 5 do
+        if not has[seen[i]] then
+            for k = 0, 4 do flat[#flat + 1] = seen[i + k] end
+        end
+    end
+    return SeenNpcs(flat, 5)
 end
 
 -- For a trainer recipe no one saw taught that the profession's regular trainers teach (BUILTIN_TRAINED_BY 1): those
