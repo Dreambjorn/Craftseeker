@@ -157,7 +157,7 @@ function Profiler:ReportLines()
     local lines = {
         ("Craftseeker profile %s, %.0f s, %d frames"):format(date("%Y-%m-%d %H:%M"), s.seconds, s.frames),
         ("Version %s, client %s"):format(version, (GetBuildInfo())),
-        ("Data: %d recipes, %d other users, %d Forever Drops peers, %d Drop Tables creatures, %d creatures seen"):format(
+        ("Data: %d recipes, %d other users, %d other loot addon peers, %d Drop Tables creatures, %d creatures seen"):format(
             Count(CS.recipes), Count(data.shared), Count(data.bridges.fd), Count(data.bridges.dt), Count(data.npcs)),
         ("Addon memory %.1f MB at start, %.1f MB now (uncollected garbage included)%s"):format(self.memAtStart or 0,
             AddonMemory(), cleaned and (", %.1f MB after a cleanup"):format(cleaned) or ""),

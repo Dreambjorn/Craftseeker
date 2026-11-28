@@ -169,6 +169,29 @@ local function DTStore(origin, npc, recs)
     if count > DT_SOURCES then mobs[npc][smallest] = nil end
 end
 
+-- A Drop Tables install's counts relayed by a Craftseeker user: { [npc] = { b, i } } and { [npc] = { k, i } }; a mob
+-- replaces ours only with more kills or skins, so copies from several relays never add up
+function Listener.StoreDT(origin, mobs, skins)
+    for npc, e in pairs(mobs) do
+        local held = CS.data.bridges.dt[npc] and CS.data.bridges.dt[npc][origin]
+        if not held or DTKills(e) > DTKills(held) then
+            local recs = {}
+            for bucket, m in pairs(e.b) do
+                recs[#recs + 1] = { kind = "M", bucket = bucket, kills = m[1], lootable = m[2], opened = m[3] }
+                for item, drops in pairs(e.i[bucket] or {}) do
+                    recs[#recs + 1] = { kind = "I", bucket = bucket, item = item, drops = drops }
+                end
+            end
+            if held then CS.data.bridges.dt[npc][origin] = nil end
+            DTStore(origin, npc, recs)
+        end
+    end
+    for npc, e in pairs(skins) do
+        local held = CS.data.bridges.dtSkins[npc] and CS.data.bridges.dtSkins[npc][origin]
+        if not held or e.k > held.k then DTSkinStore(origin, npc, e.k, e.i) end
+    end
+end
+
 -- The question names the installs we already hold (id prefix and kills), as many as fit in one message
 local function DTQuestion(npc)
     local head = ("Q|%s|%s|"):format(CS.data.dtInstall, CS.Base36(npc))
@@ -222,11 +245,11 @@ function Listener:OnDT(msg, chatType, sender)
     -- skinning comes after the same install's loot, so it never counts as a new answer
     if skinned then
         DTSkinStore(origin, npc, skinned, recs)
-        CS:Debug("Drop Tables skinning counts for creature %d from %s", npc, sender)
+        CS:Debug("Skinning counts for creature %d received from %s", npc, sender)
         return
     end
     DTStore(origin, npc, recs)
-    CS:Debug("Drop Tables counts for creature %d from %s", npc, sender)
+    CS:Debug("Loot counts for creature %d received from %s", npc, sender)
     if not question or question.from[origin] then return end
     question.from[origin] = true
     question.answers = question.answers + 1
@@ -244,7 +267,7 @@ end
 -- and end with "E^origin^rev". Each message starts with 1 (whole), 2 (first piece), 3 (middle) or 4 (last).
 -- A record is "~"-separated: key, revision, name, levels, times looted, ..., items "id:drops:qty,...", ...
 local FD_PREFIX, FD_CHANNEL = "FDrops", "ForeverDropsShare"
-local FD_PENDING, FD_TIMEOUT, FD_ORIGINS = 3, 60, 50
+local FD_PENDING, FD_TIMEOUT, FD_ORIGINS = 3, 60, 200
 local fdChannel
 local fdPending = {}        -- [origin] = { from, t }
 local fdBuffers = {}        -- [sender:chat] = { pieces, at = time }
@@ -310,8 +333,8 @@ local function FDStore(origin, rec)
         local book = peer.gather[rec.gather]
         local old = book[rec.id]
         if old and old.r and old.r > rec.rev then return end
-        book[rec.id] = { p = rec.prof, n = rec.name and #rec.name <= 60 and not rec.name:find("|", 1, true) and rec.name
-            or nil, k = rec.k, i = kept, r = rec.rev }
+        -- no name: its language is unknown, and the built-in data or QuestieDB names the node
+        book[rec.id] = { p = rec.prof, k = rec.k, i = kept, r = rec.rev }
         peer.at = time()
         CS:CountsChanged(false, "fd")
         return
@@ -320,6 +343,36 @@ local function FDStore(origin, rec)
     if old and old.r and old.r > rec.rev then return end
     peer.npcs[rec.npc] = { k = rec.k, i = kept, r = rec.rev }
     peer.at = time()
+    CS:CountsChanged(false, "fd")
+end
+
+-- A Forever Drops player's records relayed by a Craftseeker user replace what we hold of them, as their own
+-- transfer would
+function Listener.StoreFD(origin, rev, npcs, gather)
+    local peers = CS.data.bridges.fd
+    if peers[origin] and (peers[origin].rev or 0) >= rev then return end
+    local peer = { rev = rev, at = time(), npcs = {}, gather = { k = {}, g = {} } }
+    for npc, c in pairs(npcs) do
+        local kept = {}
+        for item, drops in pairs(c.items or {}) do
+            if CS:IsCountedItem(item) then kept[item] = drops end
+        end
+        if next(kept) or CS:IsRelevantNpc(npc) then peer.npcs[npc] = { k = c.opened, i = kept, r = rev } end
+    end
+    for kind, book in pairs(gather) do
+        for id, e in pairs(peer.gather[kind] and book or {}) do
+            peer.gather[kind][id] = { p = e.p, k = e.k, i = e.i, r = rev }
+        end
+    end
+    if not peers[origin] then
+        local count, oldest, oldestAt = 0, nil, math.huge
+        for o, p in pairs(peers) do
+            count = count + 1
+            if (p.at or 0) < oldestAt then oldest, oldestAt = o, p.at or 0 end
+        end
+        if count >= FD_ORIGINS then peers[oldest] = nil end
+    end
+    peers[origin] = peer
     CS:CountsChanged(false, "fd")
 end
 
@@ -359,7 +412,7 @@ local fdKinds = {
         fdPending[origin] = nil
         local peer, rev = CS.data.bridges.fd[origin], tonumber(rest)
         if peer and rev then peer.rev = math.max(peer.rev, rev) end
-        CS:Debug("Forever Drops counts received from %s", sender)
+        CS:Debug("Loot counts received from %s", sender)
     end,
 }
 fdKinds.A = fdKinds.H

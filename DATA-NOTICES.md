@@ -202,6 +202,6 @@ tables. Game data © Blizzard Entertainment, used as facts.
 ## Read in game, not shipped
 
 - Creature, vendor and quest names from an installed QuestieDB; none of it is stored in Craftseeker.
-- Loot counts that other players' Drop Tables and Forever Drops addons trade in game, read through those
-  addons' own messages while playing and kept in the player's saved data. Nothing of either addon, code or
-  data, is part of Craftseeker.
+- Loot counts that other players' loot addons, Drop Tables among them, trade in game, read through those
+  addons' own messages while playing, kept in the player's saved data and passed on to other Craftseeker users.
+  No code of those addons is part of Craftseeker.

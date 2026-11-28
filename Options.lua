@@ -30,8 +30,8 @@ function Options:BuildSettings()
         "Adds how many recipes use a crafting reagent to its item tooltip.",
         function() return data.settings.tooltip end,
         function(value) data.settings.tooltip = value end)
-    AddCheckbox(category, "share", "Share loot counts",
-        "Trades loot counts with every Craftseeker user online, through a hidden channel, your guild, your group and your friends lists, so everyone's drop rates improve.",
+    AddCheckbox(category, "share", "Share data with other players",
+        "Trades what you record with every Craftseeker user online: drops, gathering, fishing, vendor prices, creatures, places, quests and recipes seen. What others sent you is passed on too, through a hidden channel, your guild, your group and your friends lists, so everyone's data fills in.",
         function() return data.settings.share end,
         function(value)
             data.settings.share = value

@@ -12,7 +12,8 @@ local MAX_FRIENDS = 10
 local CHANNEL = "CraftseekerShare"
 local REPLIES = 6          -- data replies per REPLY_WINDOW seconds, however many ask
 local REPLY_WINDOW = 600
-local MAX_PEERS = 50       -- installs whose counts we keep, the most recently heard first
+local MAX_PEERS = 100      -- installs whose counts we keep, the most recently heard first
+local PEERS_BUDGET = 4 * 1024 * 1024 -- and the text they came as, all together: about 15 MB once read into tables
 local NEW_PER_SENDER = 3   -- installs a day one sender may bring that we've never seen
 local incoming = {}        -- [install] = { stamp, n, parts = {}, at }
 local INCOMING_TTL, INCOMING_MAX = 120, 20  -- unfinished transfers are dropped after this, and never more than this many
@@ -32,7 +33,8 @@ local lastChannelHello, lastHello = -GREET_GAP, -GREET_ECHO
 local addonVersion         -- this install's release, from the TOC
 local newerSeen            -- a newer release someone runs, told once a session
 -- What sharing heard and sent this session, for /cs status
-local heard = { hellos = {}, installs = {}, opposite = {}, asked = {}, data = {}, replies = 0, broadcasts = 0 }
+local heard = { hellos = {}, installs = {}, opposite = {}, asked = {}, data = {}, replies = 0, broadcasts = 0,
+    relayed = {}, relays = 0, digests = {} }
 local function Tally(t, key) t[key] = (t[key] or 0) + 1 end
 local Deflate = LibStub("LibDeflate")
 
@@ -109,17 +111,24 @@ end
 -- Our counts as text: "npc,opened,item:drops,...;" for creatures that matter to drop rates
 -- Receivers take at most 200 chunks, so the text stops short of that, most useful entries first
 local MAX_TEXT = 200 * CHUNK - 1000
+-- a relayed source has no 200-piece limit to fit, only a sane ceiling
+local RELAY_MAX_TEXT, RELAY_MAX_PARTS = 300000, 2000
 
-function Share:Serialize()
-    local parts, size = {}, 0
+-- One source's data as text. src holds counts, prices, gather, objects, objectPins, fish, quests, proven and npcs in
+-- the shapes Parse returns; ours (own = true) leave out creatures that matter to nothing and proofs nobody needs
+local function SerializeSource(src, own, cap)
+    local parts, size, limit = {}, 0, cap or MAX_TEXT
     local function Add(fields)
         local entry = table.concat(fields, ",")
-        if size + #entry + 1 > MAX_TEXT then return end
+        if size + #entry + 1 > limit then return end
         parts[#parts + 1] = entry
         size = size + #entry + 1
     end
-    for npc, c in pairs(CS.data.counts) do
-        if (c.opened or 0) > 0 and (c.items or CS:IsRelevantNpc(npc)) then
+    -- the language its names are in, as "l<locale>" (older versions skip it)
+    local locale = own and GetLocale() or src.locale
+    if locale then Add({ "l" .. locale }) end
+    for npc, c in pairs(src.counts or {}) do
+        if (c.opened or 0) > 0 and (not own or c.items or CS:IsRelevantNpc(npc)) then
             local fields = { npc, c.opened }
             for item, n in pairs(c.items or {}) do fields[#fields + 1] = item .. ":" .. n end
             Add(fields)
@@ -127,7 +136,7 @@ function Share:Serialize()
     end
     -- vendor prices as "v<npc>,item:copper:stack,...": older versions skip an entry that doesn't start with a number
     local byNpc = {}
-    for item, vendors in pairs(CS.data.prices) do
+    for item, vendors in pairs(src.prices or {}) do
         for npc, p in pairs(vendors) do
             byNpc[npc] = byNpc[npc] or { "v" .. npc }
             table.insert(byNpc[npc], item .. ":" .. p[1] .. ":" .. p[2])
@@ -138,7 +147,7 @@ function Share:Serialize()
     -- "c<item>,Container,times,,..." (containers; older versions skip it)
     for kind, book in pairs(CS.data.gather) do
         for id, e in pairs(book) do
-            if e.k > 0 and next(e.i) then
+            if (e.k or 0) > 0 and e.i and next(e.i) then
                 local fields = { kind .. id, e.p or "", e.k, Escape(e.n or "") }
                 for item, n in pairs(e.i) do fields[#fields + 1] = item .. ":" .. n end
                 Add(fields)
@@ -146,37 +155,37 @@ function Share:Serialize()
         end
     end
     -- object places as "o<object>,@map:x:y,zone:times,...", zone names escaped
-    for id, zones in pairs(CS.data.objects) do
-        local pin = CS.data.objectPins[id]
+    for id, zones in pairs(src.objects or {}) do
+        local pin = src.objectPins and src.objectPins[id]
         local fields = { "o" .. id, pin and ("@%d:%d:%d"):format(pin[1], pin[2], pin[3]) or "@" }
         for zone, n in pairs(zones) do fields[#fields + 1] = Escape(zone) .. ":" .. n end
         Add(fields)
     end
     -- fishing as "h<item>,zone:catches,...", zone names escaped (older versions skip it)
-    for item, s in pairs(CS.data.sources) do
-        if s.fish and next(s.fish) then
+    for item, zones in pairs(src.fish or {}) do
+        if next(zones) then
             local fields = { "h" .. item }
-            for zone, n in pairs(s.fish) do fields[#fields + 1] = Escape(zone) .. ":" .. n end
+            for zone, n in pairs(zones) do fields[#fields + 1] = Escape(zone) .. ":" .. n end
             Add(fields)
         end
     end
     -- quests as "q<quest>,name,giver,factions,item,...", for quests rewarding reagents or recipe items
-    for id, q in pairs(CS.data.quests) do
+    for id, q in pairs(src.quests or {}) do
         local fields = { "q" .. id, Escape(q.n or ""), q.g or 0, q.s or 0 }
         for item in pairs(q.i) do fields[#fields + 1] = item end
         Add(fields)
     end
-    -- recipes our game proved that the built-in data hides or lacks, as "pr,<recipe>,..." (older versions skip it)
+    -- recipes a game proved that the built-in data hides or lacks, as "pr,<recipe>,..." (older versions skip it)
     local proven = {}
-    for id in pairs(CS.data.proven) do
-        if CS:NeedsProof(id) then proven[#proven + 1] = id end
+    for id in pairs(src.proven or {}) do
+        if not own or CS:NeedsProof(id) then proven[#proven + 1] = id end
     end
     table.sort(proven)
     for i = 1, math.min(#proven, MAX_PROVEN), 40 do
         Add({ "pr", table.concat(proven, ",", i, math.min(i + 39, #proven, MAX_PROVEN)) })
     end
     -- creatures as "n<npc>,name,lo,hi,@map:x:y,zone:times,..."
-    for npc, e in pairs(CS.data.npcs) do
+    for npc, e in pairs(src.npcs or {}) do
         local fields = { "n" .. npc, Escape(e.n or ""), e.lo or 0, e.hi or 0,
             e.p and ("@%d:%d:%d"):format(e.p[1], e.p[2], e.p[3]) or "@" }
         for zone, n in pairs(e.z or {}) do fields[#fields + 1] = Escape(zone) .. ":" .. n end
@@ -187,13 +196,23 @@ function Share:Serialize()
     return table.concat(parts, ";")
 end
 
+function Share:Serialize(cap)
+    local d, fish = CS.data, {}
+    for item, s in pairs(d.sources) do
+        if s.fish then fish[item] = s.fish end
+    end
+    return SerializeSource({ counts = d.counts, prices = d.prices, gather = d.gather, objects = d.objects,
+        objectPins = d.objectPins, fish = fish, quests = d.quests, proven = d.proven, npcs = d.npcs }, true, cap)
+end
+
 -- Their counts and vendor prices back, checked: whole numbers only, drops never above corpses, at most MAX_OPENED
 -- corpses each, prices below 10,000 gold
 function Share.Parse(text)
-    local counts, prices, objects, objectPins, npcs, gather, quests = {}, {}, {}, {}, {}, { k = {}, g = {}, c = {} }, {}
-    local proven, nProven, fish = {}, 0, {}
+    local counts, prices, objects, objectPins, npcs, gather, quests = {}, {}, {}, {}, {}, { k = {}, g = {}, c = {}, e = {} }, {}
+    local proven, nProven, fish, locale = {}, 0, {}, nil
     for entry in text:gmatch("[^;]+") do
         local fields = { strsplit(",", entry) }
+        locale = locale or fields[1]:match("^l(%a%a%a%a)$")
         if fields[1] == "pr" then
             for i = 2, #fields do
                 local id = tonumber(fields[i])
@@ -269,10 +288,61 @@ function Share.Parse(text)
             counts[npc] = c
         end
     end
-    return counts, prices, objects, objectPins, npcs, gather, quests, proven, fish
+    return counts, prices, objects, objectPins, npcs, gather, quests, proven, fish, locale
+end
+
+-- Names and zone names in another language than ours, or an unknown one, are dropped: counts stay, and rows fall back
+-- to QuestieDB's or the built-in names. keep(text) says which text may stay; by default none
+local function KeepNames(peer, keep)
+    if peer.locale == GetLocale() then return peer end
+    keep = keep or function() return false end
+    local function Zones(t)
+        for zone in pairs(t or {}) do
+            if not keep(zone) then t[zone] = nil end
+        end
+    end
+    for _, book in pairs(peer.gather or {}) do
+        for _, e in pairs(book) do
+            if e.n and not keep(e.n) then e.n = nil end
+        end
+    end
+    for _, e in pairs(peer.npcs or {}) do
+        if e.n and not keep(e.n) then e.n = nil end
+        Zones(e.z)
+    end
+    for _, zones in pairs(peer.objects or {}) do Zones(zones) end
+    for _, zones in pairs(peer.fish or {}) do Zones(zones) end
+    return peer
+end
+
+-- Installs saved before shares named their language: on an English client, any name with letters outside English
+-- came from another language, so it goes; elsewhere they are left as they are
+local function CleanOldPeers()
+    local locale = GetLocale()
+    if locale ~= "enUS" and locale ~= "enGB" then return end
+    local function English(text) return not text:find("[\128-\255]") end
+    for _, peer in pairs(CS.data.shared) do
+        if not peer.locale then KeepNames(peer, English) end
+    end
 end
 
 -- Keeps the newest MAX_PEERS installs and drops those not heard from in a month
+-- An install's size as the text it came in; saved before sizes were kept, it is worked out from its entries
+local function PeerSize(peer)
+    if peer.size then return peer.size end
+    local n = 0
+    for _, key in ipairs({ "counts", "prices", "objects", "npcs", "quests", "proven", "fish" }) do
+        for _ in pairs(peer[key] or {}) do n = n + 1 end
+    end
+    for _, book in pairs(peer.gather or {}) do
+        for _ in pairs(book) do n = n + 1 end
+    end
+    peer.size = n * 30
+    return peer.size
+end
+
+-- Keeps the most recently heard installs within MAX_PEERS and PEERS_BUDGET, and drops those not heard from in a month:
+-- relaying could otherwise fill the saved data, and with it every login and logout
 function Share.Trim()
     local shared, now, list = CS.data.shared, time(), {}
     for install, peer in pairs(shared) do
@@ -284,7 +354,11 @@ function Share.Trim()
         end
     end
     table.sort(list, function(a, b) return shared[a].at > shared[b].at end)
-    for i = MAX_PEERS + 1, #list do shared[list[i]] = nil end
+    local total = 0
+    for i, install in ipairs(list) do
+        total = total + PeerSize(shared[install])
+        if i > MAX_PEERS or (i > 1 and total > PEERS_BUDGET) then shared[install] = nil end
+    end
     CS:CountsChanged(false, "shared")
 end
 
@@ -404,6 +478,398 @@ local function ReplyTarget(chatType, sender, bnAccount)
     return "WHISPER", sender
 end
 
+-- Relaying --------------------------------------------------------------------
+-- What we hold of other players travels on, as Drop Tables and Forever Drops do it, so data reaches players who were
+-- never online with its owner. "A" names one source and its stamp, "W" asks for what is newer, "Y" carries it. Each
+-- source is kept apart and replaced, never added, so copies from several relays change nothing. Keys: "c:" a
+-- Craftseeker install, "f:" a Forever Drops player, "t:" a Drop Tables install. Older versions skip all three.
+local ADVERT_EVERY, ADVERTS, ADVERTS_CHANNEL = 600, 4, 2
+local RELAY_NEW_PER_SENDER = 20 -- sources a day one relay may bring that we've never seen
+local RELAY_CHUNK = 180         -- the key makes a relay header longer
+local relayAnswered = {}        -- [who .. key] = GetTime() of our last reply
+local advertNext = 1            -- rotation through what we hold, so every source gets named in turn
+
+local function DTKills(e)
+    local n = 0
+    for _, m in pairs(e.b or {}) do n = n + m[1] end
+    return n
+end
+
+-- A Drop Tables install's stamp is its kills and skins we hold: it only grows, and a relay with more has more
+local function DTStamp(origin)
+    local n = 0
+    for _, origins in pairs(CS.data.bridges.dt) do
+        if origins[origin] then n = n + DTKills(origins[origin]) end
+    end
+    for _, origins in pairs(CS.data.bridges.dtSkins) do
+        if origins[origin] then n = n + origins[origin].k end
+    end
+    return n
+end
+
+local function HeldStamp(key)
+    local kind, id = key:sub(1, 1), key:sub(3)
+    if key == "c:" .. CS.data.install then return CS.data.countsStamp or 0 end
+    if kind == "c" then return CS.data.shared[id] and CS.data.shared[id].stamp or 0 end
+    if kind == "f" then return CS.data.bridges.fd[id] and CS.data.bridges.fd[id].rev or 0 end
+    return DTStamp(id)
+end
+
+-- Every source we could relay, by key, in a fixed order
+local function Sources()
+    local keys, dt = {}, {}
+    for install in pairs(CS.data.shared) do keys[#keys + 1] = "c:" .. install end
+    if CS.data.settings.fd then
+        for origin in pairs(CS.data.bridges.fd) do keys[#keys + 1] = "f:" .. origin end
+    end
+    if CS.data.settings.dt then
+        for _, book in ipairs({ CS.data.bridges.dt, CS.data.bridges.dtSkins }) do
+            for _, origins in pairs(book) do
+                for origin in pairs(origins) do dt[origin] = true end
+            end
+        end
+        for origin in pairs(dt) do keys[#keys + 1] = "t:" .. origin end
+    end
+    table.sort(keys)
+    return keys
+end
+
+-- A key names a source we may take: well formed, not us, and from an addon we listen to
+local function ValidKey(key)
+    local kind, id = key:match("^([cft]):(%w+)$")
+    if kind == "c" then return #id <= 16 and id:match("^%x+$") ~= nil and id ~= CS.data.install end
+    if kind == "f" then return #id <= 20 and CS.data.settings.fd and true or false end
+    if kind == "t" then
+        return #id == 16 and id:match("^%x+$") ~= nil and id ~= CS.data.dtInstall and CS.data.settings.dt and true or false
+    end
+    return false
+end
+
+-- A few of the sources we hold, in turn, to guild, group and channel; whoever lacks one asks for it
+function Share:Advertise()
+    if not Enabled() then return end
+    local keys = Sources()
+    if #keys == 0 then return end
+    local function Name(chatType, target, count)
+        for i = 0, math.min(count, #keys) - 1 do
+            local key = keys[(advertNext + i - 1) % #keys + 1]
+            local stamp = HeldStamp(key)
+            if stamp > 0 then
+                Send(chatType, target, ("A%s,%s,%d,%s,%s"):format(VERSION, CS.data.install, stamp, key, MyFaction()))
+            end
+        end
+    end
+    if IsInGuild() then Name("GUILD", nil, ADVERTS) end
+    local group = GroupType()
+    if group then Name(group, nil, ADVERTS) end
+    if channelOk then Name("CHANNEL", channelId, ADVERTS_CHANNEL) end
+    advertNext = (advertNext + ADVERTS - 1) % #keys + 1
+end
+
+-- A Drop Tables install as text: "m<npc>,bucket:kills:lootable:opened,...", "i<npc>,bucket:item:drops,..." and
+-- "s<npc>,skinned,item:drops,..."
+local function SerializeDT(origin)
+    local parts, size = {}, 0
+    local function Add(fields)
+        local entry = table.concat(fields, ",")
+        if size + #entry + 1 > RELAY_MAX_TEXT then return end
+        parts[#parts + 1] = entry
+        size = size + #entry + 1
+    end
+    for npc, origins in pairs(CS.data.bridges.dt) do
+        local e = origins[origin]
+        if e then
+            local m, items = { "m" .. npc }, { "i" .. npc }
+            for bucket, b in pairs(e.b) do
+                m[#m + 1] = ("%d:%d:%d:%d"):format(bucket, b[1], b[2], b[3])
+                for item, drops in pairs(e.i[bucket] or {}) do items[#items + 1] = ("%d:%d:%d"):format(bucket, item, drops) end
+            end
+            Add(m)
+            if #items > 1 then Add(items) end
+        end
+    end
+    for npc, origins in pairs(CS.data.bridges.dtSkins) do
+        local e = origins[origin]
+        if e then
+            local fields = { "s" .. npc, e.k }
+            for item, drops in pairs(e.i or {}) do fields[#fields + 1] = item .. ":" .. drops end
+            Add(fields)
+        end
+    end
+    return table.concat(parts, ";")
+end
+
+-- Drop Tables text back, checked as Drop Tables checks its own: buckets 1 to 6, loot never above kills
+function Share.ParseDT(text)
+    local mobs, skins = {}, {}
+    for entry in text:gmatch("[^;]+") do
+        local fields = { strsplit(",", entry) }
+        local kind, npc = fields[1]:match("^([mis])(%d+)$")
+        npc = tonumber(npc)
+        if kind == "m" and npc then
+            local e = { b = {}, i = {} }
+            for i = 2, #fields do
+                local b, k, l, o = fields[i]:match("^(%d):(%d+):(%d+):(%d+)$")
+                b, k, l, o = tonumber(b), tonumber(k), tonumber(l), tonumber(o)
+                if b and b >= 1 and b <= 6 and l <= k and o <= l and k <= 1000000 then e.b[b] = { k, l, o } end
+            end
+            if next(e.b) then mobs[npc] = e end
+        elseif kind == "i" and npc and mobs[npc] then
+            local e = mobs[npc]
+            for i = 2, #fields do
+                local b, item, drops = fields[i]:match("^(%d):(%d+):(%d+)$")
+                b, item, drops = tonumber(b), tonumber(item), tonumber(drops)
+                if b and e.b[b] and item and drops and drops >= 1 and drops <= e.b[b][3] * 100 then
+                    e.i[b] = e.i[b] or {}
+                    e.i[b][item] = drops
+                end
+            end
+        elseif kind == "s" and npc then
+            local k, items = tonumber(fields[2]), {}
+            for i = 3, #fields do
+                local item, drops = fields[i]:match("^(%d+):(%d+)$")
+                item, drops = tonumber(item), tonumber(drops)
+                if item and drops and k and drops <= k then items[item] = drops end
+            end
+            if k and k >= 1 and k <= 1000000 and next(items) then skins[npc] = { k = k, i = items } end
+        end
+    end
+    return mobs, skins
+end
+
+-- Relays and digests are compressed by the game: LibDeflate in Lua stalls frames on a source of hundreds of KB.
+-- Only its addon-channel escaping is used, which costs little and adds about 1%, where Base64 would add a third.
+local function Pack(text)
+    local packed = C_EncodingUtil.CompressString(text)
+    return packed and Deflate:EncodeForWoWAddonChannel(packed)
+end
+
+local function Unpack(data)
+    local raw = Deflate:DecodeForWoWAddonChannel(data)
+    return raw and C_EncodingUtil.DecompressString(raw)
+end
+
+-- One source as text, in the shapes its receivers store
+local function RelayText(key)
+    local kind, id = key:sub(1, 1), key:sub(3)
+    if key == "c:" .. CS.data.install then return Share:Serialize(RELAY_MAX_TEXT) end
+    if kind == "c" then return CS.data.shared[id] and SerializeSource(CS.data.shared[id], false, RELAY_MAX_TEXT) end
+    if kind == "t" then return SerializeDT(id) end
+    local peer = CS.data.bridges.fd[id]
+    if not peer then return nil end
+    local counts = {}
+    for npc, rec in pairs(peer.npcs or {}) do counts[npc] = { opened = rec.k, items = rec.i } end
+    return SerializeSource({ counts = counts, gather = peer.gather }, false, RELAY_MAX_TEXT)
+end
+
+-- Sends one source; onSent runs once its last piece is out. Returns how many pieces, or nil when there is nothing
+function Share:SendRelay(chatType, target, key, onSent)
+    local text = RelayText(key)
+    local data = text and text ~= "" and Pack(text)
+    if not data then return nil end
+    local n = math.max(1, math.ceil(#data / RELAY_CHUNK))
+    local head = ("Y%s,%s,%d,%s,"):format(VERSION, CS.data.install, HeldStamp(key), key)
+    for i = 1, n do
+        Send(chatType, target, head .. i .. "," .. n .. "," .. data:sub((i - 1) * RELAY_CHUNK + 1, i * RELAY_CHUNK), "BULK",
+            i == n and onSent or nil)
+    end
+    return n
+end
+
+-- One source goes out at a time, so relays share the send rate fairly and never crowd out hellos and requests
+local pushQueue, pushing = {}, nil
+local PUSH_QUEUE = 1000
+
+local function PushNext()
+    while not pushing and pushQueue[1] do
+        local job = table.remove(pushQueue, 1)
+        pushing = job
+        local function Done()
+            if pushing ~= job then return end
+            pushing = nil
+            PushNext()
+        end
+        local n = Share:SendRelay(job.t, job.target, job.key, Done)
+        if n then
+            -- a whisper to someone who left never reports back: move on after the time its pieces need
+            C_Timer.After(60 + n, Done)
+        else
+            pushing = nil
+        end
+    end
+end
+
+local function Push(t, target, key)
+    for _, job in ipairs(pushQueue) do
+        if job.target == target and job.key == key then return end
+    end
+    if #pushQueue >= PUSH_QUEUE then return end
+    pushQueue[#pushQueue + 1] = { t = t, target = target, key = key }
+    PushNext()
+end
+
+-- A relayed source arrived whole: stored like its owner's own transfer, and only when newer than what we hold
+function Share:StoreRelay(key, stamp, text, sender, install)
+    local kind, id = key:sub(1, 1), key:sub(3)
+    -- an install's own uncut data may replace the cut copy its older-style reply left at the same stamp
+    if stamp < HeldStamp(key) or (stamp == HeldStamp(key) and id ~= install) then return end
+    if kind == "c" then
+        local counts, prices, objects, objectPins, npcs, gather, quests, proven, fish, locale = Share.Parse(text)
+        -- no "from": the data is the install's own, so two relays of it never pass for two players
+        CS.data.shared[id] = KeepNames({ stamp = stamp, relayed = sender, at = time(), size = #text, counts = counts,
+            prices = prices, objects = objects, objectPins = objectPins, npcs = npcs, gather = gather, quests = quests, proven = proven,
+            fish = fish, locale = locale })
+        Share.Trim()
+    elseif kind == "f" then
+        local counts, _, _, _, _, gather = Share.Parse(text)
+        CS:GetModule("Listener").StoreFD(id, stamp, counts, gather)
+    else
+        CS:GetModule("Listener").StoreDT(id, Share.ParseDT(text))
+    end
+    Tally(heard.relayed, kind)
+end
+
+-- "A": someone holds a source newer than ours; ask them for it, within the same budget as hellos
+function Share:RelayOffered(key, stamp, faction, chatType, sender, bnAccount)
+    if not ValidKey(key) or (faction ~= "" and faction ~= MyFaction()) or stamp <= HeldStamp(key) then return end
+    local now = GetTime()
+    while requests[1] and now - requests[1] > 60 do table.remove(requests, 1) end
+    if asked[key] == stamp or #requests >= REQUESTS then return end
+    asked[key] = stamp
+    requests[#requests + 1] = now
+    local t, target = ReplyTarget(chatType, sender, bnAccount)
+    Send(t, target, ("W%s,%s,%d,%s"):format(VERSION, CS.data.install, HeldStamp(key), key))
+    Tally(heard.asked, "relay")
+end
+
+-- "W": sources go out one at a time through the queue, which paces them; the same source to the same player once
+-- per five minutes
+function Share:RelayAsked(key, have, chatType, sender, bnAccount)
+    if (not ValidKey(key) and key ~= "c:" .. CS.data.install) or HeldStamp(key) <= have then return end
+    local now = GetTime()
+    local who = (sender or ("bn:" .. tostring(bnAccount))) .. key
+    if now - (relayAnswered[who] or -999) < 300 then return end
+    relayAnswered[who] = now
+    heard.relays = heard.relays + 1
+    local t, target = ReplyTarget(chatType, sender, bnAccount)
+    Push(t, target, key)
+end
+
+-- Digests -------------------------------------------------------------------------
+-- Like Details' guild sync: "S" lists every source we hold with its stamp, ours included. Whoever reads it asks for
+-- each source the list holds newer, one at a time and each from one holder only, and answers with its own list once,
+-- so both sides fill in. Digests start only with players answering us directly, so a crowded channel never floods
+-- a newcomer.
+local DIGESTS = 6               -- digests we send per REPLY_WINDOW seconds
+local digestsSent = {}          -- GetTime() of recent digests
+local digested = {}             -- [install] = true once we sent them ours this session
+
+-- Every source we hold, ours first, by key: { key = stamp }, and the keys newest first
+local function Holdings()
+    local stamps, at = { ["c:" .. CS.data.install] = CS.data.countsStamp or 0 }, { ["c:" .. CS.data.install] = math.huge }
+    for _, key in ipairs(Sources()) do
+        local kind, id = key:sub(1, 1), key:sub(3)
+        stamps[key] = HeldStamp(key)
+        at[key] = kind == "c" and CS.data.shared[id].at or kind == "f" and CS.data.bridges.fd[id].at or 0
+    end
+    local keys = {}
+    for key, stamp in pairs(stamps) do
+        if stamp > 0 then keys[#keys + 1] = key end
+    end
+    table.sort(keys, function(a, b)
+        if (at[a] or 0) ~= (at[b] or 0) then return (at[a] or 0) > (at[b] or 0) end
+        return a < b
+    end)
+    return stamps, keys
+end
+
+function Share:SendDigest(t, target, install)
+    local now = GetTime()
+    while digestsSent[1] and now - digestsSent[1] > REPLY_WINDOW do table.remove(digestsSent, 1) end
+    if digested[install] or #digestsSent >= DIGESTS then return false end
+    digested[install] = true
+    digestsSent[#digestsSent + 1] = now
+    local stamps, keys = Holdings()
+    local parts = {}
+    for i, key in ipairs(keys) do parts[i] = key .. ":" .. stamps[key] end
+    local data = Pack(table.concat(parts, ";"))
+    if not data then return false end
+    local n = math.max(1, math.ceil(#data / RELAY_CHUNK))
+    local head = ("S%s,%s,%d,"):format(VERSION, CS.data.install, CS.data.countsStamp or 0)
+    for i = 1, n do
+        Send(t, target, head .. i .. "," .. n .. "," .. data:sub((i - 1) * RELAY_CHUNK + 1, i * RELAY_CHUNK), "BULK")
+    end
+    Tally(heard.digests, "sent")
+    return true
+end
+
+local pulls, pulling = {}, nil  -- sources to ask for, and the one asked for now
+local PULL_WAIT, PULLS = 180, 2000
+
+-- The next source on our list, unless we got it newer meanwhile; one whose holder never answers is given up on
+function Share:PullNext()
+    while not pulling and pulls[1] do
+        local job = table.remove(pulls, 1)
+        if job.stamp > HeldStamp(job.key) then
+            pulling = job
+            Send(job.t, job.target, ("W%s,%s,%d,%s"):format(VERSION, CS.data.install, HeldStamp(job.key), job.key))
+            C_Timer.After(PULL_WAIT, function() if pulling == job then self:PullDone(job.key) end end)
+        end
+    end
+end
+
+function Share:PullDone(key)
+    if pulling and pulling.key == key then
+        pulling = nil
+        self:PullNext()
+    end
+end
+
+-- Their digest arrived whole: ask for what they hold newer, unless another holder is already on the list for it,
+-- and send ours once
+function Share:DigestReceived(text, install, chatType, sender, bnAccount)
+    local t, target = ReplyTarget(chatType, sender, bnAccount)
+    local listed = {}
+    for _, job in ipairs(pulls) do listed[job.key] = true end
+    if pulling then listed[pulling.key] = true end
+    for key, stamp in text:gmatch("([cft]:%w+):(%d+)") do
+        stamp = tonumber(stamp)
+        if not listed[key] and #pulls < PULLS and ValidKey(key) and stamp > HeldStamp(key) then
+            listed[key] = true
+            pulls[#pulls + 1] = { key = key, stamp = stamp, t = t, target = target }
+        end
+    end
+    Tally(heard.digests, "received")
+    self:SendDigest(t, target, install)
+    self:PullNext()
+end
+
+-- The pieces of one transfer, by slot; the whole text once every piece is in
+local function Assemble(slot, stamp, kind, i, n, chunk)
+    local inc = incoming[slot]
+    if not inc or inc.stamp ~= stamp or inc.kind ~= kind then
+        local now, open, oldest = GetTime(), 0, nil
+        for key, other in pairs(incoming) do
+            if now - other.at > INCOMING_TTL then
+                incoming[key] = nil
+            else
+                open = open + 1
+                if not oldest or other.at < incoming[oldest].at then oldest = key end
+            end
+        end
+        if open >= INCOMING_MAX then incoming[oldest] = nil end
+        inc = { stamp = stamp, n = n, parts = {}, got = 0, kind = kind, at = now }
+        incoming[slot] = inc
+    end
+    if not inc.parts[i] then
+        inc.parts[i] = chunk
+        inc.got = inc.got + 1
+    end
+    if inc.got < inc.n then return nil end
+    incoming[slot] = nil
+    return table.concat(inc.parts)
+end
+
 function Share:OnMessage(msg, chatType, sender, bnAccount)
     if not Enabled() then return end
     local kind, version, install, stamp, rest = msg:match("^(%a)(%d+),(%x+),(%d+),?(.*)$")
@@ -432,18 +898,23 @@ function Share:OnMessage(msg, chatType, sender, bnAccount)
             if opposite then
                 -- the opposite faction: ask on the channel, naming their install ("Q" is unknown to older versions)
                 if channelOk then
-                    Send("CHANNEL", channelId, ("Q%s,%s,%d,%s,z"):format(VERSION, CS.data.install, have, install))
+                    Send("CHANNEL", channelId, ("Q%s,%s,%d,%s,z,d"):format(VERSION, CS.data.install, have, install))
                     Tally(heard.asked, "channel")
                 end
             else
                 local t, target = ReplyTarget(chatType, sender, bnAccount)
-                -- ",z": we read compressed data
-                Send(t, target, "R" .. VERSION .. "," .. CS.data.install .. "," .. have .. ",z")
+                -- ",z": we read compressed data; ",d": we read relays, so send yours uncut as one
+                Send(t, target, "R" .. VERSION .. "," .. CS.data.install .. "," .. have .. ",z,d")
                 Tally(heard.asked, t == "BN" and "Battle.net" or "whisper")
                 -- and tell them about ours, so both sides catch up
                 Greet(t, target)
                 greeted[install] = true
             end
+        end
+        -- a player answering us directly: our digest, so each side asks the other for what it lacks
+        if (chatType == "WHISPER" or chatType == "BN") and not digested[install] then
+            local t, target = ReplyTarget(chatType, sender, bnAccount)
+            self:SendDigest(t, target, install)
         end
         -- hellos go out only at login and after new loot, so a peer already online would never hear about ours
         if not greeted[install] then
@@ -476,7 +947,12 @@ function Share:OnMessage(msg, chatType, sender, bnAccount)
             lastBroadcast = now
             heard.broadcasts = heard.broadcasts + 1
             CS:Debug("broadcasting our counts on the channel for the opposite faction")
-            self:SendData("CHANNEL", channelId, true)
+            -- ",d": the asker reads relays, so ours goes uncut as one; older askers get the cut broadcast
+            if rest:find(",d", 1, true) then
+                Push("CHANNEL", channelId, "c:" .. CS.data.install)
+            else
+                self:SendData("CHANNEL", channelId, true)
+            end
         end
     elseif kind == "R" then
         -- everyone on the channel may ask at once: a few replies per ten minutes, one per player per five
@@ -490,35 +966,44 @@ function Share:OnMessage(msg, chatType, sender, bnAccount)
             local t, target = ReplyTarget(chatType, sender, bnAccount)
             heard.replies = heard.replies + 1
             CS:Debug("sending our counts to %s (%s)", tostring(sender or bnAccount), chatType)
-            self:SendData(t, target, rest == "z")
+            -- ",d": they read relays, so ours goes uncut as one; older versions get the cut reply
+            if rest:find(",d", 1, true) then
+                Push(t, target, "c:" .. CS.data.install)
+            else
+                self:SendData(t, target, rest == "z")
+            end
         end
+    elseif kind == "A" then
+        local key, faction = rest:match("^([^,]+),?(%a*)$")
+        if key and key ~= "c:" .. install then self:RelayOffered(key, stamp, faction, chatType, sender, bnAccount) end
+    elseif kind == "W" then
+        if rest ~= "" then self:RelayAsked(rest, stamp, chatType, sender, bnAccount) end
+    elseif kind == "Y" then
+        local key, i, n, chunk = rest:match("^([^,]+),(%d+),(%d+),(.*)$")
+        i, n = tonumber(i), tonumber(n)
+        if not key or not i or not n or n > RELAY_MAX_PARTS or i > n or not ValidKey(key) then return end
+        local text = Assemble("y" .. key, stamp, kind, i, n, chunk)
+        if not text then return end
+        if HeldStamp(key) == 0 and not CS.AllowNewPeer("relay:" .. (sender or tostring(bnAccount)), RELAY_NEW_PER_SENDER) then
+            return
+        end
+        text = Unpack(text)
+        if text then self:StoreRelay(key, stamp, text, sender, install) end
+        self:PullDone(key)
+    elseif kind == "S" then
+        local i, n, chunk = rest:match("^(%d+),(%d+),(.*)$")
+        i, n = tonumber(i), tonumber(n)
+        if not i or not n or n > 200 or i > n then return end
+        local text = Assemble("s" .. install, stamp, kind, i, n, chunk)
+        text = text and Unpack(text)
+        if text then self:DigestReceived(text, install, chatType, sender, bnAccount) end
     elseif kind == "D" or kind == "Z" then
         local i, n, chunk = rest:match("^(%d+),(%d+),(.*)$")
         i, n = tonumber(i), tonumber(n)
         if not i or not n or n > 200 or i > n then return end
-        local inc = incoming[install]
-        if not inc or inc.stamp ~= stamp or inc.kind ~= kind then
-            local now, open, oldest = GetTime(), 0, nil
-            for key, other in pairs(incoming) do
-                if now - other.at > INCOMING_TTL then
-                    incoming[key] = nil
-                else
-                    open = open + 1
-                    if not oldest or other.at < incoming[oldest].at then oldest = key end
-                end
-            end
-            if open >= INCOMING_MAX then incoming[oldest] = nil end
-            inc = { stamp = stamp, n = n, parts = {}, got = 0, kind = kind, at = now }
-            incoming[install] = inc
-        end
-        if not inc.parts[i] then
-            inc.parts[i] = chunk
-            inc.got = inc.got + 1
-        end
-        if inc.got == inc.n then
-            incoming[install] = nil
+        local text = Assemble(install, stamp, kind, i, n, chunk)
+        if text then
             if not shared[install] and not CS.AllowNewPeer(sender or tostring(bnAccount), NEW_PER_SENDER) then return end
-            local text = table.concat(inc.parts)
             if kind == "Z" then
                 local raw = Deflate:DecodeForWoWAddonChannel(text)
                 text = raw and Deflate:DecompressDeflate(raw)
@@ -526,10 +1011,10 @@ function Share:OnMessage(msg, chatType, sender, bnAccount)
             end
             Tally(heard.data, chatType)
             CS:Debug("counts received from %s (%s, install %s)", tostring(sender or bnAccount), chatType, install)
-            local counts, prices, objects, objectPins, npcs, gather, quests, proven, fish = Share.Parse(text)
-            shared[install] = { stamp = stamp, from = sender, at = time(), counts = counts, prices = prices,
-                objects = objects, objectPins = objectPins, npcs = npcs, gather = gather, quests = quests, proven = proven,
-                fish = fish }
+            local counts, prices, objects, objectPins, npcs, gather, quests, proven, fish, locale = Share.Parse(text)
+            shared[install] = KeepNames({ stamp = stamp, from = sender, at = time(), size = #text, counts = counts,
+                prices = prices, objects = objects, objectPins = objectPins, npcs = npcs, gather = gather, quests = quests, proven = proven,
+                fish = fish, locale = locale })
             Share.Trim()
             CS:CountsChanged(false, "shared")
         end
@@ -581,6 +1066,8 @@ function Share:Status()
         ("Sent: %d replies, %d channel broadcasts%s."):format(heard.replies, heard.broadcasts,
             wait > 0 and heard.broadcasts > 0 and (" (next in %d min)"):format(math.ceil(wait / 60)) or ""),
         ("Kept: counts from %d other Craftseeker users."):format(Count(CS.data.shared)),
+        ("Relayed: %d sources sent on, received %s. Digests: %s; %d sources waiting to go out, %d to ask for."):format(
+            heard.relays, Breakdown(heard.relayed), Breakdown(heard.digests), #pushQueue, #pulls),
     }
 end
 
@@ -646,6 +1133,7 @@ function Share:OnEnable()
         CS.data.install = ("%08x"):format(math.random(0, 0x7fffffff))
     end
     Share.Trim()
+    CleanOldPeers()
     addonVersion = C_AddOns.GetAddOnMetadata("Craftseeker", "Version")
     C_ChatInfo.RegisterAddonMessagePrefix(PREFIX)
     self:RegisterEvent("CHAT_MSG_ADDON")
@@ -657,4 +1145,6 @@ function Share:OnEnable()
     self:ScheduleTimer("JoinChannel", 8)
     self:ScheduleTimer("Hello", 30)
     self:ScheduleRepeatingTimer("HelloIfChanged", HELLO_EVERY)
+    self:ScheduleTimer("Advertise", 60)
+    self:ScheduleRepeatingTimer("Advertise", ADVERT_EVERY)
 end

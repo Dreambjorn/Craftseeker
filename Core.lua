@@ -94,7 +94,7 @@ function CS:SlashCommand(input)
     elseif cmd == "share" then
         data.settings.share = not data.settings.share
         self:GetModule("Share"):Apply()
-        self:Print("sharing loot counts", data.settings.share and "on" or "off")
+        self:Print("sharing data", data.settings.share and "on" or "off")
     elseif cmd == "options" or cmd == "config" then
         self:OpenSettings()
     elseif cmd == "minimap" then
@@ -122,7 +122,7 @@ function CS:SlashCommand(input)
         self:Print(self:CountRecipes() .. " recipes, " .. unseen .. " more not seen on Forever yet, " .. reagents
             .. " reagents, sources for " .. srcs .. " items, "
             .. "loot counts from " .. peers .. " other Craftseeker user" .. (peers == 1 and "" or "s")
-            .. ", " .. dt .. " Drop Tables and " .. fd .. " Forever Drops users")
+            .. ", " .. dt .. " Drop Tables and " .. fd .. " other loot addon users")
         for p, n in pairs(profs) do
             print("  " .. p .. ": " .. n)
         end
