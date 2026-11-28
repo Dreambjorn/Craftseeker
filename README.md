@@ -8,20 +8,18 @@ Alt+Click any item to see every recipe it goes into, how to learn each one, and 
 ---
 What it shows:
 
-- Recipes that use an item
-- Recipes that make an item
-- How to learn each recipe
-- Where to get a reagent, with drop rates
-- Reagent compendium: every reagent by kind, or what a zone gives and how
-- Chests and containers, with their rates
-- Which items enchanters disenchant for each dust, essence and shard, and which of their own gear gives it
-- Recipe items and what they teach
-- Recipes in the profession window's categories
-- Skill-up arrows
-- Which of your characters know a recipe
-- Reagent counts in your bags, bank and alts
-- Shopping list for tracked recipes
-- Map pins, TomTom too
+- Recipes That Use or Make an Item
+- How to Learn Every Recipe
+- Reagent Sources and Drop Rates
+- Reagent Compendium
+- Disenchanting for Enchanters
+- Your Professions, Known and to Learn
+- Profession Categories and Skill-Ups
+- Alts Who Know a Recipe
+- Reagent Counts Across Characters
+- Shopping List
+- Auction House Recipes
+- Map Pins and TomTom
 
 <img alt="A recipe with its reagents, trainers and where to get a reagent" src="https://raw.githubusercontent.com/Dreambjorn/Craftseeker/main/.github/images/item-page.webp" />
 
@@ -29,7 +27,7 @@ What it shows:
 
 ---
 
-Two tabs sit under the window. Workbench lists your favorite and tracked recipes, then the reagents in your bags and bank; search there for any item or recipe and narrow the lists with the Filter button. Compendium lists every reagent your recipes use by kind, or what a zone gives and how; pick one to see where it comes from while the list stays. Each tab returns to where you left it. Sort source tables by clicking a column title, or limit them to your zone or creatures near your level. Hide any profession or class in the settings.
+Two tabs sit under the window. Workbench lists your favorite and tracked recipes, the reagents in your bags and bank, and each of your professions with what it knows and can still learn; search there for any item or recipe and narrow the lists with the Filter button. Compendium lists every reagent your recipes use by kind, or what a zone gives and how; pick one to see where it comes from while the list stays. Each tab returns to where you left it. Sort source tables by clicking a column title, or limit them to your zone or creatures near your level. Hide any profession or class in the settings.
 
 <img alt="Shopping list with the cheapest vendor" src="https://raw.githubusercontent.com/Dreambjorn/Craftseeker/main/.github/images/shopping-list.webp" />
 
