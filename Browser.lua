@@ -1026,19 +1026,33 @@ local function AddAbility(itemID)
     local a = CS.ABILITY_SOURCES[itemID]
     if not a then return false end
     AddHeading("Made by a class ability", "cast")
-    AddText(("%s, a %s ability"):format(C_Spell.GetSpellName(a[1]) or ("spell " .. a[1]), a[2]))
+    cursor = cursor - 2
+    local name = C_Spell.GetSpellName(a[1]) or ("spell " .. a[1])
+    local slot = AddSlot(nil, a[1], name .. "\n" .. GREY .. ("A %s ability|r"):format(a[2]))
+    slot:SetPoint("TOPLEFT", 0, cursor)
+    slot.Text:SetWidth(DETAIL_W - SLOT - 20)
+    cursor = cursor - SLOT - 8
     return true
+end
+
+-- An item as a slot with its quality-coloured name and a grey note: hover for its tooltip, click for its page
+local function ItemSlotLine(itemID, note, col)
+    CS:LoadItem(itemID)
+    local name, q = CS:ItemName(itemID) or ("item " .. itemID), QualityColor(itemID)
+    local slot = AddSlot(itemID, nil, (q and (q.hex .. name .. "|r") or name) .. "\n" .. GREY .. note .. "|r")
+    slot:SetPoint("TOPLEFT", col * REAGENT_COL, cursor)
+    slot.Text:SetWidth(REAGENT_COL - SLOT - 20)
 end
 
 -- An item whose use makes it: the Salt Shaker refines Deeprock Salt for a leatherworker
 local function AddDevice(itemID)
     local d = CS.DEVICE_SOURCES[itemID]
     if not d then return false end
-    CS:LoadItem(d[1])
-    CS:LoadItem(d[5])
     AddHeading("Made with an item", "repair")
-    AddText(("%s, with %s %d, from %s"):format(CS:ItemName(d[1]) or ("item " .. d[1]), d[3], d[4],
-        CS:ItemName(d[5]) or ("item " .. d[5])))
+    cursor = cursor - 2
+    ItemSlotLine(d[1], ("Needs %s %d"):format(d[3], d[4]), 0)
+    ItemSlotLine(d[5], "Used up each time", 1)
+    cursor = cursor - REAGENT_STEP
     return true
 end
 
