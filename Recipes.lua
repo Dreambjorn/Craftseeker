@@ -883,12 +883,14 @@ function CS:ItemName(itemID, quiet)
     return baked and baked[1]
 end
 
+-- kept per name, not per key: a built-in name read before the client cached the item gives way to the client's own
+local lowerOf = {}
 local function Lower(key, name)
     if not name then return nil end
     local l = lowerNames[key]
-    if not l then
+    if not l or lowerOf[key] ~= name then
         l = name:lower()
-        lowerNames[key] = l
+        lowerNames[key], lowerOf[key] = l, name
     end
     return l
 end
