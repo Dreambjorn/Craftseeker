@@ -3029,6 +3029,35 @@ function Browser:OnEnable()
     self:RegisterEvent("ITEM_DATA_LOAD_RESULT", "ItemDataArrived")
     self:RegisterEvent("TOOLTIP_DATA_UPDATE")
     -- Alt+Click any item (bags, bank, loot...) to look it up; Shift+Click drops it into a focused search box
+    -- the profession window's reagent slots answer Shift alone (Blizzard_ProfessionsRecipeSchematicForm, forever
+    -- branch): Alt+Click looks a reagent up here too. Its output icon goes through HandleModifiedItemClick below
+    local hookedSlots = {}
+    local function HookSlots(form)
+        for _, slots in pairs(form.reagentSlots or {}) do
+            for _, slot in ipairs(slots) do
+                local button = slot.Button
+                if button and not hookedSlots[button] then
+                    hookedSlots[button] = true
+                    button:HookScript("OnClick", function()
+                        if not (IsAltKeyDown() and not IsShiftKeyDown() and not IsControlKeyDown()) then return end
+                        local schematic = slot.GetReagentSlotSchematic and slot:GetReagentSlotSchematic()
+                        local reagent = schematic and schematic.reagents and schematic.reagents[1]
+                        if reagent and reagent.itemID then self:Show("item:" .. reagent.itemID) end
+                    end)
+                end
+            end
+        end
+    end
+    local function HookProfessionWindow()
+        local form = ProfessionsFrame and ProfessionsFrame.CraftingPage and ProfessionsFrame.CraftingPage.SchematicForm
+        if not form or hookedSlots[form] then return end
+        hookedSlots[form] = true
+        hooksecurefunc(form, "Init", HookSlots)
+    end
+    if C_AddOns.IsAddOnLoaded("Blizzard_Professions") then HookProfessionWindow() end
+    self:RegisterEvent("ADDON_LOADED", function(_, name)
+        if name == "Blizzard_Professions" then HookProfessionWindow() end
+    end)
     hooksecurefunc("HandleModifiedItemClick", function(link)
         if not link or CS.IsSecret(link) or not link:find("item:") then return end
         if IsAltKeyDown() and not IsShiftKeyDown() and not IsControlKeyDown() then
