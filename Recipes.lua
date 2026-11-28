@@ -550,7 +550,8 @@ local function SeenNpcs(list, width)
     local mine, out = CS.PlayerFaction(), {}
     for i = 1, #list, width do
         if ForMe(list[i + 2], mine) then
-            out[#out + 1] = { npc = list[i], name = list[i + 1], zone = MapName(list[i + 3]),
+            -- the client's own language first: some baked names came from other-language recordings
+            out[#out + 1] = { npc = list[i], name = CS:NpcName(list[i]) or list[i + 1], zone = MapName(list[i + 3]),
                 copper = list[i + 4], stack = width == 6 and list[i + 5] or nil, pin = CS:GetPin(list[i]) }
         end
     end
