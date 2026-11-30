@@ -1567,8 +1567,30 @@ end
 
 local function BuildDetail(panel)
     detail = {}
-    detail.Background = panel:CreateTexture(nil, "BACKGROUND")
+    -- Textures load in the background and draw nothing until then (checked in game 2026-11-30): a new background goes
+    -- on the second texture and takes over once its file is in, so the pane never shows empty
+    detail.Background, detail.BackgroundNext = panel:CreateTexture(nil, "BACKGROUND"), panel:CreateTexture(nil, "BACKGROUND")
     detail.Background:SetAllPoints()
+    detail.BackgroundNext:SetAllPoints()
+    detail.BackgroundNext:SetAlpha(0)
+    local watcher, waitStart = CreateFrame("Frame", nil, panel), 0
+    local function Swap()
+        watcher:SetScript("OnUpdate", nil)
+        detail.Background, detail.BackgroundNext = detail.BackgroundNext, detail.Background
+        detail.Background:SetAlpha(1)
+        detail.BackgroundNext:SetAlpha(0)
+    end
+    function detail.SetBackground(atlas)
+        if detail.atlas == atlas then return end
+        detail.atlas = atlas
+        detail.BackgroundNext:SetAtlas(atlas)
+        if detail.BackgroundNext:IsObjectLoaded() then return Swap() end
+        -- a second at most, then shown however far it got
+        waitStart = GetTime()
+        watcher:SetScript("OnUpdate", function()
+            if detail.BackgroundNext:IsObjectLoaded() or GetTime() - waitStart > 1 then Swap() end
+        end)
+    end
     local border = CreateFrame("Frame", nil, panel, "NineSlicePanelTemplate")
     border:SetAllPoints()
     NineSliceUtil.ApplyLayoutByName(border, "InsetFrameTemplate")
@@ -1875,14 +1897,14 @@ function DrawDetail(keep)
     if not keep then wipe(expanded) end
     ResetDetail()
     if itemPage and currentItem then
-        detail.Background:SetAtlas("Professions-Recipe-Background")
+        detail.SetBackground("Professions-Recipe-Background")
         if not keep then detail.scroll:SetVerticalScroll(0) end
         return DrawItemPage(currentItem)
     end
     local rec = selectedRecipe and CS.recipes[selectedRecipe]
     local atlas = rec and rec.p and ("Professions-Recipe-Background-" .. rec.p:gsub("%s", ""))
     if not (atlas and C_Texture.GetAtlasInfo(atlas)) then atlas = "Professions-Recipe-Background" end
-    detail.Background:SetAtlas(atlas)
+    detail.SetBackground(atlas)
     if not keep then detail.scroll:SetVerticalScroll(0) end
     cursor = 8 -- the first section's gap brings it to the top
     if not rec and compendium then
@@ -2940,10 +2962,34 @@ local function SearchText(query)
     searchBox:SetText(itemID and CS:ItemName(itemID) or query)
 end
 
+-- The first opening draws every texture for the first time, and textures load in the background: the window stays
+-- clear until they are in, a second at most, so it never shows half drawn
+function Browser:RevealWhenLoaded()
+    f:SetAlpha(0)
+    self.revealer = self.revealer or CreateFrame("Frame", nil, f)
+    local start = GetTime()
+    local function Loaded(frame)
+        for _, r in ipairs({ frame:GetRegions() }) do
+            if r:IsObjectType("Texture") and r:IsVisible() and not r:IsObjectLoaded() then return false end
+        end
+        for _, child in ipairs({ frame:GetChildren() }) do
+            if child:IsVisible() and not Loaded(child) then return false end
+        end
+        return true
+    end
+    self.revealer:SetScript("OnUpdate", function(watcher)
+        if GetTime() - start > 1 or Loaded(f) then
+            watcher:SetScript("OnUpdate", nil)
+            f:SetAlpha(1)
+        end
+    end)
+end
+
 -- fromTyping: the search box already holds the text, so don't overwrite it mid-edit; spot: a saved page's picks
 function Browser:Show(query, fromTyping, spot)
     if not f then
         Build()
+        self:RevealWhenLoaded()
         -- the compendium's zone index starts with the window, in small slices, so it is ready when wanted
         f:HookScript("OnHide", function()
             CS.indexHurry = false
