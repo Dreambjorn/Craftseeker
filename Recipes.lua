@@ -372,8 +372,17 @@ local function Prof(a, b)
     return b or a
 end
 
+-- Weapons and armour open a loot window only when disenchanted
+function CS.IsGear(itemID)
+    local classID = select(6, C_Item.GetItemInfoInstant(itemID))
+    return classID == 2 or classID == 4
+end
+
 local function AddGather(index, kind, id, e, own)
     if not e or not e.k or e.k <= 0 then return end
+    local prof = e.p
+    -- earlier versions saved some disenchants as containers opened
+    if kind == "c" and CS.IsGear(id) then kind, prof = "e", "Disenchanting" end
     local key = kind .. id
     for item, drops in pairs(e.i or {}) do
         local byKey = index[item]
@@ -387,7 +396,7 @@ local function AddGather(index, kind, id, e, own)
             byKey[key] = t
         end
         t.k, t.drops = t.k + e.k, t.drops + drops
-        t.p, t.n = Prof(t.p, e.p), t.n or e.n
+        t.p, t.n = Prof(t.p, prof), t.n or e.n
         if own then t.own = t.own + e.k end
     end
 end

@@ -283,6 +283,14 @@ function Recorder:LOOT_READY()
     local fishing = IsFishingLoot()
     local gathering = lastGather and now - lastGather.at < GATHER_WINDOW and lastGather.prof or nil
     lastGather = nil
+    -- the cast's success can come after its loot window; loot from a weapon or armour piece is a disenchant all the same
+    if gathering ~= "Disenchanting" then
+        local guid = GetNumLootItems() > 0 and GetLootSourceInfo(1)
+        local gear = guid and not CS.IsSecret(guid) and guid:match("^Item") and ContainerID(guid)
+        if gear and CS.IsGear(gear) then
+            gathering, disenchanting = "Disenchanting", { id = gear, at = now }
+        end
+    end
     -- a disenchant counts once per item, whatever source the loot names; the item is gone by now
     if gathering == "Disenchanting" then
         local item = disenchanting and now - disenchanting.at < 10 and disenchanting.id
