@@ -73,6 +73,11 @@ function CS:NpcName(npcID)
     return self:HasQuestieDB() and NpcDB.Get(npcID, "name") or (self.BUILTIN_NAMES and self.BUILTIN_NAMES[npcID]) or nil
 end
 
+-- An item's name from QuestieDB, so a chest the client hasn't cached yet never shows as "Item 6353" first
+function CS:QuestieItemName(itemID)
+    return itemID and self:HasQuestieDB() and ItemDB.Get(itemID, "name") or nil
+end
+
 -- Herb nodes only the tauren Cultivation opens (lock 4522, spell 1312650). Which lock a node has is server data, not
 -- in DB2, so the ids are listed; each was checked on its object page (2026-11-27)
 CS.CULTIVATION_NODES = {}
