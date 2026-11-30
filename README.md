@@ -27,7 +27,7 @@ What it shows:
 
 ---
 
-Workbench holds your favorites, tracked recipes, reagents and professions, while Compendium lists every reagent by kind or zone. You can search, filter, sort source tables, and hide any profession or class in the settings.
+Workbench holds your favorites, tracked recipes, reagents and professions, while Compendium lists every reagent by kind or zone. You can search, filter, sort source tables, and hide any profession or class in the settings. Tick "Reopen where you left off" to have `/cs` bring back the page you closed.
 
 <img alt="Shopping list with the cheapest vendor" src="https://raw.githubusercontent.com/Dreambjorn/Craftseeker/main/.github/images/shopping-list.webp" />
 
@@ -37,7 +37,7 @@ Workbench holds your favorites, tracked recipes, reagents and professions, while
 
 ---
 
-Drop rates improve as you play. Every loot, gathered node, disenchant and catch is counted and shared with other Craftseeker users online, who pass it on to players you never meet.
+Drop rates improve as you play. Every loot, gathered node, disenchant and catch is counted and shared with other Craftseeker users online, who pass it on to players you never meet. Disenchant chances add up items of one quality and level band, or show each item on its own.
 
 <img alt="Drop rates by creature and the containers a reagent comes from" src="https://raw.githubusercontent.com/Dreambjorn/Craftseeker/main/.github/images/source-tables.webp" />
 
@@ -97,7 +97,7 @@ With [QuestieDB](https://github.com/Questie/QuestieDB) installed, Craftseeker al
 
 **Q: Sharing doesn't seem to work.**
 
-**A:** Run `/cs status` to see whether the hidden channel works and what was sent and heard. "Show debug messages" in the settings prints more.
+**A:** Run `/cs status` to see whether sharing works and what it brought this session. "Show debug messages" in the settings adds the routes used and prints more.
 
 ---
 
