@@ -1059,13 +1059,14 @@ local GOLD, WHITE = "|cffffd100", "|cffffffff"
 local function N(n) return WHITE .. n .. "|r" end
 local ROUTES = { BN = "Battle.net", WHISPER = "whisper", CHANNEL = "channel", PARTY = "party", RAID = "raid",
     GUILD = "guild", INSTANCE_CHAT = "instance", relay = "relay", ["BATTLE.NET"] = "Battle.net" }
-local RELAYS = { c = "from Craftseeker users", f = "from other loot addons", d = "from Drop Tables" }
+local SOURCES = { c = "Craftseeker users", f = "other loot addons", t = "Drop Tables" }
 
+-- "3 whisper, 2 channel": routes by their game names, sources by what they are
 local function Breakdown(t, names)
     local out = {}
     for key, n in pairs(t) do
-        local name = (names and names[key]) or (ROUTES[key:upper()] or ROUTES[key] or key:lower())
-        out[#out + 1] = names and (N(n) .. " " .. name) or (name .. " " .. N(n))
+        local name = names and (names[key] or "other") or ROUTES[key:upper()] or ROUTES[key] or key:lower():gsub("_", " ")
+        out[#out + 1] = N(n) .. " " .. name
     end
     table.sort(out)
     return #out > 0 and table.concat(out, ", ") or "none"
@@ -1077,26 +1078,45 @@ local function Count(t)
     return n
 end
 
+local function Sum(t)
+    local n = 0
+    for _, v in pairs(t) do n = n + v end
+    return n
+end
+
+local function Plural(n, word)
+    return N(n) .. " " .. word .. (n == 1 and "" or "s")
+end
+
+-- /cs status: whether sharing works and what it brought, in plain words; the routes behind it with debug on
 function Share:Status()
-    local channel = not Enabled() and "sharing is off (/cs share)"
-        or not channelId and "not joined"
-        or channelOk and ("joined as channel %s, self-test passed"):format(N(channelId))
-        or channelOk == false and ("joined as channel %s, self-test failed: addon messages don't cross it"):format(N(channelId))
-        or ("joined as channel %s, self-test waiting"):format(N(channelId))
+    local state = not Enabled() and "off. Turn it on with /cs share"
+        or channelOk == false and "on, but the hidden channel carries no addon data this session; guild, group and friends still share"
+        or not channelId and "on, joining the hidden channel"
+        or channelOk and ("on, hidden channel %s working"):format(N(channelId))
+        or ("on, testing hidden channel %s"):format(N(channelId))
+    local function L(label) return GOLD .. label .. "|r " end
+    local opposite = Count(heard.opposite)
+    local received, sent = Sum(heard.data) + Sum(heard.relayed), heard.replies + heard.broadcasts + heard.relays
     local wait = BROADCAST_EVERY - (GetTime() - lastBroadcast)
-    local function L(label) return GOLD .. label .. "|r" end
-    return {
-        ("%s %s: %s. You are %s."):format(L("Channel"), CHANNEL, channel, MyFaction() == "H" and "Horde" or "Alliance"),
-        ("%s from %s installs, %s of them the opposite faction: %s."):format(L("Hellos heard"), N(Count(heard.installs)),
-            N(Count(heard.opposite)), Breakdown(heard.hellos)),
-        ("%s %s. %s %s."):format(L("You asked for data:"), Breakdown(heard.asked), L("Data received:"), Breakdown(heard.data)),
-        ("%s %s replies, %s channel broadcasts%s."):format(L("You sent"), N(heard.replies), N(heard.broadcasts),
-            wait > 0 and heard.broadcasts > 0 and (" (next in %s min)"):format(N(math.ceil(wait / 60))) or ""),
-        ("%s counts from %s other Craftseeker users."):format(L("Kept"), N(Count(CS.data.shared))),
-        ("%s sent on %s sources; received %s."):format(L("Relays:"), N(heard.relays), Breakdown(heard.relayed, RELAYS)),
-        ("%s %s. Waiting: %s sources to send, %s to ask for."):format(L("Digests:"), Breakdown(heard.digests),
-            N(#pushQueue), N(#pulls)),
+    local lines = {
+        L("Sharing") .. state .. ". You are " .. (MyFaction() == "H" and "Horde" or "Alliance") .. ".",
+        L("Players") .. Plural(Count(heard.installs), "Craftseeker user") .. " heard this session"
+            .. (opposite > 0 and (", %s of them on the opposite faction"):format(N(opposite)) or "") .. ".",
+        L("Data") .. "kept from " .. Plural(Count(CS.data.shared), "other user") .. ". This session: "
+            .. Plural(received, "transfer") .. " received, " .. N(sent) .. " sent"
+            .. (wait > 0 and heard.broadcasts > 0 and (", next broadcast in %s min"):format(N(math.ceil(wait / 60))) or "") .. ".",
     }
+    if #pushQueue + #pulls > 0 then
+        lines[#lines + 1] = L("Waiting") .. ("%s to send, %s to ask for."):format(N(#pushQueue), N(#pulls))
+    end
+    if CS.data.settings.debug then
+        lines[#lines + 1] = L("Heard from") .. Breakdown(heard.hellos) .. ". " .. L("Asked over") .. Breakdown(heard.asked)
+            .. ". " .. L("Received over") .. Breakdown(heard.data) .. "."
+        lines[#lines + 1] = L("Passed on from") .. Breakdown(heard.relayed, SOURCES) .. ". " .. L("Lists")
+            .. ("%s received, %s sent."):format(N(heard.digests.received or 0), N(heard.digests.sent or 0))
+    end
+    return lines
 end
 
 -- The hidden channel reaches Craftseeker users who share no guild, group or friends list
