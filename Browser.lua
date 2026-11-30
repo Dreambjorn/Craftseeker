@@ -590,12 +590,13 @@ local function TableLimit(key)
     return expanded[key] or TABLE_ROWS
 end
 
--- Sortable columns of a source table: [column] = { function(entry) return value end, descending first }.
--- The player's choice per table is kept across sessions; nil keeps the table's own order.
+-- Sortable columns of a source table: [column] = { function(entry) return value end, descending first }, and
+-- default = the column used until the player picks one. The choice per table is kept across sessions.
 local function SortChoice(key, columns)
     local s = CS.data.settings.sorts[key]
-    local c = s and columns and columns[s[1]]
-    if c then return s[1], (c[2] == true) ~= (s[2] == true), c[1] end
+    local column = s and s[1] or columns and columns.default
+    local c = columns and column and columns[column]
+    if c then return column, (c[2] == true) ~= (s and s[2] == true), c[1] end
 end
 
 local function ApplySort(list, key, columns)
@@ -603,18 +604,20 @@ local function ApplySort(list, key, columns)
     if get then CS.SortBy(list, get, descending) end
 end
 
--- A click on a column title sorts by it, a second reverses it, a third goes back to the table's own order
+-- A click on a column title sorts by it, a second reverses it, a third goes back to the table's default
 local function ClickSort(key, column, columns)
     if not (columns and columns[column]) then return end
     local sorts = CS.data.settings.sorts
-    local s = sorts[key]
+    local s = sorts[key] or (columns.default and { columns.default, false })
+    local pick
     if not s or s[1] ~= column then
-        sorts[key] = { column, false }
+        pick = { column, false }
     elseif not s[2] then
-        s[2] = true
-    else
-        sorts[key] = nil
+        pick = { column, true }
     end
+    -- the default is kept as no choice
+    if pick and pick[1] == columns.default and not pick[2] then pick = nil end
+    sorts[key] = pick
     ShowDetail(true)
 end
 
@@ -887,7 +890,7 @@ local function AddObjects(itemID, qs, heading, key, rates)
     if #list == 0 then return false end
     local columns = { { function(e) return Lower(e.name) end }, nil, { function(e) return Lower(e.zones[1]) end },
         { function(e) return CS.RateFloor(e.chance and e.chance / 100, e.k) end, true },
-        { function(e) return e.chance and e.k end, true } }
+        { function(e) return e.chance and e.k end, true }, default = 4 }
     ApplySort(list, key, columns)
     AddHeading(heading, "lootall")
     local rows = {}
@@ -956,7 +959,7 @@ local function AddGathering(itemID, rates, qs)
     end
     local columns = { { function(g) return Lower(g.label) end }, { function(g) return g.p end },
         { function(g) return Lower(g.zones[1]) end }, { function(g) return CS.RateFloor(g.chance and g.chance / 100, g.k) end, true },
-        { function(g) return g.k end, true } }
+        { function(g) return g.k end, true }, default = 4 }
     local sortBy = SortChoice("gathering", columns)
     if sourceFilter or sortBy then
         -- chance and count need nothing more; names, places and levels do
@@ -1183,7 +1186,7 @@ local function AddDrops(itemID, qs, heading, key, rates)
     end
     local columns = { { function(e) return Lower(e.name) end }, { function(e) return (CS.LevelRange(e.level)) end },
         { function(e) return Lower(e.zones[1]) end }, { function(e) return CS.RateFloor(e.chance and e.chance / 100, e.sample) end, true },
-        { function(e) return e.chance and e.kills end, true } }
+        { function(e) return e.chance and e.kills end, true }, default = 4 }
     -- rows past the table's fold aren't built: a reagent can drop from hundreds of creatures, redrawn on every loot;
     -- the switches and a level or zone sort need every row's level and places, so only then are all completed
     local sortBy = SortChoice(key, columns)
