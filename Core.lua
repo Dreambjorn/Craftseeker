@@ -98,16 +98,21 @@ function CS:SlashCommand(input)
         self:GetModule("Browser"):Toggle()
     elseif cmd == "help" then
         self:Print("commands:")
-        print("  /cs  - open the browser")
-        print("  /cs <item link, ID or name>  - look up a reagent, recipe or crafted item")
-        print("  /cs share  - turn sharing with other Craftseeker users on/off")
-        print("  /cs options  - open the settings (also under Options > AddOns)")
-        print("  /cs minimap  - show or hide the minimap button")
-        print("  /cs stats  - what's been learned so far")
-        print("  /cs status  - whether sharing reaches other players this session")
-        print("  /cs reset  - wipe learned data; keeps favorites, settings and your characters' item counts and skill ranks")
-        print("  /cs profiler  - open the profiler: how much time and memory Craftseeker uses")
-        print("  Alt+Click an item in your bags to look it up.")
+        -- commands gold, what they do white, like the stats
+        for _, line in ipairs({
+            { "/cs", "open the browser" },
+            { "/cs <item link, ID or name>", "look up a reagent, recipe or crafted item" },
+            { "/cs share", "turn sharing with other Craftseeker users on/off" },
+            { "/cs options", "open the settings (also under Options > AddOns)" },
+            { "/cs minimap", "show or hide the minimap button" },
+            { "/cs stats", "what's been learned so far" },
+            { "/cs status", "whether sharing reaches other players this session" },
+            { "/cs reset", "wipe learned data; keeps favorites, settings and your characters' item counts and skill ranks" },
+            { "/cs profiler", "open the profiler: how much time and memory Craftseeker uses" },
+        }) do
+            print(("  |cffffd100%s|r  |cffffffff- %s|r"):format(line[1], line[2]))
+        end
+        print("  |cffffd100Alt+Click|r |cffffffffan item in your bags to look it up.|r")
     elseif cmd == "share" then
         data.settings.share = not data.settings.share
         self:GetModule("Share"):Apply()
