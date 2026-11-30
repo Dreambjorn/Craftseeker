@@ -31,6 +31,7 @@ local DT_WINDOW = 120       -- answers are taken this long after the question
 local DT_ENOUGH = 100       -- looted corpses of a mob worth asking for
 local DT_ANSWERS = 10       -- installs that answered before the call-off
 local DT_SOURCES = 12       -- installs kept per mob
+local DT_ORIGINS = 200      -- installs kept in all, as Forever Drops players are; the least recently heard goes
 local DT_FIELDS = { M = 9, I = 7, L = 3, Z = 3, P = 4 }
 local dtChannel
 local dtLast = -DT_GAP
@@ -109,6 +110,31 @@ function Listener.DecodeDTSkins(body)
     return npc, skinned, items
 end
 
+-- Past DT_ORIGINS installs, the one heard from least recently goes; scans only when a new install arrives
+local function DTTrimOrigins()
+    local b, last = CS.data.bridges, {}
+    for _, book in ipairs({ b.dt, b.dtSkins }) do
+        for _, origins in pairs(book) do
+            for origin, e in pairs(origins) do
+                if (e.at or 0) > (last[origin] or -1) then last[origin] = e.at or 0 end
+            end
+        end
+    end
+    local count, oldest = 0, nil
+    for origin, at in pairs(last) do
+        count = count + 1
+        if not oldest or at < last[oldest] then oldest = origin end
+    end
+    if count <= DT_ORIGINS then return end
+    for _, book in ipairs({ b.dt, b.dtSkins }) do
+        for npc, origins in pairs(book) do
+            origins[oldest] = nil
+            if not next(origins) then book[npc] = nil end
+        end
+    end
+    dtKnown[oldest] = nil
+end
+
 local function DTSkinStore(origin, npc, skinned, items)
     local kept = {}
     for item, drops in pairs(items) do
@@ -124,6 +150,10 @@ local function DTSkinStore(origin, npc, skinned, items)
         if e.k < fewest then smallest, fewest = o, e.k end
     end
     if count > DT_SOURCES then mobs[npc][smallest] = nil end
+    if not dtKnown[origin] then
+        dtKnown[origin] = true
+        DTTrimOrigins()
+    end
     CS:CountsChanged(false, "dt")
 end
 
@@ -157,7 +187,10 @@ local function DTStore(origin, npc, recs)
     end
     entry.at = time()
     mobs[npc][origin] = entry
-    dtKnown[origin] = true
+    if not dtKnown[origin] then
+        dtKnown[origin] = true
+        DTTrimOrigins()
+    end
     CS:CountsChanged(false, "dt")
     -- too many installs for one mob: the one with the fewest kills goes
     local count, smallest, fewest = 0, nil, math.huge

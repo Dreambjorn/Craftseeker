@@ -615,9 +615,11 @@ local function SerializeDT(origin)
     return table.concat(parts, ";")
 end
 
--- Drop Tables text back, checked as Drop Tables checks its own: buckets 1 to 6, loot never above kills
+-- Drop Tables text back, checked as Drop Tables checks its own: buckets 1 to 6, loot never above kills. Drop Tables'
+-- whole shared database holds 2,372 mobs; one install past twice that is made up, and dropped whole
+local DT_RELAY_MOBS = 5000
 function Share.ParseDT(text)
-    local mobs, skins = {}, {}
+    local mobs, skins, n = {}, {}, 0
     for entry in text:gmatch("[^;]+") do
         local fields = { strsplit(",", entry) }
         local kind, npc = fields[1]:match("^([mis])(%d+)$")
@@ -628,6 +630,10 @@ function Share.ParseDT(text)
                 local b, k, l, o = fields[i]:match("^(%d):(%d+):(%d+):(%d+)$")
                 b, k, l, o = tonumber(b), tonumber(k), tonumber(l), tonumber(o)
                 if b and b >= 1 and b <= 6 and l <= k and o <= l and k <= 1000000 then e.b[b] = { k, l, o } end
+            end
+            if next(e.b) and not mobs[npc] then
+                n = n + 1
+                if n > DT_RELAY_MOBS then return {}, {} end
             end
             if next(e.b) then mobs[npc] = e end
         elseif kind == "i" and npc and mobs[npc] then
@@ -647,7 +653,11 @@ function Share.ParseDT(text)
                 item, drops = tonumber(item), tonumber(drops)
                 if item and drops and k and drops <= k then items[item] = drops end
             end
-            if k and k >= 1 and k <= 1000000 and next(items) then skins[npc] = { k = k, i = items } end
+            if k and k >= 1 and k <= 1000000 and next(items) then
+                n = n + 1
+                if n > DT_RELAY_MOBS then return {}, {} end
+                skins[npc] = { k = k, i = items }
+            end
         end
     end
     return mobs, skins
