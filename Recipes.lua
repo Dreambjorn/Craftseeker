@@ -848,7 +848,7 @@ function CS:IsObtainable(recipeID)
     local mine = self.PlayerFaction()
     if not ForMe(info.side, mine) then return false end
     -- vendors and quests are the only faction-bound ways to learn a recipe
-    if info.how:find("[tdwca]") or info.how == "" then return true end
+    if info.how:find("[tdwcal]") or info.how == "" then return true end
     local seen = info.teach > 0 and self.BUILTIN_VENDORS and self.BUILTIN_VENDORS[info.teach]
     for i = 3, seen and #seen or 0, 6 do
         if ForMe(seen[i], mine) then return true end
@@ -1023,7 +1023,8 @@ CS.SOURCE_FILTERS = { { "t", "Trainer" }, { "v", "Vendor" }, { "d", "Drop" }, { 
 function CS:LearnSources(recipeID)
     if self.BUILTIN_CLASS and self.BUILTIN_CLASS[recipeID] then return "t" end
     local info = self:GetLearnInfo(recipeID)
-    local how = info and info.how or ""
+    -- a recipe learned with another (Goblin Mortar) files under Trainer, where that one is learned
+    local how = info and info.how:gsub("l", "t") or ""
     if not how:find("t") and self.BUILTIN_TRAINERS and self.BUILTIN_TRAINERS[recipeID] then how = how .. "t" end
     return how
 end

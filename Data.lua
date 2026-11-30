@@ -2336,7 +2336,7 @@ CS.BUILTIN = {
 [1319313]={"Plated Armorfish",Profession[3],286152,1,{13890,1,3713,1}},
 [1328948]={"Enchant Boots - Speed",Profession[5],nil,1,{11178,2,11176,8,11175,2,12361,1}},
 }
--- [recipeID] = { skill, how (t trainer, v vendor, d drop, q quest, w object, c crafted, a automatic),
+-- [recipeID] = { skill, how (t trainer, v vendor, d drop, q quest, w object, c crafted, a automatic, l with a recipe),
 --   trainerCopper, recipeItemID, merchantFavor, boundRecipe, factionOnly,
 --   { vendorAreaID, faction, ... }, { questAreaID, faction, questLevel, ... }, { factionID, standing, ... } }
 -- faction: 0 both, 1 Alliance, 2 Horde
@@ -3020,7 +3020,7 @@ CS.BUILTIN_SOURCES = {
 [13228]={0,"t",0,0,0,0,0,{},{},{}},
 [13229]={0,"t",0,0,0,0,0,{},{},{}},
 [13230]={0,"t",0,0,0,0,0,{},{},{}},
-[13240]={205,"t",1500,0,0,0,0,{},{},{}},
+[13240]={205,"l",0,0,0,0,0,{},{},{}},
 [13378]={105,"t",600,0,0,0,0,{},{},{}},
 [13380]={110,"d",0,11038,0,0,0,{},{},{}},
 [13419]={110,"dv",0,11039,0,1,0,{331,1,406,2},{},{}},
@@ -4622,6 +4622,10 @@ CS.BUILTIN_SOURCES = {
 [1319165]={275,"",0,286087,0,1,0,{},{},{}},
 [1319313]={225,"w",0,286153,0,1,0,{},{},{}},
 [1328948]={280,"v",0,289560,180,1,0,{17,2,44,1},{},{2586,6,2587,6}},
+}
+-- [recipeID] = the recipe that teaches it when learned
+CS.BUILTIN_LEARNED_WITH = {
+[13240]=12716,
 }
 -- [itemID] = { name, quality }, shown until the client has cached the item
 CS.BUILTIN_ITEMS = {

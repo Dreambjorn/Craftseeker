@@ -1502,6 +1502,10 @@ local function AddLearn(recipeID, rec)
     if how:find("a") then
         AddText(poisons and "Learned with the Poisons skill" or "Learned automatically with the profession")
     end
+    if how:find("l") then
+        local with = CS.BUILTIN[CS.BUILTIN_LEARNED_WITH[recipeID]]
+        AddText("Learned automatically with " .. (with and with[1] or "another recipe"))
+    end
 
     local qs = info.teach > 0 and CS:GetItemSources(info.teach) or nil
     local shown = false
@@ -1555,7 +1559,7 @@ local function AddLearn(recipeID, rec)
         AddText("Crafted by another profession")
         shown = true
     end
-    if not shown and not how:find("a") then
+    if not shown and not how:find("[al]") then
         AddText(GREY .. (info.teach > 0 and "Where the recipe item comes from isn't recorded yet"
             or "No recipe item teaches it, so most likely a trainer; none recorded yet") .. "|r")
     end
