@@ -18,6 +18,7 @@ local NEW_PER_SENDER = 3   -- installs a day one sender may bring that we've nev
 local incoming = {}        -- [install] = { stamp, n, parts = {}, at }
 local INCOMING_TTL, INCOMING_MAX = 120, 20  -- unfinished transfers are dropped after this, and never more than this many
 local asked = {}           -- [install] = stamp requested this session
+local relayFetched = {}    -- [key] = { [stamp] = true }: relays that arrived this session
 local answered = {}        -- [sender] = GetTime() of our last data reply
 local roster, online      -- group members and online friends at the last look; nil until the first
 local channelId, channelOk, pingToken
@@ -511,7 +512,7 @@ local function DTKills(e)
     return n
 end
 
--- A Drop Tables install's stamp is its kills and skins we hold: it only grows, and a relay with more has more
+-- A Drop Tables install's stamp is the sum of its kills and skins we hold
 local function DTStamp(origin)
     local n = 0
     for _, origins in pairs(CS.data.bridges.dt) do
@@ -521,6 +522,21 @@ local function DTStamp(origin)
         if origins[origin] then n = n + origins[origin].k end
     end
     return n
+end
+
+-- Whether a copy at stamp may hold what ours at held lacks. A Drop Tables install's sum of kills says how much a copy
+-- holds, not which mobs: two players hold different mobs of it, so any difference is worth a swap, and StoreDT keeps
+-- the bigger copy per mob, so after one swap each way both hold the same and the sums match
+local function Wanted(key, stamp, held)
+    if key:sub(1, 1) == "t" then return stamp ~= held end
+    return stamp > held
+end
+
+-- A copy that arrived is never fetched again this session: two holders whose Drop Tables sums differ would otherwise
+-- take turns. One asked for but never sent may still come from another holder
+local function Fetched(key, stamp)
+    local seen = relayFetched[key]
+    return seen ~= nil and seen[stamp] == true
 end
 
 local function HeldStamp(key)
@@ -739,8 +755,10 @@ end
 -- A relayed source arrived whole: stored like its owner's own transfer, and only when newer than what we hold
 function Share:StoreRelay(key, stamp, text, sender, install)
     local kind, id = key:sub(1, 1), key:sub(3)
-    -- an install's own uncut data may replace the cut copy its older-style reply left at the same stamp
-    if stamp < HeldStamp(key) or (stamp == HeldStamp(key) and id ~= install) then return end
+    -- an install's own uncut data may replace the cut copy its older-style reply left at the same stamp; a smaller
+    -- Drop Tables copy may still hold mobs we lack
+    local held = HeldStamp(key)
+    if (stamp < held and kind ~= "t") or (stamp == held and id ~= install) then return end
     if kind == "c" then
         local counts, prices, objects, objectPins, npcs, gather, quests, proven, fish, locale, trainers = Share.Parse(text)
         -- no "from": the data is the install's own, so two relays of it never pass for two players
@@ -759,10 +777,11 @@ end
 
 -- "A": someone holds a source newer than ours; ask them for it, within the same budget as hellos
 function Share:RelayOffered(key, stamp, faction, chatType, sender, bnAccount)
-    if not ValidKey(key) or (faction ~= "" and faction ~= MyFaction()) or stamp <= HeldStamp(key) then return end
+    if not ValidKey(key) or (faction ~= "" and faction ~= MyFaction()) then return end
+    if not Wanted(key, stamp, HeldStamp(key)) then return end
     local now = GetTime()
     while requests[1] and now - requests[1] > 60 do table.remove(requests, 1) end
-    if asked[key] == stamp or #requests >= REQUESTS then return end
+    if asked[key] == stamp or Fetched(key, stamp) or #requests >= REQUESTS then return end
     asked[key] = stamp
     requests[#requests + 1] = now
     local t, target = ReplyTarget(chatType, sender, bnAccount)
@@ -773,7 +792,7 @@ end
 -- "W": sources go out one at a time through the queue, which paces them; the same source to the same player once
 -- per five minutes
 function Share:RelayAsked(key, have, chatType, sender, bnAccount)
-    if (not ValidKey(key) and key ~= "c:" .. CS.data.install) or HeldStamp(key) <= have then return end
+    if (not ValidKey(key) and key ~= "c:" .. CS.data.install) or not Wanted(key, HeldStamp(key), have) then return end
     local now = GetTime()
     local who = (sender or ("bn:" .. tostring(bnAccount))) .. key
     if now - (relayAnswered[who] or -999) < 300 then return end
@@ -838,7 +857,7 @@ local PULL_WAIT, PULLS = 180, 2000
 function Share:PullNext()
     while not pulling and pulls[1] do
         local job = table.remove(pulls, 1)
-        if job.stamp > HeldStamp(job.key) then
+        if Wanted(job.key, job.stamp, HeldStamp(job.key)) and not Fetched(job.key, job.stamp) then
             pulling = job
             Send(job.t, job.target, ("W%s,%s,%d,%s"):format(VERSION, CS.data.install, HeldStamp(job.key), job.key))
             C_Timer.After(PULL_WAIT, function() if pulling == job then self:PullDone(job.key) end end)
@@ -862,7 +881,8 @@ function Share:DigestReceived(text, install, chatType, sender, bnAccount)
     if pulling then listed[pulling.key] = true end
     for key, stamp in text:gmatch("([cft]:%w+):(%d+)") do
         stamp = tonumber(stamp)
-        if not listed[key] and #pulls < PULLS and ValidKey(key) and stamp > HeldStamp(key) then
+        if not listed[key] and #pulls < PULLS and ValidKey(key) and Wanted(key, stamp, HeldStamp(key))
+            and not Fetched(key, stamp) then
             listed[key] = true
             pulls[#pulls + 1] = { key = key, stamp = stamp, t = t, target = target }
         end
@@ -1016,6 +1036,8 @@ function Share:OnMessage(msg, chatType, sender, bnAccount)
             return
         end
         text = Unpack(text)
+        relayFetched[key] = relayFetched[key] or {}
+        relayFetched[key][stamp] = true
         if text then self:StoreRelay(key, stamp, text, sender, install) end
         self:PullDone(key)
     elseif kind == "S" then
