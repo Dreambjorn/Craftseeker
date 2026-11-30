@@ -2940,14 +2940,17 @@ local function SearchText(query)
     searchBox:SetText(itemID and CS:ItemName(itemID) or query)
 end
 
--- fromTyping: the search box already holds the text, so don't overwrite it mid-edit
-function Browser:Show(query, fromTyping)
+-- fromTyping: the search box already holds the text, so don't overwrite it mid-edit; spot: a saved page's picks
+function Browser:Show(query, fromTyping, spot)
     if not f then
         Build()
         -- the compendium's zone index starts with the window, in small slices, so it is ready when wanted
-        f:HookScript("OnHide", function() CS.indexHurry = false end)
-        -- every opening starts with the sections folded again
-        f:HookScript("OnShow", function() wipe(collapsed) end)
+        f:HookScript("OnHide", function()
+            CS.indexHurry = false
+            Browser:SaveLastPage()
+        end)
+        -- every opening starts with the sections folded again, unless it reopens the window as it was left
+        f:HookScript("OnShow", function() if not Browser.reopening then wipe(collapsed) end end)
         CS:ReagentIndex()
     end
     f:Show()
@@ -2956,7 +2959,14 @@ function Browser:Show(query, fromTyping)
     Remember(q, fromTyping == true)
     currentQuery = q
     if not fromTyping then SearchText(currentQuery) end
+    -- set before the one draw, as Back and Forward set theirs
+    if spot then
+        selectedRecipe, itemPage = spot.recipe and CS.recipes[spot.recipe] and spot.recipe or nil, spot.page
+        if TabOf(q) == 2 then cmpItem = spot.cmp end
+        restoring = true
+    end
     Render(false)
+    restoring = false
     UpdateNav()
 end
 
@@ -3031,8 +3041,35 @@ function Browser:SwitchTab(tab)
     UpdateNav()
 end
 
+-- The page the window closed on, kept over a reload or logout; Back and Forward stay with the session
+function Browser:SaveLastPage()
+    if not currentQuery then return end
+    CS.data.lastPage = { query = currentQuery, recipe = selectedRecipe, page = itemPage,
+        cmp = TabOf(currentQuery) == 2 and cmpItem or nil }
+end
+
+-- After a reload: the saved page, its recipe only while that recipe still exists
+function Browser:RestoreLastPage(spot)
+    self:Show(spot.query, false, spot)
+end
+
+-- /cs and the minimap button; with "Reopen where you left off" the window comes back as it was closed, redrawn in
+-- place for what changed while it was hidden
 function Browser:Toggle()
-    if f and f:IsShown() then f:Hide() else self:Show("") end
+    local reopen = CS.data.settings.reopen
+    if f and f:IsShown() then
+        f:Hide()
+    elseif f and currentQuery and reopen then
+        self.reopening = true
+        f:Show()
+        self.reopening = false
+        Render(true)
+        UpdateNav()
+    elseif reopen and not currentQuery and type(CS.data.lastPage) == "table" and type(CS.data.lastPage.query) == "string" then
+        self:RestoreLastPage(CS.data.lastPage)
+    else
+        self:Show("")
+    end
 end
 
 -- A name that arrived goes only where the window showed its id: list rows and the heading get it in place, and the
@@ -3186,6 +3223,8 @@ function Browser:OnEnable()
     self:RegisterEvent("GET_ITEM_INFO_RECEIVED", "ItemDataArrived")
     self:RegisterEvent("ITEM_DATA_LOAD_RESULT", "ItemDataArrived")
     self:RegisterEvent("TOOLTIP_DATA_UPDATE")
+    -- a reload leaves the window open without hiding it, so its page is saved here too
+    self:RegisterEvent("PLAYER_LOGOUT", "SaveLastPage")
     -- Alt+Click any item (bags, bank, loot...) to look it up; Shift+Click drops it into a focused search box
     -- the profession window's reagent slots answer Shift alone (Blizzard_ProfessionsRecipeSchematicForm, forever
     -- branch): Alt+Click looks a reagent up here too. Its output icon goes through HandleModifiedItemClick below

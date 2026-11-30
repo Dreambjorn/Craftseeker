@@ -26,6 +26,10 @@ function Options:BuildSettings()
     AddCheckbox(category, "minimap", "Minimap button", "Shows the Craftseeker button on the minimap.",
         function() return not data.minimap.hide end,
         function(value) CS:SetMinimapButton(value) end)
+    AddCheckbox(category, "reopen", "Reopen where you left off",
+        "/cs and the minimap button open the window as you closed it: the same page, recipe and scroll. Untick it to open the start page each time. Looking up an item always opens that item.",
+        function() return data.settings.reopen end,
+        function(value) data.settings.reopen = value end, false)
     AddCheckbox(category, "tooltip", "Reagent line in tooltips",
         "Adds how many recipes use a crafting reagent to its item tooltip.",
         function() return data.settings.tooltip end,
