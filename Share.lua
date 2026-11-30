@@ -343,7 +343,6 @@ local function CleanOldPeers()
     end
 end
 
--- Keeps the newest MAX_PEERS installs and drops those not heard from in a month
 -- An install's size as the text it came in; saved before sizes were kept, it is worked out from its entries
 local function PeerSize(peer)
     if peer.size then return peer.size end
