@@ -1022,9 +1022,10 @@ function Share:OnMessage(msg, chatType, sender, bnAccount)
         local text = Assemble(install, stamp, kind, i, n, chunk)
         if text then
             if not shared[install] and not CS.AllowNewPeer(sender or tostring(bnAccount), NEW_PER_SENDER) then return end
+            -- older versions compress with LibDeflate; the game's own decompression reads it, limited as relays are,
+            -- where LibDeflate in Lua has no output limit and one crafted piece could stall the game
             if kind == "Z" then
-                local raw = Deflate:DecodeForWoWAddonChannel(text)
-                text = raw and Deflate:DecompressDeflate(raw)
+                text = Unpack(text)
                 if not text then return end
             end
             Tally(heard.data, chatType)
