@@ -20,7 +20,7 @@ generated from the sources below. Tables are named as `Data.lua` defines them. E
 | `BUILTIN_FISH` | Zones each reagent is fished in | AllTheThings; Deviate Fish, Raw Plated Armorfish and Raw Sunscale Salmon from Wowhead's WoW: Forever catch counts | MIT; facts |
 | `BUILTIN_NODES`, `BUILTIN_NODE_ZONES` | Which profession opens each herb and ore node, and the maps it grows on | GatherLite | MIT |
 | `BUILTIN_NAMES`, `BUILTIN_LEVELS` | Creature names, levels, ranks and factions | AllTheThings, Drop Tables, EG Link, game client, Craftseeker users | CC BY-SA 4.0 |
-| `BUILTIN`, `BUILTIN_ITEMS`, `BUILTIN_SKILL`, `BUILTIN_AREAMAPS`, `BUILTIN_CLASS`, `BUILTIN_INSTANCES`, `BUILTIN_CATEGORIES`, `BUILTIN_CATEGORY` | Recipes, items, skill colours, zone maps, class spells, dungeon and raid names, profession window categories | Game client | Game data |
+| `BUILTIN`, `BUILTIN_ITEMS`, `BUILTIN_SOURCE_ITEMS`, `BUILTIN_LEARNED_WITH`, `BUILTIN_SKILL`, `BUILTIN_AREAMAPS`, `BUILTIN_CLASS`, `BUILTIN_INSTANCES`, `BUILTIN_CATEGORIES`, `BUILTIN_CATEGORY` | Recipes, items, the containers and devices reagents come from, recipes learned with another, skill colours, zone maps, class spells, dungeon and raid names, profession window categories | Game client | Game data |
 | `BUILTIN_DEVICES` | Reagents made by using an item: the Salt Shaker, essences turned lesser or greater | Game client | Game data |
 | `BUILTIN_UNCONFIRMED` | Recipes no player has seen on WoW: Forever yet | Worked out from the sources above | MIT |
 
@@ -198,17 +198,18 @@ until the game proves them.
 
 ## Game client
 
-Recipe names and reagents (`BUILTIN`), item names and qualities (`BUILTIN_ITEMS`), recipe items, automatically learned recipes,
+Recipe names and reagents (`BUILTIN`), item names and qualities (`BUILTIN_ITEMS`, and `BUILTIN_SOURCE_ITEMS` for the containers
+and devices reagents come from), recipe items, automatically learned recipes and those learned with another (`BUILTIN_LEARNED_WITH`),
 skill colours (`BUILTIN_SKILL`), zone maps (`BUILTIN_AREAMAPS`) and class spells with reagents (`BUILTIN_CLASS`) come from the game client's data
 tables. Game data © Blizzard Entertainment, used as facts.
 
-Disenchanting (`DISENCHANT_RULES` in `Compendium.lua`): the item-level tiers by quality are the client's ItemDisenchantLoot
+Disenchanting (`DISENCHANT_RULES` and `DISENCHANT_TIERS` in `Compendium.lua`): the item-level tiers by quality are the client's ItemDisenchantLoot
 table. Which dust, essence or shard each tier gives is the classic game's rule, checked against the cmangos
 classic-db loot tables, https://github.com/cmangos/classic-db (GPL-3.0). Facts only: no data or code of it is shipped.
 
 ## Read in game, not shipped
 
-- Creature, vendor and quest names from an installed QuestieDB; none of it is stored in Craftseeker.
+- Creature, vendor, quest and item names from an installed QuestieDB; none of it is stored in Craftseeker.
 - Loot counts that other players' loot addons, Drop Tables among them, trade in game, read through those
   addons' own messages while playing, kept in the player's saved data and passed on to other Craftseeker users.
   No code of those addons is part of Craftseeker.
