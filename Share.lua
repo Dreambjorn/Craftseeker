@@ -112,8 +112,8 @@ end
 -- Our counts as text: "npc,opened,item:drops,...;" for creatures that matter to drop rates
 -- Receivers take at most 200 chunks, so the text stops short of that, most useful entries first
 local MAX_TEXT = 200 * CHUNK - 1000
--- a relayed source has no 200-piece limit to fit, only a sane ceiling
-local RELAY_MAX_TEXT, RELAY_MAX_PARTS = 300000, 2000
+-- a relayed source has no 200-piece limit to fit, only a sane ceiling; parts fit that text at 2:1 (measured 2.0-2.6)
+local RELAY_MAX_TEXT, RELAY_MAX_PARTS = 300000, 1000
 
 -- One source's data as text. src holds counts, prices, gather, objects, objectPins, fish, quests, proven and npcs in
 -- the shapes Parse returns; ours (own = true) leave out creatures that matter to nothing and proofs nobody needs
@@ -660,9 +660,11 @@ local function Pack(text)
     return packed and Deflate:EncodeForWoWAddonChannel(packed)
 end
 
+-- the game's decompression takes no output limit: a text past any real source's is a crafted one, dropped unread
 local function Unpack(data)
     local raw = Deflate:DecodeForWoWAddonChannel(data)
-    return raw and C_EncodingUtil.DecompressString(raw)
+    local text = raw and C_EncodingUtil.DecompressString(raw)
+    if text and #text <= RELAY_MAX_TEXT then return text end
 end
 
 -- One source as text, in the shapes its receivers store
