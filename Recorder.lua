@@ -138,7 +138,7 @@ function Recorder:UNIT_SPELLCAST_SENT(_, unit, target, _, spellID)
     if CS.IsSecret(unit) or CS.IsSecret(target) or CS.IsSecret(spellID) or unit ~= "player" then return end
     lastCast = target and target ~= "" and { target = target, t = GetTime() } or nil
     local spell = spellID and C_Spell.GetSpellName(spellID)
-    if spell == "Disenchant" and target and target ~= "" and not CS.IsSecret(spell) then
+    if spell and not CS.IsSecret(spell) and spell == "Disenchant" and target and target ~= "" then
         local id = BagItemNamed(target)
         disenchanting = id and { id = id, at = GetTime() } or nil
     end
