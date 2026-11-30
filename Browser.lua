@@ -3040,7 +3040,8 @@ end
 local function Relabel(arrived)
     local reordered = RenameCompendium(arrived)
     if compendium then
-        if reordered then Render(true) end
+        -- the picked reagent's page on the right holds names too
+        if reordered then Render(true) elseif cmpItem then ShowDetail(true) end
         return
     end
     scrollBox:ForEachFrame(function(row)
