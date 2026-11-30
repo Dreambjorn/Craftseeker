@@ -20,3 +20,5 @@ a0e484f Rework the profiler's verdict and layout
 e22ecdf Keep the profiler buttons when minimized
 0dae0d1 Remember where the profiler was left
 1511597 Add tooltips to the profiler buttons
+fd1e7cb Check the spell name before comparing it
+a4839b2 Remove a stale comment
