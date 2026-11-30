@@ -127,9 +127,14 @@ function CS:SlashCommand(input)
         -- is sharing reaching anyone: the channel's self-test and what came and went this session
         for _, line in ipairs(self:GetModule("Share"):Status()) do print("  " .. line) end
     elseif cmd == "stats" then
-        local profs = {}
-        for _, rec in pairs(self.recipes) do
-            profs[rec.p or "?"] = (profs[rec.p or "?"] or 0) + 1
+        -- every count is of recipes seen on Forever, like the browser lists them
+        local profs, unseen = {}, 0
+        for id, rec in pairs(self.recipes) do
+            if self:IsProven(id) then
+                profs[rec.p or "?"] = (profs[rec.p or "?"] or 0) + 1
+            else
+                unseen = unseen + 1
+            end
         end
         local reagents, srcs = 0, 0
         for _ in pairs(self.usedIn) do reagents = reagents + 1 end
@@ -137,17 +142,19 @@ function CS:SlashCommand(input)
         local peers = 0
         for _ in pairs(data.shared) do peers = peers + 1 end
         local dt, fd = self:GetModule("Listener"):Stats()
-        local unseen = 0
-        for id in pairs(self.recipes) do
-            if not self:IsProven(id) then unseen = unseen + 1 end
-        end
         -- labels gold, numbers white
         local function N(n) return "|cffffffff" .. n .. "|r" end
         local function L(label) return "|cffffd100" .. label .. "|r" end
-        self:Print(("%s %s, %s more not seen on Forever yet. %s %s. %s for %s items."):format(L("Recipes:"),
-            N(self:CountRecipes()), N(unseen), L("Reagents:"), N(reagents), L("Sources you found:"), N(srcs)))
-        print(("  %s %s other Craftseeker user%s, %s Drop Tables and %s other loot addon users."):format(
-            L("Loot counts from"), N(peers), peers == 1 and "" or "s", N(dt), N(fd)))
+        local function Users(n, who) return ("%s %s user%s"):format(N(n), who, n == 1 and "" or "s") end
+        self:Print(("%s %s seen on Forever."):format(L("Recipes:"), N(self:CountRecipes())))
+        if unseen > 0 then
+            print(("  %s %s more in the game files that no player has seen on Forever yet. %s"):format(L("Hidden:"), N(unseen),
+                data.settings.unconfirmed and "They are listed in grey."
+                or 'Tick "Show unconfirmed recipes" in /cs options to list them in grey.'))
+        end
+        print(("  %s %s. %s %s items."):format(L("Reagents:"), N(reagents), L("Sources you recorded for"), N(srcs)))
+        print(("  %s %s, %s and %s."):format(L("Loot counts from"), Users(peers, "Craftseeker"), Users(dt, "Drop Tables"),
+            Users(fd, "other loot addon")))
         local names = {}
         for p in pairs(profs) do names[#names + 1] = p end
         table.sort(names)
