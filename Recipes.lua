@@ -1171,7 +1171,8 @@ function CS:SearchRecipesByName(text)
             hits[#hits + 1] = recipeID
         end
     end
-    return Obtainable(self, hits) or {}
+    -- sorted, not kept: the cache is keyed by list, and this one is new every search
+    return Sorted(self, hits) or {}
 end
 
 -- Skill ---------------------------------------------------------------------
