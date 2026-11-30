@@ -52,15 +52,16 @@ local FAVORITES = "Favorites" -- the first section, like the profession window's
 
 -- Tooltips open inside the window: over the hovered widget, from its edge nearer the window's middle, or under it
 -- when the window has no room left above
-local function PlaceTip(self)
+local function PlaceTip(self, tip)
     if not f then return end
-    GameTooltip:ClearAllPoints()
+    tip = tip or GameTooltip
+    tip:ClearAllPoints()
     local side = (self:GetCenter() or 0) < (f:GetCenter() or 0) and "LEFT" or "RIGHT"
-    local height = GameTooltip:GetHeight() * GameTooltip:GetEffectiveScale() / self:GetEffectiveScale()
+    local height = tip:GetHeight() * tip:GetEffectiveScale() / self:GetEffectiveScale()
     if (self:GetTop() or 0) + height + 2 <= (f:GetTop() or 0) then
-        GameTooltip:SetPoint("BOTTOM" .. side, self, "TOP" .. side, 0, 2)
+        tip:SetPoint("BOTTOM" .. side, self, "TOP" .. side, 0, 2)
     else
-        GameTooltip:SetPoint("TOP" .. side, self, "BOTTOM" .. side, 0, -2)
+        tip:SetPoint("TOP" .. side, self, "BOTTOM" .. side, 0, -2)
     end
 end
 
@@ -399,8 +400,33 @@ local function AddSection(text)
     cursor = cursor - 2 - 6
 end
 
+-- A table row naming an item shows the item's tooltip with the row's lines under it. Its own frame: Blizzard
+-- compares items only on tooltips with supportsItemComparison, which GameTooltip has and GameTooltipTemplate lacks.
+local ItemRowTooltip, HideRowTooltip
+do
+    local itemTip
+    function ItemRowTooltip(self)
+        if not itemTip then
+            itemTip = CreateFrame("GameTooltip", "CraftseekerItemTooltip", UIParent, "GameTooltipTemplate")
+            itemTip:SetFrameStrata("TOOLTIP")
+        end
+        GameTooltip:Hide()
+        itemTip:SetOwner(self, "ANCHOR_NONE")
+        itemTip:SetItemByID(self.item)
+        for i = 2, #self.tip do itemTip:AddLine(self.tip[i], 0.8, 0.8, 0.8, true) end
+        itemTip:Show()
+        PlaceTip(self, itemTip)
+    end
+
+    function HideRowTooltip()
+        GameTooltip:Hide()
+        if itemTip then itemTip:Hide() end
+    end
+end
+
 local function RowTooltip(self)
     if not self.tip then return end
+    if self.item then return ItemRowTooltip(self) end
     GameTooltip:SetOwner(self, "ANCHOR_NONE")
     GameTooltip:AddLine(self.tip[1], 1, 1, 1)
     for i = 2, #self.tip do
@@ -455,8 +481,8 @@ local function ColumnAt(row)
 end
 
 -- One table row: columns are { text, width, justify }; tip is shown on hover; onClick gets the clicked column.
--- arrow = { column, reversed } marks a header's sorted column like the auction house does.
-local function AddRow(columns, tip, font, onClick, arrow)
+-- arrow = { column, reversed } marks a header's sorted column like the auction house does; item gives the row its tooltip.
+local function AddRow(columns, tip, font, onClick, arrow, item)
     used.rows = used.rows + 1
     local row = pool.rows[used.rows]
     if not row then
@@ -470,13 +496,13 @@ local function AddRow(columns, tip, font, onClick, arrow)
         row.Arrow = row:CreateTexture(nil, "OVERLAY")
         row.Arrow:SetAtlas("auctionhouse-ui-sortarrow", true)
         row:SetScript("OnEnter", RowTooltip)
-        row:SetScript("OnLeave", GameTooltip_Hide)
+        row:SetScript("OnLeave", HideRowTooltip)
         row:SetScript("OnClick", function(self) if self.onClick then self.onClick(ColumnAt(self)) end end)
         pool.rows[used.rows] = row
     end
     row:ClearAllPoints()
     row:SetPoint("TOPLEFT", 0, cursor)
-    row.tip, row.onClick = tip, onClick
+    row.tip, row.onClick, row.item = tip, onClick, item
     wipe(row.edges)
     row.Arrow:Hide()
     local x = 0
@@ -676,7 +702,7 @@ local function AddTable(header, rows, justify, key, group, total, columns)
             r.tip[#r.tip + 1] = GOLD .. "Click to set a map pin|r"
             click = function() SetPin(r.pin, r.tip[1]) end
         end
-        AddRow(Columns(r.cells), r.tip, nil, click)
+        AddRow(Columns(r.cells), r.tip, nil, click, nil, r.item)
     end
     local left = total - shown
     if left > 0 then
@@ -1013,7 +1039,7 @@ local function AddDisenchantRule(itemID)
                 if r[1] == quality and level >= r[2] and level <= r[3] then
                     rows[#rows + 1] = { cells = { ITEM_QUALITY_COLORS[quality].hex .. name .. "|r",
                         GREY .. place[2] .. (n > 1 and (" " .. n) or "") .. "|r" }, tip = { name, r[4] and
-                        "Gives it now and then" or nil }, name = name }
+                        "Gives it now and then" or nil }, name = name, item = id }
                     break
                 end
             end
