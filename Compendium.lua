@@ -47,6 +47,19 @@ CS.DISENCHANT_RULES = {
 }
 CS.DISENCHANTED = CS.DISENCHANT_RULES
 
+-- Forever's ItemDisenchantLoot: { quality, lowest item level, highest }; each is one loot table for weapons and
+-- one for armor, so items of a tier share their chances
+CS.DISENCHANT_TIERS = {}
+for quality = 2, 4 do
+    for _, band in ipairs({ { 5, 15 }, { 16, 20 }, { 21, 25 }, { 26, 30 }, { 31, 35 }, { 36, 40 }, { 41, 45 }, { 46, 50 },
+        { 51, 55 }, { 56, 60 }, { 61, 99 } }) do
+        -- epics start at 40-45
+        if quality < 4 or band[1] >= 41 then
+            CS.DISENCHANT_TIERS[#CS.DISENCHANT_TIERS + 1] = { quality, quality == 4 and band[1] == 41 and 40 or band[1], band[2] }
+        end
+    end
+end
+
 -- The object a fishing catch is looted from: QuestieDB lists fish caught where it has no zone as its drops
 CS.FISHING_BOBBER = 35591
 

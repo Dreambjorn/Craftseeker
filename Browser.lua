@@ -993,44 +993,109 @@ local function AddGathering(itemID, rates, qs)
 end
 
 -- Zones an item was fished in, ours and other users' catches; casts aren't counted, so there is no rate
--- Items players disenchanted into this one, with how often each gave it
-local function AddDisenchants(itemID, rates)
-    local list = {}
-    if rates == nil then rates = CS:GetGatherRates(itemID) end
-    for _, g in ipairs(rates or {}) do
-        if g.kind == "e" then
-            list[#list + 1] = { id = g.id, name = CS:ItemName(g.id) or ("Item " .. g.id), chance = g.chance, k = g.k, own = g.own }
+-- Disenchant tiers read as an item's required level, which tooltips show; item level runs about 5 above it
+-- (Forever's items, checked per tier)
+local QUALITY_NAME = { "White", "Green", "Blue", "Purple" }
+local function TierLevels(low, high)
+    low, high = low - 5, high == 99 and 60 or high - 5
+    return low <= 0 and ("up to about level %d"):format(high) or ("about level %d to %d"):format(low, high)
+end
+
+local AddDisenchants
+do
+    -- The tier an item disenchants by, and whether it is a weapon or armor; nil until the client has the item
+    local function DisenchantTier(id)
+        local _, _, quality, level = C_Item.GetItemInfo(id)
+        if not level then return nil end
+        local class = select(6, C_Item.GetItemInfoInstant(id))
+        if class ~= 2 and class ~= 4 then return nil end
+        for _, t in ipairs(CS.DISENCHANT_TIERS) do
+            if t[1] == quality and level >= t[2] and level <= t[3] then return t, class end
         end
     end
-    if #list == 0 then return false end
-    local columns = { { function(e) return Lower(e.name) end }, nil, nil,
-        { function(e) return CS.RateFloor(e.chance and e.chance / 100, e.k) end, true }, { function(e) return e.k end, true } }
-    ApplySort(list, "disenchants", columns)
-    local rows = {}
-    for i = 1, math.min(#list, TableLimit("disenchants")) do
-        local e = list[i]
-        local tip = { e.name, ("%.2f%% over %d disenchanted"):format(e.chance or 0, e.k) }
-        tip[3] = (e.own or 0) > 0 and ("%d of those are your own"):format(e.own) or "All counted by other players"
-        rows[#rows + 1] = { cells = { e.name, "", "", ("%s%.2f%%|r"):format(GOLD, e.chance or 0), ("%s(%d)|r"):format(GREY, e.k) },
-            tip = tip }
+
+    -- Items of one tier share a loot table, so their counts add up to one surer chance; items not yet cached stay apart
+    local function PoolByTier(list)
+        local byKey, out = {}, {}
+        for _, e in ipairs(list) do
+            local t, class = DisenchantTier(e.id)
+            if t then
+                local key = class .. ":" .. t[1] .. ":" .. t[2]
+                local p = byKey[key]
+                if not p then
+                    p = { quality = t[1], k = 0, drops = 0, own = 0, tier = true,
+                        kind = ("%s %s"):format(QUALITY_NAME[t[1]], class == 2 and "weapons" or "armor"), levels = TierLevels(t[2], t[3]) }
+                    p.name = p.kind .. " for " .. p.levels
+                    byKey[key] = p
+                    out[#out + 1] = p
+                end
+                p.k, p.drops, p.own = p.k + e.k, p.drops + e.drops, p.own + (e.own or 0)
+            else
+                out[#out + 1] = e
+            end
+        end
+        for _, p in ipairs(out) do
+            if p.tier then p.chance = math.min(p.drops / p.k, 1) * 100 end
+        end
+        return out
     end
-    AddHeading(("Disenchanted from %d item%s"):format(#list, #list == 1 and "" or "s"), "enchant")
-    AddTable({ "Item", "", "", "Chance", "" }, rows, SOURCE_COLUMNS, "disenchants", "sources", #list, columns)
-    return true
+
+    -- Items players disenchanted into this one, with how often each gave it: by tier, or each item on its own
+    function AddDisenchants(itemID, rates)
+        local list = {}
+        if rates == nil then rates = CS:GetGatherRates(itemID) end
+        for _, g in ipairs(rates or {}) do
+            if g.kind == "e" then
+                CS:LoadItem(g.id)
+                local name = CS:ItemName(g.id) or CS:QuestieItemName(g.id) or ("Item " .. g.id)
+                list[#list + 1] = { id = g.id, name = name, chance = g.chance, k = g.k, drops = g.drops, own = g.own }
+            end
+        end
+        if #list == 0 then return false end
+        local items = #list
+        local byItem = CS.data.settings.deByItem
+        if not byItem then list = PoolByTier(list) end
+        local columns = { { function(e) return Lower(e.name) end }, nil, nil,
+            { function(e) return CS.RateFloor(e.chance and e.chance / 100, e.k) end, true }, { function(e) return e.k end, true },
+            default = 4 }
+        ApplySort(list, "disenchants", columns)
+        local rows = {}
+        for i = 1, math.min(#list, TableLimit("disenchants")) do
+            local e = list[i]
+            local tip = { e.name, ("%.2f%% over %d disenchanted"):format(e.chance or 0, e.k) }
+            local name
+            if e.tier then
+                name = ITEM_QUALITY_COLORS[e.quality].hex .. e.kind .. "|r for " .. e.levels
+            else
+                local color = QualityColor(e.id)
+                name = color and (color.hex .. e.name .. "|r") or e.name
+            end
+            tip[#tip + 1] = (e.own or 0) > 0 and ("%d of those are your own"):format(e.own) or "All counted by other players"
+            rows[#rows + 1] = { cells = { name, "", "", ("%s%.2f%%|r"):format(GOLD, e.chance or 0), ("%s(%d)|r"):format(GREY, e.k) },
+                tip = tip, item = not e.tier and e.id or nil }
+        end
+        local top = cursor - 14
+        AddHeading(("Disenchanted from %d item%s"):format(items, items == 1 and "" or "s"), "enchant")
+        -- the switch sits on the heading's line, clear of the table's own Show more rows
+        local switch = detail.ByItem
+        switch.Text:SetText(LIGHTGRAY_FONT_COLOR:WrapTextInColorCode("Each item"))
+        switch:SetChecked(byItem)
+        switch:SetPoint("TOPLEFT", DETAIL_W - 90, top + 3)
+        switch:Show()
+        AddTable({ byItem and "Item" or "Item type", "", "", "Chance", "" }, rows, SOURCE_COLUMNS, "disenchants", "sources",
+            #list, columns)
+        return true
+    end
 end
 
 -- Which items an enchanter disenchants for it, by quality and item level; only enchanters see it
-local QUALITY_NAME = { "White", "Green", "Blue", "Purple" }
 local function AddDisenchantRule(itemID)
     local rules = CS.DISENCHANT_RULES[itemID]
     if not rules or not CS:SkillOf(CS.CharKey(), "Enchanting") then return false end
     AddHeading(("Disenchanted from %d item type%s"):format(#rules, #rules == 1 and "" or "s"), "enchant")
     for _, r in ipairs(rules) do
         local color = ITEM_QUALITY_COLORS[r[1]]
-        -- tooltips hide item level; required level runs about 5 below it (Forever's items, checked per tier)
-        local low, high = r[2] - 5, r[3] == 99 and 60 or r[3] - 5
-        local levels = low <= 0 and ("up to about level %d"):format(high) or ("about level %d to %d"):format(low, high)
-        AddText(("%s%s items|r for %s%s"):format(color.hex, QUALITY_NAME[r[1]], levels,
+        AddText(("%s%s items|r for %s%s"):format(color.hex, QUALITY_NAME[r[1]], TierLevels(r[2], r[3]),
             r[4] and ", now and then" or ""))
     end
     -- this character's own gear that gives it; the addon reads item level the tooltip hides
@@ -1584,6 +1649,9 @@ local function BuildDetail(panel)
     detail.NearLevel = Switch("nearLevel", function()
         return ("Only creatures within %d levels of yours; those of unknown level stay listed"):format(NEAR_LEVELS)
     end)
+    detail.ByItem = Switch("deByItem", function()
+        return "Each item's own chance, instead of items of one type added up"
+    end)
 end
 
 local function ResetDetail()
@@ -1601,6 +1669,7 @@ local function ResetDetail()
     detail.Track:Hide()
     detail.ZoneOnly:Hide()
     detail.NearLevel:Hide()
+    detail.ByItem:Hide()
 end
 
 -- keep: a redraw of the same recipe (show-more, new bag counts, a list refresh) stays where the reader is
