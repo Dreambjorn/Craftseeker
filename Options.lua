@@ -75,10 +75,7 @@ end
 -- A checkbox per profession or class with recipes, sorted at login; one a profession window brings later is added at
 -- the end (the settings panel reads a page's initializers each time it shows the page)
 function Options:AddProfessions()
-    local data, isClass, new = CS.data, { Poisons = true }, {}
-    for id, rec in pairs(CS.recipes) do
-        if rec.p and CS.BUILTIN_CLASS and CS.BUILTIN_CLASS[id] then isClass[rec.p] = true end
-    end
+    local data, isClass, new = CS.data, CS:ClassBooks(), {}
     for _, rec in pairs(CS.recipes) do
         if rec.p and not self.listed[rec.p] then
             self.listed[rec.p] = true

@@ -144,23 +144,29 @@ function CS:SlashCommand(input)
         local peers = 0
         for _ in pairs(data.shared) do peers = peers + 1 end
         local dt, fd = self:GetModule("Listener"):Stats()
-        -- labels gold, numbers white
+        -- labels gold with a colon, commands gold, numbers white, one label per line like /cs status; each recipe book
+        -- is a comma list, so twenty of them never push the rest out of the chat frame
         local function N(n) return "|cffffffff" .. n .. "|r" end
-        local function L(label) return "|cffffd100" .. label .. "|r" end
-        local function Users(n, who) return ("%s %s user%s"):format(N(n), who, n == 1 and "" or "s") end
-        self:Print(("%s %s seen on Forever."):format(L("Recipes:"), N(self:CountRecipes())))
+        local function L(label) return "|cffffd100" .. label .. ":|r" end
+        local function C(command) return "|cffffd100" .. command .. "|r" end
+        self:Print(("%s %s seen on Forever."):format(L("Recipes"), N(self:CountRecipes())))
         if unseen > 0 then
-            print(("  %s %s more in the game files that no player has seen on Forever yet. %s"):format(L("Hidden:"), N(unseen),
-                data.settings.unconfirmed and "They are listed in grey."
-                or 'Tick "Show unconfirmed recipes" in /cs options to list them in grey.'))
+            print(("  %s %s not seen on Forever yet%s"):format(L("Unconfirmed"), N(unseen),
+                data.settings.unconfirmed and ", listed in grey."
+                or '. Tick "Show unconfirmed recipes" in ' .. C("/cs options") .. " to list them."))
         end
-        print(("  %s %s. %s %s items."):format(L("Reagents:"), N(reagents), L("Sources you recorded for"), N(srcs)))
-        print(("  %s %s, %s and %s."):format(L("Loot counts from"), Users(peers, "Craftseeker"), Users(dt, "Drop Tables"),
-            Users(fd, "other loot addon")))
-        local names = {}
-        for p in pairs(profs) do names[#names + 1] = p end
-        table.sort(names)
-        for _, p in ipairs(names) do print(("  %s %s"):format(L(p .. ":"), N(profs[p]))) end
+        print(("  %s %s."):format(L("Reagents"), N(reagents)))
+        print(("  %s Sources for %s items."):format(L("Your records"), N(srcs)))
+        print(("  %s %s Craftseeker, %s Drop Tables and %s other loot addon players."):format(L("Loot counts"), N(peers),
+            N(dt), N(fd)))
+        local classes, groups = self:ClassBooks(), { Professions = {}, Classes = {} }
+        for p in pairs(profs) do table.insert(groups[classes[p] and "Classes" or "Professions"], p) end
+        for _, group in ipairs({ "Professions", "Classes" }) do
+            local names = groups[group]
+            table.sort(names)
+            for i, p in ipairs(names) do names[i] = p .. " " .. N(profs[p]) end
+            if #names > 0 then print(("  %s %s."):format(L(group), table.concat(names, ", "))) end
+        end
     elseif cmd == "reset" then
         wipe(data.recipes); wipe(data.known); wipe(data.sources); wipe(data.verified); wipe(data.counts); wipe(data.shared); wipe(data.prices); wipe(data.objects); wipe(data.objectPins); wipe(data.npcs); wipe(data.gather.k); wipe(data.gather.g); wipe(data.gather.c); wipe(data.quests); wipe(data.proven); wipe(data.trainers)
         wipe(data.bridges.dt); wipe(data.bridges.fd); wipe(data.bridges.dtSkins)

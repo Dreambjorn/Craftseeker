@@ -166,6 +166,15 @@ function CS:CountRecipes()
     return n
 end
 
+-- Recipe books that are classes, not professions: those holding class spells, and Poisons, a rogue skill
+function CS:ClassBooks()
+    local books = { Poisons = true }
+    for id, rec in pairs(self.recipes) do
+        if rec.p and self.BUILTIN_CLASS and self.BUILTIN_CLASS[id] then books[rec.p] = true end
+    end
+    return books
+end
+
 -- How a recipe is learned, from the built-in data; nil when unknown. Decoded once: list filters ask per recipe.
 local learnCache = {}
 function CS:GetLearnInfo(recipeID)
