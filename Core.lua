@@ -170,7 +170,10 @@ function CS:SlashCommand(input)
     elseif cmd == "reset" then
         wipe(data.recipes); wipe(data.known); wipe(data.sources); wipe(data.verified); wipe(data.counts); wipe(data.shared); wipe(data.prices); wipe(data.objects); wipe(data.objectPins); wipe(data.npcs); wipe(data.gather.k); wipe(data.gather.g); wipe(data.gather.c); wipe(data.gather.e); wipe(data.quests); wipe(data.proven); wipe(data.trainers)
         wipe(data.bridges.dt); wipe(data.bridges.fd); wipe(data.bridges.dtSkins)
-        self:GetModule("Share"):ForgetReplies() -- the stamp stays, so cached replies would still hold wiped data
+        -- a new install id: the copies other players and the baked data hold of the old one stay valid, so a reset
+        -- never takes counts back out of anyone's rates
+        data.install, data.countsStamp = ("%08x"):format(math.random(0, 0x7fffffff)), nil
+        self:GetModule("Share"):ForgetReplies() -- cached replies would still hold wiped data
         self:CountsChanged()
         self:KnownChanged()
         self:RebuildIndex()
