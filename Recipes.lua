@@ -201,6 +201,46 @@ local ownTotals, ownFrom, ownBuiltFor
 local totalsFor = {} -- [source] = the version it was built for
 local SOURCES = { "shared", "fd", "dt" }
 
+-- The installs baked into this release (BUILTIN_INSTALLS), unpacked once into the shape a shared install has
+local baked, bakedFrom
+function CS:BakedInstalls()
+    if baked and bakedFrom == self.BUILTIN_INSTALLS then return baked end
+    baked, bakedFrom = {}, self.BUILTIN_INSTALLS
+    for install, t in pairs(self.BUILTIN_INSTALLS or {}) do
+        local counts, gather, c, g, i = {}, { k = {}, g = {}, c = {}, e = {} }, t[2], t[3], 1
+        while i <= #c do
+            local items = {}
+            for j = i + 3, i + 2 + 2 * c[i + 2], 2 do items[c[j]] = c[j + 1] end
+            counts[c[i]] = { opened = c[i + 1], items = items }
+            i = i + 3 + 2 * c[i + 2]
+        end
+        i = 1
+        while i <= #g do
+            local items = {}
+            for j = i + 5, i + 4 + 2 * g[i + 4], 2 do items[g[j]] = g[j + 1] end
+            if gather[g[i]] then gather[g[i]][g[i + 1]] = { p = g[i + 2], k = g[i + 3], i = items } end
+            i = i + 5 + 2 * g[i + 4]
+        end
+        baked[install] = { stamp = t[1], counts = counts, gather = gather }
+    end
+    return baked
+end
+
+-- Every other Craftseeker install once: the copy it shared with us, or the baked one when that is newer or we never
+-- heard from it. Ours is counted apart, live. So a player's counts never count twice and none are dropped
+function CS:Installs()
+    local out, shared, me = {}, self.data.shared, self.data.install
+    local bakedNow = self:BakedInstalls()
+    for install, peer in pairs(shared) do
+        local b = bakedNow[install]
+        out[#out + 1] = b and (peer.stamp or 0) < b.stamp and b or peer
+    end
+    for install, b in pairs(bakedNow) do
+        if install ~= me and not shared[install] then out[#out + 1] = b end
+    end
+    return out
+end
+
 -- own: only this account's loot changed; source: "shared", "fd" or "dt" when only that one did
 function CS:CountsChanged(own, source)
     self.countsVersion = (self.countsVersion or 0) + 1
@@ -271,7 +311,7 @@ function CS:BuildTotals()
     end
     if Stale(self, totalsFor, "shared") then
         sharedTotals, sharedFrom = {}, {}
-        for _, peer in pairs(self.data.shared) do AddCounts(sharedTotals, sharedFrom, peer.counts or {}, false) end
+        for _, peer in ipairs(self:Installs()) do AddCounts(sharedTotals, sharedFrom, peer.counts or {}, false) end
     end
     -- Forever Drops records hold k corpses and i items; read in place, no copy per peer
     if Stale(self, totalsFor, "fd") then
@@ -308,7 +348,7 @@ function CS:BuildTotals()
 end
 
 -- Drop rates for an item: the built-in counts, Drop Tables users' live counts when they have more kills, this
--- account's own loot, other Craftseeker users' and Forever Drops users' counts.
+-- account's own loot, other Craftseeker users' (baked or live, each install once) and Forever Drops users' counts.
 -- { { npc, name, chance %, kills }, ... }, best first; nil when nobody has seen it drop
 function CS:GetDropRates(itemID)
     self:BuildTotals()
@@ -327,9 +367,6 @@ function CS:GetDropRates(itemID)
         local e = Entry(r[i], r[i + 1])
         e.drops, e.kills, e.sample = r[i + 2] / 10000 * r[i + 3], r[i + 3], r[i + 3]
     end
-    -- built-in rates measured by Craftseeker users already hold their counts: live counts replace them, never add
-    local measured = {}
-    for _, npc in ipairs(self.BUILTIN_OWN_RATES and self.BUILTIN_OWN_RATES[itemID] or {}) do measured[npc] = true end
     for _, from in ipairs({ sharedFrom, fdFrom, dtFrom }) do
         for npc in pairs(from[itemID] or {}) do Entry(npc, sharedTotals[npc] and sharedTotals[npc].name) end
     end
@@ -345,11 +382,7 @@ function CS:GetDropRates(itemID)
         local s, fd, own = sharedTotals[e.npc], fdTotals[e.npc], ownTotals[e.npc]
         local drops = (s and s.items[itemID] or 0) + (fd and fd.items[itemID] or 0) + (own and own.items[itemID] or 0)
         local kills = (s and s.opened or 0) + (fd and fd.opened or 0) + (own and own.opened or 0)
-        if not measured[e.npc] then
-            e.drops, e.kills, e.sample = e.drops + drops, e.kills + kills, e.sample + kills
-        elseif kills > e.kills then
-            e.drops, e.kills, e.sample = drops, kills, kills
-        end
+        e.drops, e.kills, e.sample = e.drops + drops, e.kills + kills, e.sample + kills
         if own and own.own > 0 then e.own = own.own end
     end
     for i = #out, 1, -1 do
@@ -372,7 +405,6 @@ local sharedGather, dtGather, fdGather, ownGather, ownGatherFor
 local gatherStamp = 0 -- grows whenever any gathering index is rebuilt
 local gatherFor = {} -- [source] = the version its index was built for
 local builtinGather, builtinSkins, liveSkinItems -- built-in index, most skins per creature, live skins over it
-local measuredGather -- [itemID] = { [key] = built-in entry Craftseeker users measured }, kept apart from the live counts
 local GATHER_PROF = { "Skinning", "Mining", "Herbalism", "Chest", "Cultivation" }
 
 -- A real profession beats "Chest": older versions saved every herb node as a chest, and one such peer moved the node
@@ -420,30 +452,25 @@ local function BuildGather(self)
     end
     -- built-in counts (Drop Tables' skinning database, Polestar's nodes and chests) never change: indexed once
     if not builtinGather then
-        builtinGather, builtinSkins, measuredGather = {}, {}, {}
+        builtinGather, builtinSkins = {}, {}
         local gathered = self.BUILTIN_GATHER or {}
         for _, list in pairs(gathered) do
             for i = 1, #list, 5 do
                 if list[i] == 1 then builtinSkins[list[i + 1]] = math.max(builtinSkins[list[i + 1]] or 0, list[i + 4]) end
             end
         end
-        local measured = {}
-        for item, ids in pairs(self.BUILTIN_OWN_GATHER or {}) do
-            measured[item] = {}
-            for i = 1, #ids, 2 do measured[item][(ids[i] == 1 and "k" or "g") .. ids[i + 1]] = true end
-        end
         for item, list in pairs(gathered) do
             for i = 1, #list, 5 do
                 local kind, id, times = list[i] == 1 and "k" or "g", list[i + 1], list[i + 4]
                 local e = { p = GATHER_PROF[list[i + 2]], k = times, i = { [item] = list[i + 3] / 10000 * times } }
-                AddGather(measured[item] and measured[item][kind .. id] and measuredGather or builtinGather, kind, id, e, false)
+                AddGather(builtinGather, kind, id, e, false)
             end
         end
     end
     if Stale(self, gatherFor, "shared") then
         gatherStamp = gatherStamp + 1
         sharedGather = {}
-        for _, peer in pairs(self.data.shared) do
+        for _, peer in ipairs(self:Installs()) do
             for kind, book in pairs(peer.gather or {}) do
                 for id, e in pairs(book) do AddGather(sharedGather, kind, id, e, false) end
             end
@@ -508,14 +535,6 @@ local function GatherRates(self, itemID)
             end
             m.k, m.drops = m.k + t.k, m.drops + t.drops
             m.p, m.n = Prof(m.p, t.p), m.n or t.n
-        end
-    end
-    -- built-in figures Craftseeker users measured already hold their windows: the bigger of them and the live counts
-    for key, b in pairs(measuredGather[itemID] or {}) do
-        local m = merged[key]
-        if not m or m.k < b.k then
-            merged[key] = { kind = b.kind, id = b.id, p = Prof(b.p, m and m.p), n = b.n or (m and m.n), k = b.k,
-                drops = b.drops, own = m and m.own or 0 }
         end
     end
     local out = {}

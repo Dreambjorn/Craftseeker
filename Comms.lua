@@ -253,12 +253,17 @@ function CS:IsCountedItem(itemID)
     return self.usedIn[itemID] ~= nil or self.recipeItems[itemID] ~= nil
 end
 
--- Creatures worth asking about: the built-in rates list them, or our own loot of them held a counted item
+-- Creatures worth asking about: the built-in rates or installs list them, or our own loot of them held a counted item
 function CS:IsRelevantNpc(npc)
     if not self.relevantNpcs then
         self.relevantNpcs = {}
         for _, r in pairs(self.BUILTIN_RATES or {}) do
             for i = 1, #r, 4 do self.relevantNpcs[r[i]] = true end
+        end
+        for _, b in pairs(self:BakedInstalls()) do
+            for id, c in pairs(b.counts) do
+                if next(c.items) then self.relevantNpcs[id] = true end
+            end
         end
     end
     local own = self.data.counts[npc]
