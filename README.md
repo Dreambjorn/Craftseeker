@@ -79,7 +79,7 @@ With [QuestieDB](https://github.com/Questie/QuestieDB) installed, Craftseeker al
 
 **Q: Why don't I see the opposite faction's recipes?**
 
-**A:** They come from the other faction's trainers, vendors or quests, so they're hidden. Recipes either faction can buy at the auction house show for both. Tick "Show opposite faction" in the settings to list the rest.
+**A:** They come from the opposite faction's trainers, vendors or quests, so they're hidden. Recipes either faction can buy at the auction house show for both. Tick "Show opposite faction" in the settings to list the rest.
 
 <br>
 
