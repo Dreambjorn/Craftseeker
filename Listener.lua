@@ -409,6 +409,23 @@ function Listener.StoreFD(origin, rev, npcs, gather)
     CS:CountsChanged(false, "fd")
 end
 
+-- Room for one more relayed player ("f") or install ("t") without pushing out one we hold
+function Listener.HasRoom(kind)
+    local n, seen = 0, {}
+    if kind == "f" then
+        for _ in pairs(CS.data.bridges.fd) do n = n + 1 end
+        return n < FD_ORIGINS
+    end
+    for _, book in ipairs({ CS.data.bridges.dt, CS.data.bridges.dtSkins }) do
+        for _, origins in pairs(book) do
+            for origin in pairs(origins) do
+                if not seen[origin] then seen[origin], n = true, n + 1 end
+            end
+        end
+    end
+    return n < DT_ORIGINS
+end
+
 function Listener:ConsiderFD(origin, rev, sender)
     rev = tonumber(rev)
     if not rev or not origin or #origin > 20 or not sender then return end

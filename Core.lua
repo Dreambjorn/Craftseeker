@@ -31,6 +31,7 @@ local defaults = {
             tooltip = true, debug = false, sorts = {}, zoneOnly = false, nearLevel = false, reopen = false },
         minimap = { hide = false },  -- LibDBIcon's button position and visibility
         unreachable = {},            -- [name] = time(): a whisper found them offline or on the other faction
+        solo = {},                   -- [relay key] = sender: a source we took that no second player offered yet
     },
 }
 

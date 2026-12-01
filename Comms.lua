@@ -39,10 +39,41 @@ local function Unreachable(name)
     return at ~= nil
 end
 
--- They reached us by whisper, guild or group: whispers to them work again
+-- Forever's rulesets share the channel but not whispers: a player who says they play another one is never whispered.
+-- Kept for the session; each hello says it again.
+local elsewhere = {}  -- [name] = true
+
+function CS.SetRuleset(name, other)
+    if type(name) ~= "string" then return end
+    local fresh = other and not elsewhere[name]
+    elsewhere[name] = other or nil
+    -- what was queued for them moves on, as for a failed whisper
+    if fresh and CS.onUnreachable then CS.onUnreachable(name) end
+end
+
+function CS.IsUnreachable(name)
+    return elsewhere[name] == true or Unreachable(name)
+end
+
+-- This character's ruleset, or nil where the game names none
+function CS.Ruleset()
+    local id = C_GameRules and C_GameRules.GetCurrentGameModeRecordID and C_GameRules.GetCurrentGameModeRecordID()
+    return type(id) == "number" and id > 0 and id or nil
+end
+
+-- Names past their hours are cleared only when looked up; at load the rest go, so the saved list stays short
+function CS.PruneUnreachable()
+    local list = CS.data and CS.data.unreachable
+    if not list then return end
+    for name in pairs(list) do Unreachable(name) end
+end
+
+-- They reached us by whisper, guild or group: whispers to them work again, in every form of the name
 function CS.Reachable(name)
     local list = CS.data and CS.data.unreachable
-    if list and type(name) == "string" then list[name] = nil end
+    if not list or type(name) ~= "string" or not list[name] then return end
+    for _, key in ipairs({ name, (name:gsub(" ", "-")), (name:gsub("-", " ")) }) do list[key] = nil end
+    if CS.onReachable then CS.onReachable(name) end
 end
 
 local pruneAt = 0
@@ -81,12 +112,15 @@ end
 local function MarkUnreachable(name)
     local list = CS.data and CS.data.unreachable
     if not list then return end
-    if not list[name] then CS:Debug("%s can't be whispered (offline or the other faction); skipped for 3 hours", name) end
+    local fresh = not Unreachable(name)
+    if fresh then CS:Debug("%s can't be whispered: offline, opposite faction or another ruleset. Skipped for 3 hours.", name) end
     local now = time()
     for _, key in ipairs({ name, (name:gsub(" ", "-")), (name:gsub("-", " ")) }) do list[key] = now end
     for key in pairs(recent) do
         if key:match("^[^-]+") == name then list[key] = now end
     end
+    -- what was queued for them moves on at once
+    if fresh and CS.onUnreachable then CS.onUnreachable(name) end
 end
 
 local function NotFound(name)
@@ -136,7 +170,7 @@ local function Sent(m, didSend, result)
 end
 
 function Transmit(m)
-    if m.chatType == "WHISPER" and Unreachable(m.target) then return end
+    if m.chatType == "WHISPER" and CS.IsUnreachable(m.target) then return end
     if CS.MessagingBlocked() then
         if #held < 200 then held[#held + 1] = m end
         if not flushing then

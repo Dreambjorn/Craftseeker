@@ -35,7 +35,7 @@ local addonVersion         -- this install's release, from the TOC
 local newerSeen            -- a newer release someone runs, told once a session
 -- What sharing heard and sent this session, for /cs status
 local heard = { hellos = {}, installs = {}, opposite = {}, asked = {}, data = {}, replies = 0, broadcasts = 0,
-    relayed = {}, relays = 0, digests = {} }
+    relayed = {}, relays = 0, digests = {}, elsewhere = {} }
 local function Tally(t, key) t[key] = (t[key] or 0) + 1 end
 local Deflate = LibStub("LibDeflate")
 
@@ -370,7 +370,13 @@ function Share.Trim()
             list[#list + 1] = install
         end
     end
-    table.sort(list, function(a, b) return shared[a].at > shared[b].at end)
+    -- sources only one player vouched for go first
+    local solo = CS.data.solo
+    table.sort(list, function(a, b)
+        local sa, sb = solo["c:" .. a] ~= nil, solo["c:" .. b] ~= nil
+        if sa ~= sb then return sb end
+        return shared[a].at > shared[b].at
+    end)
     local total = 0
     for i, install in ipairs(list) do
         total = total + PeerSize(shared[install])
@@ -408,8 +414,11 @@ local function Newer(a, b)
     return false
 end
 
--- The hello, then our addon version in a message of its own: older installs skip a kind they don't know
+-- Our ruleset, the hello, then our addon version, each extra in a message of its own: older installs skip a kind they
+-- don't know. The ruleset goes first, so the hello is read knowing whether whispers can reach us.
 local function Greet(chatType, target)
+    local ruleset = CS.Ruleset()
+    if ruleset then Send(chatType, target, ("M%s,%s,%d,%d"):format(VERSION, CS.data.install, CS.data.countsStamp or 0, ruleset)) end
     Send(chatType, target, HelloText())
     if IsRelease(addonVersion) then
         Send(chatType, target, "V" .. VERSION .. "," .. CS.data.install .. "," .. (CS.data.countsStamp or 0) .. "," .. addonVersion)
@@ -501,8 +510,8 @@ end
 -- source is kept apart and replaced, never added, so copies from several relays change nothing. Keys: "c:" a
 -- Craftseeker install, "f:" a Forever Drops player, "t:" a Drop Tables install. Older versions skip all three.
 local ADVERT_EVERY, ADVERTS, ADVERTS_CHANNEL = 600, 4, 2
-local RELAY_NEW_PER_SENDER = 20 -- sources a day one relay may bring that we've never seen
-local RELAY_CHUNK = 180         -- the key makes a relay header longer
+local SOLO_MAX = 20             -- sources no second player offered that one sender may place with us
+local RELAY_CHUNK = 195         -- 255 less the longest header: a 10-digit stamp, a 22-character key, 1000 pieces
 local relayAnswered = {}        -- [who .. key] = GetTime() of our last reply
 local advertNext = 1            -- rotation through what we hold, so every source gets named in turn
 
@@ -512,8 +521,26 @@ local function DTKills(e)
     return n
 end
 
+-- Every Drop Tables install's stamp in one pass, for a batch that asks for many: set at its start, cleared at its end
+local dtBatch
+
+local function DTStamps()
+    local sums = {}
+    for _, origins in pairs(CS.data.bridges.dt) do
+        for origin, e in pairs(origins) do sums[origin] = (sums[origin] or 0) + DTKills(e) end
+    end
+    for _, origins in pairs(CS.data.bridges.dtSkins) do
+        for origin, e in pairs(origins) do sums[origin] = (sums[origin] or 0) + e.k end
+    end
+    return sums
+end
+
 -- A Drop Tables install's stamp is the sum of its kills and skins we hold
 local function DTStamp(origin)
+    if dtBatch then
+        if dtBatch == true then dtBatch = DTStamps() end
+        return dtBatch[origin] or 0
+    end
     local n = 0
     for _, origins in pairs(CS.data.bridges.dt) do
         if origins[origin] then n = n + DTKills(origins[origin]) end
@@ -575,6 +602,47 @@ local function ValidKey(key)
         return #id == 16 and id:match("^%x+$") ~= nil and id ~= CS.data.dtInstall and CS.data.settings.dt and true or false
     end
     return false
+end
+
+-- Who offered each source this session, in digests and adverts. Two players offering one, or its owner, show it is
+-- real: a made-up install then needs two accounts online together. Like Bitcoin's address table, a source only one
+-- player vouches for counts against that player's SOLO_MAX and never pushes out one we hold.
+local offers = {}               -- [key] = { [who] = true, n = players, owner = true }
+
+local function Corroborated(key)
+    local o = offers[key]
+    return o ~= nil and (o.n >= 2 or o.owner == true)
+end
+
+local function Offered(key, who, install)
+    local o = offers[key] or { n = 0 }
+    offers[key] = o
+    if not o[who] then o[who], o.n = true, o.n + 1 end
+    if key == "c:" .. install then o.owner = true end
+    if Corroborated(key) then CS.data.solo[key] = nil end
+end
+
+-- Solo sources by the player who brought them; one no longer held counts for nobody. Drop Tables sums are costly to
+-- find, so their entries are checked at login only
+local function SoloCounts()
+    local by, solo = {}, CS.data.solo
+    for key, who in pairs(solo) do
+        local kind, id = key:sub(1, 1), key:sub(3)
+        if (kind == "c" and not CS.data.shared[id]) or (kind == "f" and not CS.data.bridges.fd[id]) then
+            solo[key] = nil
+        else
+            by[who] = (by[who] or 0) + 1
+        end
+    end
+    return by
+end
+
+-- Room for one more source of this kind without pushing out one we hold
+local function Room(kind, size)
+    if kind ~= "c" then return CS:GetModule("Listener").HasRoom(kind) end
+    local n, total = 0, size
+    for _, peer in pairs(CS.data.shared) do n, total = n + 1, total + PeerSize(peer) end
+    return n < MAX_PEERS and total <= PEERS_BUDGET
 end
 
 -- A few of the sources we hold, in turn, to guild, group and channel; whoever lacks one asks for it
@@ -724,22 +792,40 @@ end
 local pushQueue, pushing = {}, nil
 local PUSH_QUEUE = 1000
 
+local function Gone(t, target)
+    return t == "WHISPER" and CS.IsUnreachable(target)
+end
+
 local function PushNext()
     while not pushing and pushQueue[1] do
         local job = table.remove(pushQueue, 1)
-        pushing = job
-        local function Done()
-            if pushing ~= job then return end
-            pushing = nil
-            PushNext()
+        -- one already known gone is skipped: their pieces would be dropped unsent, and nothing would report back
+        if not Gone(job.t, job.target) then
+            pushing = job
+            local function Done()
+                if pushing ~= job then return end
+                pushing = nil
+                PushNext()
+            end
+            local n = Share:SendRelay(job.t, job.target, job.key, Done)
+            if n then
+                -- a whisper to someone who left never reports back: move on after the time its pieces need
+                C_Timer.After(60 + n, Done)
+            else
+                pushing = nil
+            end
         end
-        local n = Share:SendRelay(job.t, job.target, job.key, Done)
-        if n then
-            -- a whisper to someone who left never reports back: move on after the time its pieces need
-            C_Timer.After(60 + n, Done)
-        else
-            pushing = nil
-        end
+    end
+end
+
+-- Someone became unreachable: what was queued for them goes, and the source going out to them now stops
+local function PushesGone()
+    for i = #pushQueue, 1, -1 do
+        if Gone(pushQueue[i].t, pushQueue[i].target) then table.remove(pushQueue, i) end
+    end
+    if pushing and Gone(pushing.t, pushing.target) then
+        pushing = nil
+        PushNext()
     end
 end
 
@@ -773,20 +859,15 @@ function Share:StoreRelay(key, stamp, text, sender, install)
         CS:GetModule("Listener").StoreDT(id, Share.ParseDT(text))
     end
     Tally(heard.relayed, kind)
+    heard.lastAt = GetTime()
 end
 
--- "A": someone holds a source newer than ours; ask them for it, within the same budget as hellos
-function Share:RelayOffered(key, stamp, faction, chatType, sender, bnAccount)
+-- "A": someone holds a source; they become one of its holders, asked in turn with the rest
+function Share:RelayOffered(key, stamp, faction, install, chatType, sender, bnAccount)
     if not ValidKey(key) or (faction ~= "" and faction ~= MyFaction()) then return end
-    if not Wanted(key, stamp, HeldStamp(key)) then return end
-    local now = GetTime()
-    while requests[1] and now - requests[1] > 60 do table.remove(requests, 1) end
-    if asked[key] == stamp or Fetched(key, stamp) or #requests >= REQUESTS then return end
-    asked[key] = stamp
-    requests[#requests + 1] = now
     local t, target = ReplyTarget(chatType, sender, bnAccount)
-    Send(t, target, ("W%s,%s,%d,%s"):format(VERSION, CS.data.install, HeldStamp(key), key))
-    Tally(heard.asked, "relay")
+    self:Offer(key, stamp, t, target, sender or ("bn:" .. tostring(bnAccount)), install)
+    self:PullNext()
 end
 
 -- "W": sources go out one at a time through the queue, which paces them; the same source to the same player once
@@ -850,45 +931,202 @@ function Share:SendDigest(t, target, install)
     return true
 end
 
-local pulls, pulling = {}, nil  -- sources to ask for, and the one asked for now
-local PULL_WAIT, PULLS = 180, 2000
+-- Pulls ---------------------------------------------------------------------------
+-- Each source to ask for keeps up to HOLDERS players who offered it, and each holder is asked for one source at a
+-- time, up to PULLING holders at once: a holder sends at its own ChatThrottleLib rate, so asking several is faster
+-- while nobody sends faster. As in libtorrent, a silent holder is given up on and the source goes to its next holder;
+-- an unreachable holder's sources wait until they are back.
+local jobs, jobOf = {}, {}      -- sources to ask for, in order, and by key: { key, holders = { h, ... }, active = h }
+local active = {}               -- [who] = { job, h, at = GetTime() of the ask or its last piece, got = a piece came }
+local holderInstall = {}        -- [who] = install, for holders whose digest we read
+local reached = {}              -- [sender] = true once a whisper, guild or group message came from them this session
+local sameRuleset = {}          -- [sender] = true once they said they play our ruleset this session
+-- [install] = { sender, have }: counts asked of by whisper; a failed whisper means another ruleset or logged off, and
+-- the ask goes to the channel, which reaches every ruleset
+local requested = {}
+local PULLS, HOLDERS, PULLING = 2000, 3, 6
+local FIRST_WAIT, IDLE_WAIT, TRIES = 120, 60, 2
+local REASK = 305               -- a holder answers one source once per five minutes (RelayAsked)
 
--- The next source on our list, unless we got it newer meanwhile; one whose holder never answers is given up on
-function Share:PullNext()
-    while not pulling and pulls[1] do
-        local job = table.remove(pulls, 1)
-        if Wanted(job.key, job.stamp, HeldStamp(job.key)) and not Fetched(job.key, job.stamp) then
-            pulling = job
-            Send(job.t, job.target, ("W%s,%s,%d,%s"):format(VERSION, CS.data.install, HeldStamp(job.key), job.key))
-            C_Timer.After(PULL_WAIT, function() if pulling == job then self:PullDone(job.key) end end)
+local function RemoveJob(job)
+    jobOf[job.key] = nil
+    for i = #jobs, 1, -1 do
+        if jobs[i] == job then
+            table.remove(jobs, i)
+            break
         end
     end
 end
 
-function Share:PullDone(key)
-    if pulling and pulling.key == key then
-        pulling = nil
-        self:PullNext()
+-- A holder offers a source: a new job, or one more holder for it
+function Share:Offer(key, stamp, t, target, who, install)
+    if not ValidKey(key) then return end
+    Offered(key, who, install)
+    if not Wanted(key, stamp, HeldStamp(key)) or Fetched(key, stamp) then return end
+    local job = jobOf[key]
+    if not job then
+        if #jobs >= PULLS then return end
+        job = { key = key, holders = {} }
+        jobs[#jobs + 1], jobOf[key] = job, job
+    end
+    for _, h in ipairs(job.holders) do
+        if h.who == who then
+            h.stamp, h.t, h.target = stamp, t, target
+            return
+        end
+    end
+    if #job.holders < HOLDERS then
+        job.holders[#job.holders + 1] = { who = who, t = t, target = target, stamp = stamp, tries = 0 }
     end
 end
 
--- Their digest arrived whole: ask for what they hold newer, unless another holder is already on the list for it,
--- and send ours once
+function Share:Ask(job, h)
+    h.askedAt = GetTime()
+    job.active = h
+    active[h.who] = { job = job, h = h, at = h.askedAt }
+    Send(h.t, h.target, ("W%s,%s,%d,%s"):format(VERSION, CS.data.install, HeldStamp(job.key), job.key))
+    Tally(heard.asked, "relay")
+end
+
+-- Sources held by one player are asked for first, then those two hold, then three, so the ones many hold stay for
+-- the rest; each free holder takes the first it holds. A source only one player vouches for must fit their SOLO_MAX
+-- and free room.
+function Share:PullNext()
+    local now, busy, solo, room, emptied = GetTime(), 0, nil, {}, false
+    for _ in pairs(active) do busy = busy + 1 end
+    local function Free(h)
+        return not active[h.who] and not Gone(h.t, h.target) and (not h.askedAt or now - h.askedAt >= REASK)
+    end
+    dtBatch = true
+    for count = 1, HOLDERS do
+        for _, job in ipairs(jobs) do
+            if busy >= PULLING then break end
+            if not job.active and #job.holders == count then
+                local free = false
+                for _, h in ipairs(job.holders) do free = free or Free(h) end
+                -- held stamps are looked up only for sources someone can be asked for now: Drop Tables sums are costly
+                if free then
+                    local held = HeldStamp(job.key)
+                    for n = #job.holders, 1, -1 do
+                        local h = job.holders[n]
+                        if not Wanted(job.key, h.stamp, held) or Fetched(job.key, h.stamp) then table.remove(job.holders, n) end
+                    end
+                    emptied = emptied or not job.holders[1]
+                    local trusted = held > 0 or Corroborated(job.key)
+                    for _, h in ipairs(job.holders) do
+                        local ok = trusted
+                        if not ok and Free(h) then
+                            local kind = job.key:sub(1, 1)
+                            solo = solo or SoloCounts()
+                            if room[kind] == nil then room[kind] = Room(kind, 0) end
+                            ok = (solo[h.who] or 0) < SOLO_MAX and room[kind]
+                        end
+                        if ok and Free(h) then
+                            self:Ask(job, h)
+                            busy = busy + 1
+                            break
+                        end
+                    end
+                end
+            end
+            emptied = emptied or not job.holders[1]
+        end
+    end
+    -- sources no holder is left for, in one pass
+    if emptied then
+        local kept = {}
+        for _, job in ipairs(jobs) do
+            if job.holders[1] then kept[#kept + 1] = job else jobOf[job.key] = nil end
+        end
+        jobs = kept
+    end
+    dtBatch = nil
+    self:PullTimer()
+end
+
+-- A check every ten seconds while anything waits: silent holders, and holders free again after REASK
+function Share:PullTimer()
+    local need = jobs[1] ~= nil or next(active) ~= nil
+    if need and not self.pullTicker then
+        self.pullTicker = self:ScheduleRepeatingTimer("PullTick", 10)
+    elseif not need and self.pullTicker then
+        self:CancelTimer(self.pullTicker)
+        self.pullTicker = nil
+    end
+end
+
+-- 120 seconds for the first piece, the holder may be serving others first; then 60 after each piece of any source
+function Share:PullTick()
+    local now = GetTime()
+    for who, a in pairs(active) do
+        if now - a.at > (a.got and IDLE_WAIT or FIRST_WAIT) then self:PullEnd(who, 1) end
+    end
+    self:PullNext()
+end
+
+-- An ask ended without the source: after TRIES they are no holder of it any more
+function Share:PullEnd(who, tries)
+    local a = active[who]
+    if not a then return end
+    active[who], a.job.active = nil, nil
+    a.h.tries = a.h.tries + tries
+    if a.h.tries >= TRIES then
+        for i, h in ipairs(a.job.holders) do
+            if h == a.h then
+                table.remove(a.job.holders, i)
+                break
+            end
+        end
+        CS:Debug("%s didn't send %s; its other holders are asked", who, a.job.key)
+    end
+end
+
+-- The source arrived, from whichever holder: its job is done, and the holder asked for it is free
+function Share:PullDone(key)
+    local job = jobOf[key]
+    if not job then return end
+    if job.active then active[job.active.who] = nil end
+    RemoveJob(job)
+    self:PullNext()
+end
+
+-- Holders who became unreachable: their asks end with no try counted, their sources wait for them or go to other
+-- holders, and their digest is taken again once they are back
+function Share:HoldersGone()
+    for who, a in pairs(active) do
+        if Gone(a.h.t, a.h.target) then self:PullEnd(who, 0) end
+    end
+    for who, install in pairs(holderInstall) do
+        if CS.IsUnreachable(who) then digested[install] = nil end
+    end
+    for install, r in pairs(requested) do
+        if CS.IsUnreachable(r.sender) then
+            requested[install] = nil
+            self:AskOnChannel(install, r.have)
+        end
+    end
+    PushesGone()
+    self:PullNext()
+end
+
+-- Their counts asked for on the channel, naming their install; they broadcast to everyone at most once per
+-- BROADCAST_EVERY, and every release since relays answers it
+function Share:AskOnChannel(install, have)
+    if not channelOk then return end
+    Send("CHANNEL", channelId, ("Q%s,%s,%d,%s,z,d"):format(VERSION, CS.data.install, have, install))
+    Tally(heard.asked, "channel")
+end
+
+-- Their digest arrived whole: they become a holder of each source they list newer than ours, and get ours once
 function Share:DigestReceived(text, install, chatType, sender, bnAccount)
     local t, target = ReplyTarget(chatType, sender, bnAccount)
-    local listed = {}
-    for _, job in ipairs(pulls) do listed[job.key] = true end
-    if pulling then listed[pulling.key] = true end
-    for key, stamp in text:gmatch("([cft]:%w+):(%d+)") do
-        stamp = tonumber(stamp)
-        if not listed[key] and #pulls < PULLS and ValidKey(key) and Wanted(key, stamp, HeldStamp(key))
-            and not Fetched(key, stamp) then
-            listed[key] = true
-            pulls[#pulls + 1] = { key = key, stamp = stamp, t = t, target = target }
-        end
-    end
+    local who = sender or ("bn:" .. tostring(bnAccount))
+    holderInstall[who] = install
+    dtBatch = true
+    for key, stamp in text:gmatch("([cft]:%w+):(%d+)") do self:Offer(key, tonumber(stamp), t, target, who, install) end
     Tally(heard.digests, "received")
     self:SendDigest(t, target, install)
+    dtBatch = nil
     self:PullNext()
 end
 
@@ -910,8 +1148,8 @@ local function Assemble(slot, stamp, kind, i, n, chunk)
         incoming[slot] = inc
     end
     if not inc.parts[i] then
-        inc.parts[i] = chunk
-        inc.got = inc.got + 1
+        -- a transfer expires once it goes quiet, so a large one still arriving is never dropped
+        inc.parts[i], inc.got, inc.at = chunk, inc.got + 1, GetTime()
     end
     if inc.got < inc.n then return nil end
     incoming[slot] = nil
@@ -932,10 +1170,16 @@ function Share:OnMessage(msg, chatType, sender, bnAccount)
     if not kind or version ~= VERSION or install == CS.data.install or not stamp then return end
     local shared = CS.data.shared
     if kind == "H" then
+        -- a same-faction hello on the channel from someone whispers reach, by this session or by ruleset: back online
+        if chatType == "CHANNEL" and rest == MyFaction() and (reached[sender] or sameRuleset[sender]) then
+            CS.Reachable(sender)
+        end
         Tally(heard.hellos, chatType)
         heard.installs[install] = true
         local opposite = chatType == "CHANNEL" and rest ~= "" and rest ~= MyFaction()
         if rest ~= "" and rest ~= MyFaction() then heard.opposite[install] = true end
+        -- whispers reach neither the opposite faction nor another ruleset: those go over the channel
+        local viaChannel = opposite or (chatType == "CHANNEL" and CS.IsUnreachable(sender))
         -- they have newer counts than we stored: ask once per stamp, a few peers a minute
         local now = GetTime()
         while requests[1] and now - requests[1] > 60 do table.remove(requests, 1) end
@@ -943,17 +1187,14 @@ function Share:OnMessage(msg, chatType, sender, bnAccount)
             asked[install] = stamp
             requests[#requests + 1] = now
             local have = (shared[install] and shared[install].stamp) or 0
-            if opposite then
-                -- the opposite faction: ask on the channel, naming their install ("Q" is unknown to older versions)
-                if channelOk then
-                    Send("CHANNEL", channelId, ("Q%s,%s,%d,%s,z,d"):format(VERSION, CS.data.install, have, install))
-                    Tally(heard.asked, "channel")
-                end
+            if viaChannel then
+                self:AskOnChannel(install, have)
             else
                 local t, target = ReplyTarget(chatType, sender, bnAccount)
                 -- ",z": we read compressed data; ",d": we read relays, so send yours uncut as one
                 Send(t, target, "R" .. VERSION .. "," .. CS.data.install .. "," .. have .. ",z,d")
                 Tally(heard.asked, t == "BN" and "Battle.net" or "whisper")
+                if t == "WHISPER" and chatType == "CHANNEL" then requested[install] = { sender = sender, have = have } end
                 -- and tell them about ours, so both sides catch up
                 Greet(t, target)
                 greeted[install] = true
@@ -968,13 +1209,22 @@ function Share:OnMessage(msg, chatType, sender, bnAccount)
         if not greeted[install] then
             if (chatType == "WHISPER" or chatType == "BN") and now - lastHello < GREET_ECHO then
                 greeted[install] = true
-            elseif not opposite then
+            elseif not viaChannel then
                 greeted[install] = true
                 Greet(ReplyTarget(chatType, sender, bnAccount))
             elseif channelOk and now - lastChannelHello > GREET_GAP then
                 greeted[install], lastChannelHello = true, now
                 Greet("CHANNEL", channelId)
             end
+        end
+    elseif kind == "M" then
+        -- their ruleset, sent before their hello: another one is reached over the channel only; the same one means a
+        -- failed whisper was them logging off
+        local theirs, ours = tonumber(rest), CS.Ruleset()
+        if theirs and ours and sender then
+            CS.SetRuleset(sender, theirs ~= ours)
+            sameRuleset[sender] = theirs == ours or nil
+            heard.elsewhere[install] = theirs ~= ours or nil
         end
     elseif kind == "V" then
         -- a newer release in someone's hands: one line a session, held until combat ends
@@ -1023,22 +1273,33 @@ function Share:OnMessage(msg, chatType, sender, bnAccount)
         end
     elseif kind == "A" then
         local key, faction = rest:match("^([^,]+),?(%a*)$")
-        if key and key ~= "c:" .. install then self:RelayOffered(key, stamp, faction, chatType, sender, bnAccount) end
+        if key and key ~= "c:" .. install then self:RelayOffered(key, stamp, faction, install, chatType, sender, bnAccount) end
     elseif kind == "W" then
         if rest ~= "" then self:RelayAsked(rest, stamp, chatType, sender, bnAccount) end
     elseif kind == "Y" then
         local key, i, n, chunk = rest:match("^([^,]+),(%d+),(%d+),(.*)$")
         i, n = tonumber(i), tonumber(n)
         if not key or not i or not n or n > RELAY_MAX_PARTS or i > n or not ValidKey(key) then return end
+        -- any piece from a holder shows they are still sending
+        local who = sender or ("bn:" .. tostring(bnAccount))
+        if active[who] then active[who].at, active[who].got = GetTime(), true end
         local text = Assemble("y" .. key, stamp, kind, i, n, chunk)
         if not text then return end
-        if HeldStamp(key) == 0 and not CS.AllowNewPeer("relay:" .. (sender or tostring(bnAccount)), RELAY_NEW_PER_SENDER) then
+        text = Unpack(text)
+        -- a source only this sender vouches for: within their share, and only into free room
+        local solo = HeldStamp(key) == 0 and not Corroborated(key) and key ~= "c:" .. install
+        if solo and not (text and (SoloCounts()[who] or 0) < SOLO_MAX and Room(key:sub(1, 1), #text)) then
+            if jobOf[key] and jobOf[key].active and jobOf[key].active.who == who then self:PullEnd(who, TRIES) end
+            self:PullNext()
             return
         end
-        text = Unpack(text)
         relayFetched[key] = relayFetched[key] or {}
         relayFetched[key][stamp] = true
-        if text then self:StoreRelay(key, stamp, text, sender, install) end
+        if text then
+            self:StoreRelay(key, stamp, text, sender, install)
+            if solo and HeldStamp(key) > 0 then CS.data.solo[key] = who end
+            if key:sub(1, 2) == "c:" then requested[key:sub(3)] = nil end
+        end
         self:PullDone(key)
     elseif kind == "S" then
         local i, n, chunk = rest:match("^(%d+),(%d+),(.*)$")
@@ -1061,11 +1322,13 @@ function Share:OnMessage(msg, chatType, sender, bnAccount)
                 if not text then return end
             end
             Tally(heard.data, chatType)
+            heard.lastAt = GetTime()
             CS:Debug("counts received from %s (%s, install %s)", tostring(sender or bnAccount), chatType, install)
             local counts, prices, objects, objectPins, npcs, gather, quests, proven, fish, locale, trainers = Share.Parse(text)
             shared[install] = KeepNames({ stamp = stamp, from = sender, at = time(), size = #text, counts = counts,
                 prices = prices, objects = objects, objectPins = objectPins, npcs = npcs, gather = gather, quests = quests, proven = proven,
                 fish = fish, locale = locale, trainers = trainers })
+            CS.data.solo["c:" .. install], requested[install] = nil, nil  -- its owner sent it: vouched for
             Share.Trim()
             CS:CountsChanged(false, "shared")
         end
@@ -1079,7 +1342,10 @@ end
 
 function Share:CHAT_MSG_ADDON(_, prefix, msg, chatType, sender)
     if CS.IsSecret(prefix, msg, chatType, sender) or prefix ~= PREFIX or type(msg) ~= "string" then return end
-    if chatType ~= "CHANNEL" then CS.Reachable(sender) end
+    if chatType ~= "CHANNEL" then
+        CS.Reachable(sender)
+        reached[sender] = true
+    end
     self:OnMessage(msg, chatType, sender)
 end
 
@@ -1092,14 +1358,17 @@ end
 local GOLD, WHITE = "|cffffd100", "|cffffffff"
 local function N(n) return WHITE .. n .. "|r" end
 local ROUTES = { BN = "Battle.net", WHISPER = "whisper", CHANNEL = "channel", PARTY = "party", RAID = "raid",
-    GUILD = "guild", INSTANCE_CHAT = "instance", relay = "relay", ["BATTLE.NET"] = "Battle.net" }
-local SOURCES = { c = "Craftseeker users", f = "other loot addons", t = "Drop Tables" }
+    GUILD = "guild", INSTANCE_CHAT = "instance", ["BATTLE.NET"] = "Battle.net" }
+local SOURCES = { c = { "player", "players" }, f = { "loot addon user", "loot addon users" },
+    t = { "Drop Tables user", "Drop Tables users" } }
 
--- "3 whisper, 2 channel": routes by their game names, sources by what they are
+-- "3 channel, 2 guild": routes by their game names, sources by what they are
 local function Breakdown(t, names)
     local out = {}
     for key, n in pairs(t) do
-        local name = names and (names[key] or "other") or ROUTES[key:upper()] or ROUTES[key] or key:lower():gsub("_", " ")
+        local name = names and (names[key] or { "other", "other" })
+            or ROUTES[key:upper()] or ROUTES[key] or key:lower():gsub("_", " ")
+        if type(name) == "table" then name = n == 1 and name[1] or name[2] end
         out[#out + 1] = N(n) .. " " .. name
     end
     table.sort(out)
@@ -1118,37 +1387,64 @@ local function Sum(t)
     return n
 end
 
-local function Plural(n, word)
-    return N(n) .. " " .. word .. (n == 1 and "" or "s")
+-- "3 min ago": when data last came in
+local function Ago(at)
+    local s = GetTime() - at
+    if s < 60 then return "just now" end
+    if s < 3600 then return N(math.floor(s / 60)) .. " min ago" end
+    return N(math.floor(s / 3600)) .. " h ago"
 end
 
--- /cs status: whether sharing works and what it brought, in plain words; the routes behind it with debug on
+-- /cs status: whether sharing works and what it brought. Like other sync addons' status, a label and a short
+-- fragment per line, no sentences: a wrapped line loses the indent in a chat frame. Zero counts stay out.
 function Share:Status()
-    local state = not Enabled() and "off. Turn it on with /cs share"
-        or channelOk == false and "on, but the hidden channel carries no addon data this session; guild, group and friends still share"
-        or not channelId and "on, joining the hidden channel"
-        or channelOk and ("on, hidden channel %s working"):format(N(channelId))
-        or ("on, testing hidden channel %s"):format(N(channelId))
-    local function L(label) return GOLD .. label .. "|r " end
-    local opposite = Count(heard.opposite)
-    local received, sent = Sum(heard.data) + Sum(heard.relayed), heard.replies + heard.broadcasts + heard.relays
+    -- a command in gold, as /cs help shows commands
+    local state = not Enabled() and "Off, " .. GOLD .. "/cs share|r turns it on"
+        or channelOk == false and "On, but the channel carries no addon data this session; guild, group and friends still share"
+        or not channelId and "On, joining channel"
+        or channelOk and ("On, channel %s"):format(N(channelId))
+        or ("On, testing channel %s"):format(N(channelId))
+    local function L(label) return GOLD .. label .. ":|r " end
+    local opposite, elsewhere = Count(heard.opposite), Count(heard.elsewhere)
+    local direct, via = Sum(heard.data), Sum(heard.relayed)
+    local sent = heard.replies + heard.broadcasts + heard.relays
     local wait = BROADCAST_EVERY - (GetTime() - lastBroadcast)
+    local peers = Count(CS.data.shared)
     local lines = {
-        L("Sharing") .. state .. ". You are " .. (MyFaction() == "H" and "Horde" or "Alliance") .. ".",
-        L("Players") .. Plural(Count(heard.installs), "Craftseeker user") .. " heard this session"
-            .. (opposite > 0 and (", %s of them on the opposite faction"):format(N(opposite)) or "") .. ".",
-        L("Data") .. "kept from " .. Plural(Count(CS.data.shared), "other user") .. ". This session: "
-            .. Plural(received, "transfer") .. " received, " .. N(sent) .. " sent"
-            .. (wait > 0 and heard.broadcasts > 0 and (", next broadcast in %s min"):format(N(math.ceil(wait / 60))) or "") .. ".",
+        L("Sharing") .. state .. ", " .. (MyFaction() == "H" and "Horde" or "Alliance"),
+        L("Players") .. N(Count(heard.installs)) .. " heard"
+            .. (opposite > 0 and (", %s on opposite faction"):format(N(opposite)) or "")
+            .. (elsewhere > 0 and (", %s on another ruleset"):format(N(elsewhere)) or ""),
+        L("Saved") .. N(peers) .. (peers == 1 and " player's data" or " players' data"),
+        L("Session") .. N(direct + via) .. " received, " .. N(sent) .. " sent"
+            .. (heard.lastAt and ", last " .. Ago(heard.lastAt) or "")
+            .. (wait > 0 and heard.broadcasts > 0 and (", next broadcast in %s min"):format(N(math.ceil(wait / 60))) or ""),
     }
-    if #pushQueue + #pulls > 0 then
-        lines[#lines + 1] = L("Waiting") .. ("%s to send, %s to ask for."):format(N(#pushQueue), N(#pulls))
+    local away = 0
+    for _, job in ipairs(jobs) do
+        local near = false
+        for _, h in ipairs(job.holders) do near = near or not Gone(h.t, h.target) end
+        if not near then away = away + 1 end
     end
+    if #jobs > 0 then
+        lines[#lines + 1] = L("Waiting") .. (away == 0 and N(#jobs) .. " to fetch"
+            or away == #jobs and N(away) .. ", players out of reach"
+            or N(#jobs) .. ", " .. N(away) .. " with players out of reach")
+    end
+    if #pushQueue > 0 then lines[#lines + 1] = L("Sending") .. N(#pushQueue) end
     if CS.data.settings.debug then
-        lines[#lines + 1] = L("Heard from") .. Breakdown(heard.hellos) .. ". " .. L("Asked over") .. Breakdown(heard.asked)
-            .. ". " .. L("Received over") .. Breakdown(heard.data) .. "."
-        lines[#lines + 1] = L("Passed on from") .. Breakdown(heard.relayed, SOURCES) .. ". " .. L("Lists")
-            .. ("%s received, %s sent."):format(N(heard.digests.received or 0), N(heard.digests.sent or 0))
+        local asks, asking = {}, 0
+        for _ in pairs(active) do asking = asking + 1 end
+        local own = (heard.asked.whisper or 0) + (heard.asked["Battle.net"] or 0)
+        if own > 0 then asks[#asks + 1] = N(own) .. " own data" end
+        if heard.asked.relay then asks[#asks + 1] = N(heard.asked.relay) .. " others' data" end
+        if heard.asked.channel then asks[#asks + 1] = N(heard.asked.channel) .. " channel" end
+        lines[#lines + 1] = L("Heard") .. Breakdown(heard.hellos)
+        lines[#lines + 1] = L("Asked") .. (#asks > 0 and table.concat(asks, ", ") or "none")
+        lines[#lines + 1] = L("Received") .. N(direct) .. " own data, " .. N(via) .. " others' data"
+        if via > 0 then lines[#lines + 1] = L("Others' data") .. Breakdown(heard.relayed, SOURCES) end
+        lines[#lines + 1] = L("Syncs") .. N(heard.digests.received or 0) .. " in, " .. N(heard.digests.sent or 0) .. " out"
+        lines[#lines + 1] = L("Asking") .. N(asking) .. " now"
     end
     return lines
 end
@@ -1216,6 +1512,20 @@ function Share:OnEnable()
     end
     Share.Trim()
     CleanOldPeers()
+    CS.PruneUnreachable()
+    for key in pairs(CS.data.solo) do
+        if HeldStamp(key) == 0 then CS.data.solo[key] = nil end
+    end
+    -- the hook runs inside a chat filter: the work waits for the next frame, once per burst of errors
+    CS.onUnreachable = function()
+        if self.goneQueued then return end
+        self.goneQueued = true
+        C_Timer.After(0, function()
+            self.goneQueued = false
+            self:HoldersGone()
+        end)
+    end
+    CS.onReachable = function() self:PullNext() end
     addonVersion = C_AddOns.GetAddOnMetadata("Craftseeker", "Version")
     C_ChatInfo.RegisterAddonMessagePrefix(PREFIX)
     self:RegisterEvent("CHAT_MSG_ADDON")
