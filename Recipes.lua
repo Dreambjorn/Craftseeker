@@ -1294,6 +1294,26 @@ function CS:GetTaught(itemID)
     return Obtainable(self, self.recipeItems[itemID])
 end
 
+-- The recipe to learn from a trainer instead of from this recipe item, or nil: a trainer was seen teaching it, no other
+-- way is known, and nothing says where the item comes from (Pattern: Black Slippers)
+function CS:TrainerInstead(itemID)
+    local taught = self.recipeItems[itemID]
+    if not taught then return nil end
+    for _, recipeID in ipairs(taught) do
+        local info = self:GetLearnInfo(recipeID)
+        -- the list alone is no proof: it guesses "trainer" for poisons, and Deadly Poison V's handbook is a raid drop
+        local seen = self.BUILTIN_TRAINERS and self.BUILTIN_TRAINERS[recipeID] or Recorded(self)[recipeID]
+        if not (seen and info and info.how == "t") then return nil end
+    end
+    local have, alts = self:ItemCounts(itemID)
+    if have > 0 or #alts > 0 or self.data.sources[itemID] or self.BUILTIN_AH and self.BUILTIN_AH[itemID]
+        or self:GetItemSources(itemID) or next(self:VendorPrices(itemID)) or self:GetVendors(itemID)
+        or self:GetDropRates(itemID) or self:GetGatherRates(itemID) or #(self:SeenQuests(itemID) or {}) > 0 then
+        return nil
+    end
+    return taught[1]
+end
+
 function CS.ReagentQty(rec, itemID)
     for _, r in ipairs(rec.r or {}) do
         if r[1] == itemID then return r[2], r[3] end
@@ -1404,7 +1424,7 @@ function CS:SearchRecipeItemsByName(text)
         local name = self:ItemName(itemID, true)
         if name and Lower(itemID, name):find(text, 1, true) then
             local taught, ours = Kept(self, self:GetTaught(itemID), filtered, me)
-            if taught then
+            if taught and not self:TrainerInstead(itemID) then
                 hits[#hits + 1] = itemID
                 names[itemID], profs[itemID], mine[itemID] = name, self.recipes[taught[1]].p, ours
             end

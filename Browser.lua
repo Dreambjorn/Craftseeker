@@ -1489,6 +1489,19 @@ local function AddClassSpell(recipeID, rec, level)
     end
 end
 
+-- The trainers of a recipe, or which kind teaches it where none is recorded; false when trainers don't
+local function AddTaughtBy(recipeID, rec, info)
+    if AddTrainers(recipeID) then return true end
+    if not info.how:find("t") then return false end
+    -- special trainers (a specialization, Shadoweave) have none recorded; say which kind teaches it
+    local special = CS.BUILTIN_TRAINED_BY and CS.BUILTIN_TRAINED_BY[recipeID]
+    special = type(special) == "string" and special or nil
+    AddText((rec.p == "Poisons" and "Taught by Rogue trainers" or special and ("Taught by %s trainers"):format(special)
+        or "Trainer") .. (info.cost > 0 and ("  " .. Money(info.cost)) or ""))
+    AddTrainers(recipeID, true)
+    return true
+end
+
 local function AddLearn(recipeID, rec)
     local classLevel = CS.BUILTIN_CLASS and CS.BUILTIN_CLASS[recipeID]
     if classLevel then return AddClassSpell(recipeID, rec, classLevel) end
@@ -1499,7 +1512,7 @@ local function AddLearn(recipeID, rec)
         return
     end
     local how = info.how
-    if info.teach > 0 then
+    if info.teach > 0 and not CS:TrainerInstead(info.teach) then
         local name = CS:ItemName(info.teach) or "Recipe item"
         local tq = QualityColor(info.teach)
         if tq then name = tq.hex .. name .. "|r" end
@@ -1528,18 +1541,7 @@ local function AddLearn(recipeID, rec)
     end
 
     local qs = info.teach > 0 and CS:GetItemSources(info.teach) or nil
-    local shown = false
-    if AddTrainers(recipeID) then
-        shown = true
-    elseif how:find("t") then
-        -- special trainers (a specialization, Shadoweave) have none recorded; say which kind teaches it
-        local special = CS.BUILTIN_TRAINED_BY and CS.BUILTIN_TRAINED_BY[recipeID]
-        special = type(special) == "string" and special or nil
-        AddText((poisons and "Taught by Rogue trainers" or special and ("Taught by %s trainers"):format(special)
-            or "Trainer") .. (info.cost > 0 and ("  " .. Money(info.cost)) or ""))
-        AddTrainers(recipeID, true)
-        shown = true
-    end
+    local shown = AddTaughtBy(recipeID, rec, info)
     if info.teach > 0 and CS.BUILTIN_AH and CS.BUILTIN_AH[info.teach] then
         AddHeading("Bought from the auction house", "buy")
         AddText("Seen for sale there. Either faction can buy it.")
@@ -1906,7 +1908,13 @@ local function DrawItemPage(itemID)
     local makers = CS:GetMakers(itemID)
     if makers then AddMakers(itemID, makers) end
     AddSection("Where to get it")
-    AddWhereToGet(itemID, makers ~= nil)
+    local trained = CS:TrainerInstead(itemID)
+    if trained then
+        AddText(GREY .. "No source recorded for this item, but trainers teach its recipe:|r")
+        AddTaughtBy(trained, CS.recipes[trained], CS:GetLearnInfo(trained))
+    else
+        AddWhereToGet(itemID, makers ~= nil)
+    end
     content:SetHeight(-cursor + 12)
 end
 
