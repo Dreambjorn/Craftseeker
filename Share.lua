@@ -183,6 +183,14 @@ local function SerializeSource(src, own, cap)
         for id, copper in pairs(book) do fields[#fields + 1] = id .. ":" .. copper end
         if #fields > 1 then Add(fields) end
     end
+    -- and their prices by standing as "p<npc>,recipe:standing:copper,..." (older versions skip it)
+    for npc, book in pairs(src.trainerPrices or {}) do
+        local fields = { "p" .. npc }
+        for id, prices in pairs(book) do
+            for standing, copper in pairs(prices) do fields[#fields + 1] = id .. ":" .. standing .. ":" .. copper end
+        end
+        if #fields > 1 then Add(fields) end
+    end
     -- quests as "q<quest>,name,giver,factions,item,...", for quests rewarding reagents or recipe items
     for id, q in pairs(src.quests or {}) do
         local fields = { "q" .. id, Escape(q.n or ""), q.g or 0, q.s or 0 }
@@ -217,7 +225,7 @@ function Share:Serialize(cap)
     end
     return SerializeSource({ counts = d.counts, prices = d.prices, gather = d.gather, objects = d.objects,
         objectPins = d.objectPins, fish = fish, quests = d.quests, proven = d.proven, npcs = d.npcs,
-        trainers = d.trainers }, true, cap)
+        trainers = d.trainers, trainerPrices = d.trainerPrices }, true, cap)
 end
 
 -- Their counts and vendor prices back, checked: whole numbers only, drops never above corpses, at most MAX_OPENED
@@ -225,7 +233,7 @@ end
 function Share.Parse(text)
     local counts, prices, objects, objectPins, npcs, gather, quests = {}, {}, {}, {}, {}, { k = {}, g = {}, c = {}, e = {} }, {}
     local proven, nProven, fish, locale, trainers = {}, 0, {}, nil, {}
-    local standings = {}
+    local standings, taught, trainerPrices = {}, {}, {}
     for entry in text:gmatch("[^;]+") do
         local fields = { strsplit(",", entry) }
         locale = locale or fields[1]:match("^l(%a%a%a%a)$")
@@ -285,6 +293,12 @@ function Share.Parse(text)
                 trainers[trainer][id] = copper
             end
         end
+        local teacher = tonumber(fields[1]:match("^p(%d+)$"))
+        for i = 2, teacher and math.min(#fields, 1200) or 0 do
+            local id, standing, copper = fields[i]:match("^(%d+):([1-8]):(%d+)$")
+            id, standing, copper = tonumber(id), tonumber(standing), tonumber(copper)
+            if id and copper > 0 and copper < 1e8 then taught[#taught + 1] = { teacher, id, standing, copper } end
+        end
         local ranked = tonumber(fields[1]:match("^f(%d+)$"))
         if ranked then
             local rank, faction = tonumber(fields[2]), tonumber(fields[3])
@@ -326,7 +340,15 @@ function Share.Parse(text)
             p.s[e[3]] = e[4]
         end
     end
-    return counts, prices, objects, objectPins, npcs, gather, quests, proven, fish, locale, trainers
+    for _, e in ipairs(taught) do
+        local npc, id = e[1], e[2]
+        if trainers[npc] and trainers[npc][id] then
+            trainerPrices[npc] = trainerPrices[npc] or {}
+            trainerPrices[npc][id] = trainerPrices[npc][id] or {}
+            trainerPrices[npc][id][e[3]] = e[4]
+        end
+    end
+    return counts, prices, objects, objectPins, npcs, gather, quests, proven, fish, locale, trainers, trainerPrices
 end
 
 -- Names and zone names in another language than ours, or an unknown one, are dropped: counts stay, and rows fall back
@@ -866,11 +888,13 @@ function Share:StoreRelay(key, stamp, text, sender, install)
     local held = HeldStamp(key)
     if (stamp < held and kind ~= "t") or (stamp == held and id ~= install) then return end
     if kind == "c" then
-        local counts, prices, objects, objectPins, npcs, gather, quests, proven, fish, locale, trainers = Share.Parse(text)
+        local counts, prices, objects, objectPins, npcs, gather, quests, proven, fish, locale, trainers, trainerPrices =
+            Share.Parse(text)
         -- no "from": the data is the install's own, so two relays of it never pass for two players
         CS.data.shared[id] = KeepNames({ stamp = stamp, relayed = sender, at = time(), size = #text, counts = counts,
             prices = prices, objects = objects, objectPins = objectPins, npcs = npcs, gather = gather, quests = quests, proven = proven,
-            fish = fish, locale = locale, trainers = trainers })
+            fish = fish, locale = locale, trainers = trainers,
+            trainerPrices = trainerPrices })
         Share.Trim()
     elseif kind == "f" then
         local counts, _, _, _, _, gather = Share.Parse(text)
@@ -1344,10 +1368,12 @@ function Share:OnMessage(msg, chatType, sender, bnAccount)
             Tally(heard.data, chatType)
             heard.lastAt = GetTime()
             CS:Debug("counts received from %s (%s, install %s)", tostring(sender or bnAccount), chatType, install)
-            local counts, prices, objects, objectPins, npcs, gather, quests, proven, fish, locale, trainers = Share.Parse(text)
+            local counts, prices, objects, objectPins, npcs, gather, quests, proven, fish, locale, trainers, trainerPrices =
+                Share.Parse(text)
             shared[install] = KeepNames({ stamp = stamp, from = sender, at = time(), size = #text, counts = counts,
                 prices = prices, objects = objects, objectPins = objectPins, npcs = npcs, gather = gather, quests = quests, proven = proven,
-                fish = fish, locale = locale, trainers = trainers })
+                fish = fish, locale = locale, trainers = trainers,
+                trainerPrices = trainerPrices })
             CS.data.solo["c:" .. install], requested[install] = nil, nil  -- its owner sent it: vouched for
             Share.Trim()
             CS:CountsChanged(false, "shared")

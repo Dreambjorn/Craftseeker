@@ -454,16 +454,31 @@ function Recorder:TRAINER_UPDATE()
     -- and what this trainer teaches, at what price: shared, so every recipe's trainers fill in
     local npc = NpcOf(UnitGUID("npc"))
     local book = npc and CS.data.trainers[npc] or {}
+    local prices = npc and CS.data.trainerPrices[npc] or {}
+    -- the cost has our reputation discount in it, so it is kept by standing; Bartering doesn't cut training
+    local standing = UnitReaction("npc", "player")
+    if CS.IsSecret(standing) then standing = nil end
     local news = false
     for _, id in pairs(best and byProf[best] or {}) do
         if id then
             CS:Prove(id)
             local cost = names[CS.recipes[id].n]
-            if npc and book[id] ~= cost then book[id], news = cost, true end
+            if npc and standing and cost > 0 then
+                local p = prices[id] or {}
+                if p[standing] ~= cost then
+                    if PriceChanged(p, standing, cost, 1) then p = {} end
+                    p[standing] = cost
+                    prices[id], news = p, true
+                end
+            elseif npc and book[id] ~= cost then
+                news = true
+            end
+            if npc then book[id] = cost end
         end
     end
     if news then
         CS.data.trainers[npc] = book
+        CS.data.trainerPrices[npc] = next(prices) and prices or nil
         CS.data.countsStamp = time()
         CS:CountsChanged(true)
     end

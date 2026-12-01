@@ -1285,7 +1285,7 @@ local function AddDrops(itemID, qs, heading, key, rates)
     return true
 end
 
--- Adds a vendor row's prices to its tooltip, dearest first, each with the reputation and Bartering it takes
+-- Adds a vendor or trainer row's prices to its tooltip, dearest first, each with the reputation and Bartering it takes
 local function PriceTip(tip, v)
     local lines = {}
     for _, p in ipairs(v.prices or {}) do lines[#lines + 1] = p end
@@ -1411,12 +1411,18 @@ local function AddTrainers(recipeID, likely)
         AddHeading(("Taught by %d trainer%s"):format(#list, #list == 1 and "" or "s"), "trainer")
     end
     local rows = {}
+    -- likely trainers show no price: none was seen for this recipe
+    local prices = likely and {} or CS:TrainerPrices(recipeID)
     for _, t in ipairs(list) do
         local seen = { zones = t.zone and { t.zone } or {}, pin = t.pin }
         FillSeen(seen, t.npc)
         t.zone, t.pin = seen.zones[1], seen.pin
-        rows[#rows + 1] = { cells = { t.name, "", t.zone or (GREY .. "unknown|r"), Money(t.copper), "" },
-            tip = { t.name, t.zone or "Zone not recorded" }, pin = t.pin }
+        local p = CS:PickPrice(prices[t.npc], t.npc)
+        local label = p and CS.PriceLabel(p.tier, p.bartering)
+        local tip = { t.name, t.zone or "Zone not recorded" }
+        PriceTip(tip, { id = t.npc, prices = prices[t.npc] })
+        rows[#rows + 1] = { cells = { t.name, "", t.zone or (GREY .. "unknown|r"), p and CS.PriceText(p) or "",
+            label and (GREY .. label .. "|r") or "" }, tip = tip, pin = t.pin }
     end
     AddTable(nil, rows, SOURCE_COLUMNS, "trainers", "sources")
     return true

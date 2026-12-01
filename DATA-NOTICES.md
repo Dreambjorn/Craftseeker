@@ -11,7 +11,7 @@ generated from the sources below. Tables are named as `Data.lua` defines them. E
 | `BUILTIN_GATHER` | Gathering rates of reagents: skinned creatures, mining and herb nodes, chests | Drop Tables (skinning), Polestar Recorder sessions (objects) | CC BY-SA 4.0 |
 | `BUILTIN_INSTALLS` | Loot and gathering counts, kept apart per Craftseeker install as it last shared them, so the addon counts each install once | Craftseeker users | MIT |
 | `BUILTIN_PLACES` | Where each creature is | Drop Tables, AllTheThings, Craftseeker users | CC BY-SA 4.0 |
-| `BUILTIN_TRAINERS`, `BUILTIN_VENDORS`, `BUILTIN_HONORED` | Trainers and vendors, with prices, vendors' at Honored apart, and places | EG Link, Craftseeker users, game client; the Salt Shaker's Tanaris trainer from Wowhead's WoW: Forever pages | CC BY 4.0; facts |
+| `BUILTIN_TRAINERS`, `BUILTIN_TRAINERS_HONORED`, `BUILTIN_VENDORS`, `BUILTIN_HONORED` | Trainers and vendors, with prices, the ones at Honored apart, and places | EG Link, Craftseeker users, game client, WhatsTraining (MIT); the Salt Shaker's Tanaris trainer from Wowhead's WoW: Forever pages | CC BY 4.0; facts |
 | `BUILTIN_QUESTS` | Quests that teach recipes, with givers and places | AllTheThings | MIT |
 | `BUILTIN_AH` | Recipe items seen for sale on a WoW: Forever auction house | Profitmancer's public auction scans, item ids only | facts |
 | `BUILTIN_TRAINED_BY` | Which trainers teach a recipe no player saw taught: the regular ones, or a specialization or special trainer | AllTheThings | MIT |
@@ -93,10 +93,10 @@ Data from Efficient Games (https://efficient.games), licensed under CC BY 4.0
 (https://creativecommons.org/licenses/by/4.0/): EG Link's WoW Forever trainers, vendors, NPCs and creature
 details, https://github.com/JIVESCORP/eg-link-output-wowf.
 
-- Used in: `BUILTIN_TRAINERS`, `BUILTIN_VENDORS`, `BUILTIN_HONORED`, the creature names in `BUILTIN_RATES` and most map pins in `BUILTIN_PINS`.
+- Used in: `BUILTIN_TRAINERS`, `BUILTIN_TRAINERS_HONORED`, `BUILTIN_VENDORS`, `BUILTIN_HONORED`, the creature names in `BUILTIN_RATES` and most map pins in `BUILTIN_PINS`.
 - Changed by Craftseeker: merged over every client build, reduced to recipes, recipe items and reagents, with
-  the cheapest trainer price, vendor prices by standing and the first recorded place and position. Where only a
-  vendor's Honored price was seen, the full price is the game client's, if the Honored one is 10% less.
+  prices by standing and the first recorded place and position. Where only a Honored price was seen, the full
+  price is the game client's (vendors) or WhatsTraining's (trainers), if the Honored one is 10% less.
 
 ## AllTheThings
 

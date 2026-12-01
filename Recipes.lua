@@ -847,17 +847,16 @@ function CS.Bartering()
 end
 
 -- Standings that pay the same, by their lowest: full price up to Friendly (5), 10% off at Honored and Revered (6).
--- Measured on Forever prices up to build 71139; nobody had recorded one at Exalted (8)
+-- Measured on Forever's vendors and trainers up to build 71139; nobody had recorded a price at Exalted (8)
 local function PriceTier(standing)
     return standing < 6 and 5 or standing < 8 and 6 or 8
 end
 CS.PriceTier = PriceTier
 
--- Every price seen for an item: [npc] = { { copper, stack, tier, bartering }, ... }, built-in ones over ours over
--- other users'. One saved before standings were kept has no tier, and counts only where no other price is known
-function CS:VendorPrices(itemID)
-    local out, stacks, old = {}, {}, {}
-    local function Add(npc, copper, stack, tier, bartering)
+-- An empty price list by NPC, and the function that adds to it: the first price of each kind stays
+local function PriceBook()
+    local out = {}
+    return out, function(npc, copper, stack, tier, bartering)
         if not copper or copper <= 0 then return end
         local list = out[npc] or {}
         out[npc] = list
@@ -866,6 +865,13 @@ function CS:VendorPrices(itemID)
         end
         list[#list + 1] = { copper = copper, stack = stack, tier = tier, bartering = bartering }
     end
+end
+
+-- Every price seen for an item: [npc] = { { copper, stack, tier, bartering }, ... }, built-in ones over ours over
+-- other users'. One saved before standings were kept has no tier, and counts only where no other price is known
+function CS:VendorPrices(itemID)
+    local out, Add = PriceBook()
+    local stacks, old = {}, {}
     local function AddSeen(prices)
         for npc, p in pairs(prices or {}) do
             if not p.s then old[#old + 1] = { npc, p } end
@@ -889,7 +895,30 @@ function CS:VendorPrices(itemID)
     return out
 end
 
--- The price of a vendor's this character pays, when someone saw it, else the one with the least discount
+-- The same for what trainers ask to teach a recipe; Bartering doesn't cut training (measured up to build 71139)
+function CS:TrainerPrices(recipeID)
+    local out, Add = PriceBook()
+    local built = self.BUILTIN_TRAINERS and self.BUILTIN_TRAINERS[recipeID] or {}
+    for i = 1, #built, 5 do Add(built[i], built[i + 4], 1, 5, 0) end
+    local honored = self.BUILTIN_TRAINERS_HONORED and self.BUILTIN_TRAINERS_HONORED[recipeID] or {}
+    for i = 1, #honored, 2 do Add(honored[i], honored[i + 1], 1, 6, 0) end
+    local sources = { self.data }
+    for _, peer in pairs(self.data.shared) do sources[#sources + 1] = peer end
+    for _, src in ipairs(sources) do
+        for npc, book in pairs(src.trainerPrices or {}) do
+            local p = book[recipeID]
+            for standing = 1, p and 8 or 0 do Add(npc, p[standing], 1, PriceTier(standing), 0) end
+        end
+    end
+    for _, src in ipairs(sources) do
+        for npc, book in pairs(src.trainers or {}) do
+            if not out[npc] then Add(npc, book[recipeID], 1) end
+        end
+    end
+    return out
+end
+
+-- The price of a vendor's or trainer's this character pays, when someone saw it, else the one with the least discount
 function CS:PickPrice(list, npc)
     if not list or #list < 2 then return list and list[1] end
     local rep = self:NpcReputation(npc)
