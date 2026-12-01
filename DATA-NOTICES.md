@@ -11,7 +11,7 @@ generated from the sources below. Tables are named as `Data.lua` defines them. E
 | `BUILTIN_GATHER` | Gathering rates of reagents: skinned creatures, mining and herb nodes, chests | Drop Tables (skinning), Polestar Recorder sessions (objects) | CC BY-SA 4.0 |
 | `BUILTIN_INSTALLS` | Loot and gathering counts, kept apart per Craftseeker install as it last shared them, so the addon counts each install once | Craftseeker users | MIT |
 | `BUILTIN_PLACES` | Where each creature is | Drop Tables, AllTheThings, Craftseeker users | CC BY-SA 4.0 |
-| `BUILTIN_TRAINERS`, `BUILTIN_VENDORS` | Trainers and vendors, with prices and places | EG Link, Craftseeker users; the Salt Shaker's Tanaris trainer from Wowhead's WoW: Forever pages | CC BY 4.0; facts |
+| `BUILTIN_TRAINERS`, `BUILTIN_VENDORS`, `BUILTIN_HONORED` | Trainers and vendors, with prices, vendors' at Honored apart, and places | EG Link, Craftseeker users, game client; the Salt Shaker's Tanaris trainer from Wowhead's WoW: Forever pages | CC BY 4.0; facts |
 | `BUILTIN_QUESTS` | Quests that teach recipes, with givers and places | AllTheThings | MIT |
 | `BUILTIN_AH` | Recipe items seen for sale on a WoW: Forever auction house | Profitmancer's public auction scans, item ids only | facts |
 | `BUILTIN_TRAINED_BY` | Which trainers teach a recipe no player saw taught: the regular ones, or a specialization or special trainer | AllTheThings | MIT |
@@ -22,6 +22,7 @@ generated from the sources below. Tables are named as `Data.lua` defines them. E
 | `BUILTIN_NODES`, `BUILTIN_NODE_ZONES` | Which profession opens each herb and ore node, and the maps it grows on | GatherLite | MIT |
 | `BUILTIN_NAMES`, `BUILTIN_LEVELS` | Creature names, levels, ranks and factions | AllTheThings, Drop Tables, EG Link, game client, Craftseeker users | CC BY-SA 4.0 |
 | `BUILTIN`, `BUILTIN_ITEMS`, `BUILTIN_SOURCE_ITEMS`, `BUILTIN_LEARNED_WITH`, `BUILTIN_SKILL`, `BUILTIN_AREAMAPS`, `BUILTIN_CLASS`, `BUILTIN_INSTANCES`, `BUILTIN_CATEGORIES`, `BUILTIN_CATEGORY` | Recipes, items, the containers and devices reagents come from, recipes learned with another, skill colours, zone maps, class spells, dungeon and raid names, profession window categories | Game client | Game data |
+| `BUILTIN_FACTIONS` | Which reputation each faction template belongs to | Game client | Game data |
 | `BUILTIN_DEVICES` | Reagents made by using an item: the Salt Shaker, essences turned lesser or greater | Game client | Game data |
 | `BUILTIN_UNCONFIRMED` | Recipes no player has seen on WoW: Forever yet | Worked out from the sources above | MIT |
 
@@ -92,9 +93,10 @@ Data from Efficient Games (https://efficient.games), licensed under CC BY 4.0
 (https://creativecommons.org/licenses/by/4.0/): EG Link's WoW Forever trainers, vendors, NPCs and creature
 details, https://github.com/JIVESCORP/eg-link-output-wowf.
 
-- Used in: `BUILTIN_TRAINERS`, `BUILTIN_VENDORS`, the creature names in `BUILTIN_RATES` and most map pins in `BUILTIN_PINS`.
+- Used in: `BUILTIN_TRAINERS`, `BUILTIN_VENDORS`, `BUILTIN_HONORED`, the creature names in `BUILTIN_RATES` and most map pins in `BUILTIN_PINS`.
 - Changed by Craftseeker: merged over every client build, reduced to recipes, recipe items and reagents, with
-  the cheapest price and the first recorded place and position.
+  the cheapest trainer price, vendor prices by standing and the first recorded place and position. Where only a
+  vendor's Honored price was seen, the full price is the game client's, if the Honored one is 10% less.
 
 ## AllTheThings
 
@@ -201,7 +203,7 @@ until the game proves them.
 
 Recipe names and reagents (`BUILTIN`), item names and qualities (`BUILTIN_ITEMS`, and `BUILTIN_SOURCE_ITEMS` for the containers
 and devices reagents come from), recipe items, automatically learned recipes and those learned with another (`BUILTIN_LEARNED_WITH`),
-skill colours (`BUILTIN_SKILL`), zone maps (`BUILTIN_AREAMAPS`) and class spells with reagents (`BUILTIN_CLASS`) come from the game client's data
+skill colours (`BUILTIN_SKILL`), zone maps (`BUILTIN_AREAMAPS`), faction templates (`BUILTIN_FACTIONS`) and class spells with reagents (`BUILTIN_CLASS`) come from the game client's data
 tables. Game data © Blizzard Entertainment, used as facts.
 
 Disenchanting (`DISENCHANT_RULES` and `DISENCHANT_TIERS` in `Compendium.lua`): the item-level tiers by quality are the client's ItemDisenchantLoot
@@ -210,7 +212,7 @@ classic-db loot tables, https://github.com/cmangos/classic-db (GPL-3.0). Facts o
 
 ## Read in game, not shipped
 
-- Creature, vendor, quest and item names from an installed QuestieDB; none of it is stored in Craftseeker.
+- Creature, vendor, quest and item names and creatures' faction templates from an installed QuestieDB; none of it is stored in Craftseeker.
 - Loot counts that other players' loot addons, Drop Tables among them, trade in game, read through those
   addons' own messages while playing, kept in the player's saved data and passed on to other Craftseeker users.
   No code of those addons is part of Craftseeker.

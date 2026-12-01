@@ -837,19 +837,110 @@ function CS:FishZones(itemID)
     return out
 end
 
--- The cheapest vendor this character can buy an item from, by price per item: name, copper per item, zone
+-- This character's rank in Bartering, the Legacy perk that cuts vendor prices (node as in the client's TraitNode).
+-- No tree yet is rank 0, as in Blizzard's PlayerSpellsMicroButtonMixin:GetTalentUnlockLevel
+local BARTERING_NODE = 110286
+function CS.Bartering()
+    local config = C_Traits.GetConfigIDByTreeID(Constants.LegacyConsts.LEGACY_TREE_PROFESSIONS_ID)
+    local node = config and C_Traits.GetNodeInfo(config, BARTERING_NODE)
+    return node and node.activeRank or 0
+end
+
+-- Standings that pay the same, by their lowest: full price up to Friendly (5), 10% off at Honored and Revered (6).
+-- Measured on Forever prices up to build 71139; nobody had recorded one at Exalted (8)
+local function PriceTier(standing)
+    return standing < 6 and 5 or standing < 8 and 6 or 8
+end
+CS.PriceTier = PriceTier
+
+-- Every price seen for an item: [npc] = { { copper, stack, tier, bartering }, ... }, built-in ones over ours over
+-- other users'. One saved before standings were kept has no tier, and counts only where no other price is known
+function CS:VendorPrices(itemID)
+    local out, stacks, old = {}, {}, {}
+    local function Add(npc, copper, stack, tier, bartering)
+        if not copper or copper <= 0 then return end
+        local list = out[npc] or {}
+        out[npc] = list
+        for _, p in ipairs(list) do
+            if p.tier == tier and p.bartering == bartering then return end
+        end
+        list[#list + 1] = { copper = copper, stack = stack, tier = tier, bartering = bartering }
+    end
+    local function AddSeen(prices)
+        for npc, p in pairs(prices or {}) do
+            if not p.s then old[#old + 1] = { npc, p } end
+            for standing = 1, p.s and 8 or 0 do
+                for rank = 0, 2 do Add(npc, p.s[standing * 10 + rank], p[2], PriceTier(standing), rank) end
+            end
+        end
+    end
+    local vendors = self.BUILTIN_VENDORS and self.BUILTIN_VENDORS[itemID] or {}
+    for i = 1, #vendors, 6 do
+        stacks[vendors[i]] = vendors[i + 5]
+        Add(vendors[i], vendors[i + 4], vendors[i + 5], 5, 0)
+    end
+    local honored = self.BUILTIN_HONORED and self.BUILTIN_HONORED[itemID] or {}
+    for i = 1, #honored, 2 do Add(honored[i], honored[i + 1], stacks[honored[i]] or 1, 6, 0) end
+    AddSeen(self.data.prices[itemID])
+    for _, peer in pairs(self.data.shared) do AddSeen(peer.prices and peer.prices[itemID]) end
+    for _, e in ipairs(old) do
+        if not out[e[1]] then Add(e[1], e[2][1], e[2][2]) end
+    end
+    return out
+end
+
+-- The price of a vendor's this character pays, when someone saw it, else the one with the least discount
+function CS:PickPrice(list, npc)
+    if not list or #list < 2 then return list and list[1] end
+    local rep = self:NpcReputation(npc)
+    local tier, rank = rep and PriceTier(rep.reaction) or 5, self.Bartering()
+    local best, bestScore
+    for _, p in ipairs(list) do
+        local score = p.tier == tier and (p.bartering == rank and 3 or p.bartering == 0 and 2)
+            or p.tier == 5 and p.bartering == 0 and 1 or 0
+        if not best or score > bestScore or score == bestScore and p.copper > best.copper then
+            best, bestScore = p, score
+        end
+    end
+    return best
+end
+
+-- What a price takes, "Honored with Undercity and Bartering rank 2", or nil when everyone pays it
+function CS:PriceNeeds(p, npc)
+    local needs = {}
+    if p.tier and p.tier > 5 then
+        local rep = self:NpcReputation(npc)
+        needs[1] = _G["FACTION_STANDING_LABEL" .. p.tier] .. " with " .. (rep and rep.name or "this vendor's faction")
+    end
+    if p.bartering and p.bartering > 0 then needs[#needs + 1] = "Bartering rank " .. p.bartering end
+    return needs[1] and table.concat(needs, " and ") or nil
+end
+
+-- The same in a word for a table cell, from a tier or a saved standing * 10 + Bartering rank
+function CS.PriceLabel(tier, bartering)
+    return tier and tier > 5 and _G["FACTION_STANDING_LABEL" .. tier] or bartering and bartering > 0 and "Bartering" or nil
+end
+
+function CS.PriceLabelAt(at)
+    return at and CS.PriceLabel(PriceTier(math.floor(at / 10)), at % 10)
+end
+
+-- The cheapest vendor this character can buy an item from, by price per item: name, copper per item, zone and what
+-- that price takes
 function CS:CheapestVendor(itemID)
     local best
-    local function Take(name, copper, stack, zone)
-        local unit = copper and copper > 0 and copper / (stack or 1)
-        if unit and (not best or unit < best[2]) then best = { name, unit, zone } end
+    local prices = self:VendorPrices(itemID)
+    local function Take(npc, name, zone)
+        local p = self:PickPrice(prices[npc], npc)
+        local unit = p and p.copper / p.stack
+        if unit and (not best or unit < best[2]) then best = { name, unit, zone, p, npc } end
     end
-    for _, v in ipairs(self:GetVendors(itemID) or {}) do Take(v.name, v.copper, v.stack, v.zone) end
+    for _, v in ipairs(self:GetVendors(itemID) or {}) do Take(v.npc, v.name, v.zone) end
     -- vendors we visited ourselves sell to our faction
     for npc, p in pairs(self.data.prices[itemID] or {}) do
-        Take(p[3] or self:NpcName(npc) or ("NPC " .. npc), p[1], p[2], self:GetPlaces(npc)[1])
+        Take(npc, p[3] or self:NpcName(npc) or ("NPC " .. npc), self:GetPlaces(npc)[1])
     end
-    if best then return best[1], best[2], best[3] end
+    if best then return best[1], best[2], best[3], self:PriceNeeds(best[4], best[5]) end
 end
 
 -- Vendor prices players saw for an item: [npc] = { copper per stack, stack, name? }, ours over other users', and ours

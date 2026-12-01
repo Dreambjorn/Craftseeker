@@ -7,7 +7,7 @@ local defaults = {
     global = {
         recipes = {},              -- [recipeID] = { n, p, o, q, r = { { itemID, qty, optional } } } from windows
         known = { ["*"] = {} },    -- [character] = { [recipeID] = true }
-        sources = {},              -- [itemID] = { vendor = {}, loot = {}, gather = {}, fish = {}, container = {} }
+        sources = {},              -- [itemID] = { vendor = {}, vendorAt = {}, loot = {}, gather = {}, fish = {}, container = {} }
         verified = {},             -- [profession] = { [recipeID] = true }, the full list a window showed
         proven = {},               -- [recipeID] = true: a profession window, own or linked, showed it learned
         counts = {},               -- [npcID] = { name, opened = corpses looted, items = { [itemID] = drops } }
@@ -19,7 +19,7 @@ local defaults = {
         quests = {},               -- [questID] = { n = name, g = giver npcID, s = factions (1, 2, 3 both), i = { [itemID] = true } }
         trainers = {},             -- [npcID] = { [recipeID] = copper }: what trainers we spoke to teach
         favorites = {},            -- [recipeID] = true: the browser's Favorites section, every character
-        prices = {},               -- [itemID] = { [npc] = { copper per stack, stack, vendor name } }: our vendor visits
+        prices = {},               -- [itemID] = { [npc] = { copper per stack, stack, vendor name, s = { [standing * 10 + Bartering rank] = copper } } }: our vendor visits
         skills = {},               -- [character] = { [profession] = rank }
         items = {},                -- [character] = { bags = { [itemID] = n }, bank = { [itemID] = n } }
         bridges = { dt = {}, fd = {}, dtSkins = {} },  -- other loot addons' counts: dt, dtSkins [npc][install], fd [player id]

@@ -1285,13 +1285,24 @@ local function AddDrops(itemID, qs, heading, key, rates)
     return true
 end
 
+-- Adds a vendor row's prices to its tooltip, dearest first, each with the reputation and Bartering it takes
+local function PriceTip(tip, v)
+    local lines = {}
+    for _, p in ipairs(v.prices or {}) do lines[#lines + 1] = p end
+    table.sort(lines, function(a, b) return a.copper > b.copper end)
+    for _, p in ipairs(lines) do
+        local needs = CS:PriceNeeds(p, v.id)
+        -- two columns: a wrapped line can part the coins from their amounts
+        tip[#tip + 1] = { "|cffcccccc" .. (needs and "Requires " .. needs or "Price") .. "|r", CS.PriceText(p) }
+        if not p.tier then tip[#tip + 1] = "Reputation for this price not recorded" end
+    end
+end
+
 -- Vendors of an item, this faction only: what players saw (with price) joined with QuestieDB's list; heading takes the count
 local function AddVendors(itemID, qs, heading)
     local byNpc, list = {}, {}
     for _, v in ipairs(CS:GetVendors(itemID) or {}) do
-        local price = v.copper and v.copper > 0 and (Money(v.copper) .. (v.stack and v.stack > 1 and (GREY .. " /" .. v.stack .. "|r") or "")) or ""
-        local entry = { name = v.name, zones = v.zone and { v.zone } or {}, price = price, pin = v.pin,
-            unit = v.copper and v.copper > 0 and v.copper / (v.stack or 1) or nil }
+        local entry = { name = v.name, zones = v.zone and { v.zone } or {}, pin = v.pin }
         byNpc[v.npc] = entry
         list[#list + 1] = entry
     end
@@ -1301,30 +1312,31 @@ local function AddVendors(itemID, qs, heading)
             if #entry.zones == 0 then entry.zones = e.zones end
             entry.pin = entry.pin or e.pin
         else
-            entry = { name = e.name, zones = e.zones, price = "", pin = e.pin }
+            entry = { name = e.name, zones = e.zones, pin = e.pin }
             byNpc[e.npc] = entry
             list[#list + 1] = entry
         end
     end
-    -- prices seen at the vendor fill blanks; a vendor only we visited joins the list (other users' may be the other faction)
+    -- a vendor only we visited joins the list (other users' may be the other faction)
     local seen, own = CS:SeenPrices(itemID)
     for npc, p in pairs(seen) do
-        local entry = byNpc[npc]
         -- a vendor only players have seen joins the list: ours, or another user's of our faction (or neutral)
         local faction = not own[npc] and CS:SeenNpc(npc).faction
-        if not entry and (own[npc] or faction == 3 or faction == (CS.PlayerFaction() == 2 and 2 or 1)) then
-            entry = { name = p[3] or CS:NpcName(npc) or ("NPC " .. npc), zones = CS:GetPlaces(npc), price = "",
+        if not byNpc[npc] and (own[npc] or faction == 3 or faction == (CS.PlayerFaction() == 2 and 2 or 1)) then
+            local entry = { name = p[3] or CS:NpcName(npc) or ("NPC " .. npc), zones = CS:GetPlaces(npc),
                 pin = CS:GetPin(npc) }
             byNpc[npc] = entry
             list[#list + 1] = entry
         end
-        if entry and entry.price == "" then
-            entry.price = Money(p[1]) .. (p[2] > 1 and (GREY .. " /" .. p[2] .. "|r") or "")
-            entry.unit = p[1] > 0 and p[1] / p[2] or nil
-        end
     end
     if #list == 0 then return false end
+    local prices = CS:VendorPrices(itemID)
     for npc, entry in pairs(byNpc) do
+        local p = CS:PickPrice(prices[npc], npc)
+        entry.id, entry.prices = npc, prices[npc]
+        entry.price = p and CS.PriceText(p) or ""
+        entry.unit = p and p.copper / p.stack
+        entry.label = p and CS.PriceLabel(p.tier, p.bartering)
         if #entry.zones == 0 then entry.zones = CS:NpcZones(npc) or {} end
         FillSeen(entry, npc)
     end
@@ -1340,7 +1352,9 @@ local function AddVendors(itemID, qs, heading)
     for _, v in ipairs(list) do
         local tip = { v.name }
         ZoneTip(tip, v.zones)
-        rows[#rows + 1] = { cells = { v.name, "", ZoneCell(v.zones), v.price, "" }, tip = tip, pin = v.pin }
+        PriceTip(tip, v)
+        rows[#rows + 1] = { cells = { v.name, "", ZoneCell(v.zones), v.price, v.label and (GREY .. v.label .. "|r") or "" },
+            tip = tip, pin = v.pin }
     end
     AddTable({ "Vendor", "", "Zone", "Price", "" }, rows, SOURCE_COLUMNS, key, "sources", nil, columns)
     return true
@@ -2366,12 +2380,12 @@ local function ShoppingSection(list)
     local rows = {}
     for _, e in ipairs(CS:ShoppingList()) do
         local itemID, missing = e[1], e[2]
-        local vendor, unit, zone = CS:CheapestVendor(itemID)
+        local vendor, unit, zone, needs = CS:CheapestVendor(itemID)
         rows[#rows + 1] = {
             itemID = itemID, lookup = itemID, icon = C_Item.GetItemIconByID(itemID),
             left = CS:ItemName(itemID) or ("item " .. itemID), right = missing .. " more",
             cheapest = vendor and ("Cheapest vendor: %s, %s each%s"):format(vendor, CS.Money(math.max(1, math.floor(unit + 0.5))),
-                zone and (", " .. zone) or ""),
+                (zone and (", " .. zone) or "") .. (needs and (", requires " .. needs) or "")),
         }
     end
     if #rows == 0 then return end

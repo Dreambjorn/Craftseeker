@@ -137,14 +137,20 @@ local function SerializeSource(src, own, cap)
         end
     end
     -- vendor prices as "v<npc>,item:copper:stack,...": older versions skip an entry that doesn't start with a number
-    local byNpc = {}
+    -- and what each depends on as "s<npc>,item:standing * 10 + Bartering rank:copper,..." (older versions skip it)
+    local byNpc, standings = {}, {}
     for item, vendors in pairs(src.prices or {}) do
         for npc, p in pairs(vendors) do
             byNpc[npc] = byNpc[npc] or { "v" .. npc }
             table.insert(byNpc[npc], item .. ":" .. p[1] .. ":" .. p[2])
+            for at, copper in pairs(p.s or {}) do
+                standings[npc] = standings[npc] or { "s" .. npc }
+                table.insert(standings[npc], item .. ":" .. at .. ":" .. copper)
+            end
         end
     end
     for _, fields in pairs(byNpc) do Add(fields) end
+    for _, fields in pairs(standings) do Add(fields) end
     -- gathering as "k<npc>,profession,times,,item:drops,..." (corpses), "g<object>,profession,times,name,..." (nodes) and
     -- "c<item>,Container,times,,..." (containers) and "e<item>,Disenchanting,times,,..." (older versions skip both)
     for kind, book in pairs(src.gather or {}) do
@@ -219,6 +225,7 @@ end
 function Share.Parse(text)
     local counts, prices, objects, objectPins, npcs, gather, quests = {}, {}, {}, {}, {}, { k = {}, g = {}, c = {}, e = {} }, {}
     local proven, nProven, fish, locale, trainers = {}, 0, {}, nil, {}
+    local standings = {}
     for entry in text:gmatch("[^;]+") do
         local fields = { strsplit(",", entry) }
         locale = locale or fields[1]:match("^l(%a%a%a%a)$")
@@ -294,6 +301,12 @@ function Share.Parse(text)
                 prices[item][vendor] = { copper, stack }
             end
         end
+        local seller = tonumber(fields[1]:match("^s(%d+)$"))
+        for i = 2, seller and #fields or 0 do
+            local item, at, copper = fields[i]:match("^(%d+):([1-8][0-2]):(%d+)$")
+            item, at, copper = tonumber(item), tonumber(at), tonumber(copper)
+            if item and copper > 0 and copper < 1e8 then standings[#standings + 1] = { item, seller, at, copper } end
+        end
         local npc, opened = tonumber(fields[1]), tonumber(fields[2])
         if npc and opened and opened > 0 and opened == math.floor(opened) then
             local scale = opened > MAX_OPENED and MAX_OPENED / opened or 1
@@ -304,6 +317,13 @@ function Share.Parse(text)
                 if item and n and n <= opened then c.items[item] = math.floor(n * scale + 0.5) end
             end
             counts[npc] = c
+        end
+    end
+    for _, e in ipairs(standings) do
+        local p = prices[e[1]] and prices[e[1]][e[2]]
+        if p then
+            p.s = p.s or {}
+            p.s[e[3]] = e[4]
         end
     end
     return counts, prices, objects, objectPins, npcs, gather, quests, proven, fish, locale, trainers

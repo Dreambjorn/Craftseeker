@@ -62,6 +62,11 @@ function CS.LevelRange(level)
     return lo, tonumber(hi) or lo
 end
 
+-- A vendor price as a table shows it: "18s", "25c /5" for a stack of five
+function CS.PriceText(p)
+    return CS.Money(p.copper) .. (p.stack > 1 and (GREY .. " /" .. p.stack .. "|r") or "")
+end
+
 -- Sorted "key: value" lines for a source bucket
 local function TopEntries(bucket, limit, fmt)
     local list = {}
@@ -100,7 +105,11 @@ function CS:SourceLines(itemID, limit)
     local s = self.data.sources[itemID]
     if s then
         if s.vendor then
-            for _, t in ipairs(TopEntries(s.vendor, limit, function(k, v) return k .. "  " .. CS.Money(v) end)) do
+            local function Priced(k, v)
+                local label = CS.PriceLabelAt(s.vendorAt and s.vendorAt[k])
+                return k .. "  " .. CS.Money(v) .. (label and (GREY .. " " .. label .. "|r") or "")
+            end
+            for _, t in ipairs(TopEntries(s.vendor, limit, Priced)) do
                 lines[#lines + 1] = { "Vendor", t }
             end
         end

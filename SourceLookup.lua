@@ -73,6 +73,13 @@ function CS:NpcName(npcID)
     return self:HasQuestieDB() and NpcDB.Get(npcID, "name") or (self.BUILTIN_NAMES and self.BUILTIN_NAMES[npcID]) or nil
 end
 
+-- The reputation a creature belongs to, as the game's FactionData, or nil: QuestieDB knows its faction template
+function CS:NpcReputation(npcID)
+    local template = npcID and self:HasQuestieDB() and NpcDB.Get(npcID, "factionID")
+    local faction = template and self.BUILTIN_FACTIONS and self.BUILTIN_FACTIONS[template]
+    return faction and C_Reputation.GetFactionDataByID(faction) or nil
+end
+
 -- An item's name from QuestieDB, so a chest the client hasn't cached yet never shows as "Item 6353" first
 function CS:QuestieItemName(itemID)
     return itemID and self:HasQuestieDB() and ItemDB.Get(itemID, "name") or nil

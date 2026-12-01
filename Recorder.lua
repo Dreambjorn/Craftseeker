@@ -144,12 +144,25 @@ function Recorder:UNIT_SPELLCAST_SENT(_, unit, target, _, spellID)
     end
 end
 
+-- True when a price saved under the same discount differs, so the NPC's prices changed and the saved ones are out of
+-- date. Keys are standing * unit, plus the Bartering rank for vendors (unit 10)
+local function PriceChanged(prices, key, copper, unit)
+    local tier = CS.PriceTier(math.floor(key / unit))
+    for k, saved in pairs(prices) do
+        if saved ~= copper and k % unit == key % unit and CS.PriceTier(math.floor(k / unit)) == tier then return true end
+    end
+    return false
+end
+
 function Recorder:MERCHANT_SHOW()
     local vendor = UnitName("npc")
     if not vendor or CS.IsSecret(vendor) then return end
     local key = vendor .. " (" .. Zone() .. ")"
     local npc = NpcOf(UnitGUID("npc"))
     local changed, sells = false, false
+    -- the game shows prices after our discounts, so each is kept with what they depend on
+    local standing = UnitReaction("npc", "player")
+    local at = not CS.IsSecret(standing) and standing and standing * 10 + CS.Bartering() or nil
     for i = 1, GetMerchantNumItems() do
         local itemID = GetMerchantItemID(i)
         -- only reagents and recipe items; the price covers the whole stack the vendor sells, e.g. 5 for x
@@ -159,14 +172,23 @@ function Recorder:MERCHANT_SHOW()
             local copper, stack = ok and info and info.price, ok and info and math.max(info.stackCount or 1, 1) or 1
             if CS.usedIn[itemID] then
                 Bucket(itemID, "vendor")[key] = copper and math.floor(copper / stack + 0.5) or 0
+                Bucket(itemID, "vendorAt")[key] = at
             end
             if npc and copper and copper > 0 then
                 sells = true
                 local prices = CS.data.prices[itemID] or {}
                 CS.data.prices[itemID] = prices
                 local old = prices[npc]
-                if not old or old[1] ~= copper or old[2] ~= stack then changed = true end
-                prices[npc] = { copper, stack, vendor }
+                local s = old and old[2] == stack and old.s or {}
+                if at and PriceChanged(s, at, copper, 10) then s = {} end
+                -- news is a new price at this standing: characters of other standings take turns in the first field
+                if at then
+                    changed = changed or s[at] ~= copper
+                    s[at] = copper
+                else
+                    changed = changed or not old or old[1] ~= copper or old[2] ~= stack
+                end
+                prices[npc] = { copper, stack, vendor, s = next(s) and s or nil }
             end
         end
     end
