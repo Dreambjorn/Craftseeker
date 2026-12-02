@@ -461,7 +461,8 @@ function Share.Parse(text)
                 local item = tonumber(fields[i])
                 if item and item > 0 then q.i[item] = true end
             end
-            if q.n and q.s and next(q.i) then quests[quest] = q end
+            -- one whose name another language dropped still names its giver and rewards
+            if q.s and next(q.i) then quests[quest] = q end
         end
         local trainer = tonumber(fields[1]:match("^t(%d+)$"))
         for i = 2, trainer and math.min(#fields, 400) or 0 do

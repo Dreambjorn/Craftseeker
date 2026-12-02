@@ -1203,17 +1203,28 @@ function CS:SeenQuests(itemID)
     local mine = self.PlayerFaction() == 2 and 2 or 1
     local both = self.data.settings.opposite
     local out, seen = {}, {}
-    local function Take(id, q)
+    local function Take(id, q, own)
         local ours = q.s == mine or q.s == 3
-        if seen[id] or not q.n or not q.i[itemID] or not (ours or both) then return end
-        seen[id] = true
+        if not q.i[itemID] or not (ours or both) then return end
+        local had = seen[id]
+        if had then
+            -- a copy whose name was dropped gives way to one with a name
+            if had.unnamed and q.n and q.n ~= "" then had.name, had.unnamed = q.n, nil end
+            return
+        end
         local who = q.g and self:SeenNpc(q.g)
         local zones = q.g and self:GetPlaces(q.g) or {}
-        out[#out + 1] = { name = q.n, giver = q.g and (self:NpcName(q.g) or who.name),
-            zone = zones[1] or (who and who.zones[1]), pin = q.g and (self:GetPin(q.g) or who.pin), opposite = not ours }
+        -- ours, then the built-in name: others' saved by older versions may be in another language
+        local built = self.BUILTIN_REWARDS and self.BUILTIN_REWARDS[id]
+        local name = own and q.n ~= "" and q.n or built and built[1] ~= "" and built[1] or q.n ~= "" and q.n
+        local e = { quest = id, name = name or ("Quest " .. id), unnamed = not name,
+            giver = q.g and (self:NpcName(q.g) or who.name), zone = zones[1] or (who and who.zones[1]),
+            pin = q.g and (self:GetPin(q.g) or who.pin), opposite = not ours }
+        seen[id] = e
+        out[#out + 1] = e
     end
-    for id, q in pairs(self.data.quests) do Take(id, q) end
-    for _, peer in pairs(self.data.shared) do
+    for id, q in pairs(self.data.quests) do Take(id, q, true) end
+    for _, peer in pairs(self:Copies()) do
         for id, q in pairs(peer.quests or {}) do Take(id, q) end
     end
     return out

@@ -1426,28 +1426,23 @@ local function AddVendors(itemID, qs, heading)
     return true
 end
 
--- Quests that teach a recipe or reward its recipe item: name, who gives it and where
-local function AddQuests(recipeID, qs, teach)
+-- Quests that teach a recipe or reward an item (a recipe's item): name, who gives it and where; one per quest id
+local function AddQuests(recipeID, qs, teach, heading)
     local list, seen = {}, {}
-    for _, q in ipairs(CS:GetRecipeQuests(recipeID) or {}) do
-        list[#list + 1] = q
-        seen[q.name] = true
-    end
-    -- then the item sources' quests and the ones players saw offering the recipe item
-    for _, q in ipairs(qs and qs.quests or {}) do
-        if not seen[q.name] then
+    local function Take(q)
+        if not seen[q.quest] then
             list[#list + 1] = q
-            seen[q.name] = true
+            seen[q.quest] = true
         end
     end
-    for _, q in ipairs(teach and teach > 0 and CS:SeenQuests(teach) or {}) do
-        if not seen[q.name] then
-            list[#list + 1] = q
-            seen[q.name] = true
-        end
-    end
+    for _, q in ipairs(recipeID and CS:GetRecipeQuests(recipeID) or {}) do Take(q) end
+    -- then the item sources' quests and the ones players saw offering the item
+    for _, q in ipairs(qs and qs.quests or {}) do Take(q) end
+    for _, q in ipairs(teach and teach > 0 and CS:SeenQuests(teach) or {}) do Take(q) end
+    list = Keep(list, function(q) return Passes({ q.zone }) end)
     if #list == 0 then return false end
-    AddHeading(#list == 1 and "Quest" or ("%d quests"):format(#list), "quest")
+    AddHeading(heading and heading:format(#list, #list == 1 and "" or "s") or #list == 1 and "Quest"
+        or ("%d quests"):format(#list), "quest")
     local rows = {}
     for _, q in ipairs(list) do
         -- the opposite faction's quests (listed with the setting on) are greyed
@@ -1889,7 +1884,8 @@ local function AddWhereToGet(itemID, makersShown)
         any = true
     end
     any = AddVendors(itemID, qs, "Sold by %d vendor%s") or any
-    any = AddDrops(itemID, qs, "Drops from %d creature%s", "reagentDrops", drops) or any
+    any = AddQuests(nil, qs, itemID, "Rewarded by %d quest%s") or any
+    any = AddDrops(itemID, qs, "Drops from %d creature%s", "reagentDrops") or any
     any = AddGathering(itemID, gathers, qs) or any
     any = AddFishing(itemID) or any
     any = AddObjects(itemID, qs, "Looted from", "reagentObjects", gathers) or any

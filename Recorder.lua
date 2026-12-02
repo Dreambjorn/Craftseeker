@@ -533,8 +533,9 @@ function Recorder:LOOT_READY()
     end
 end
 
--- Quests whose rewards hold a reagent or recipe item: name, giver and the factions that saw them offered
-function Recorder:QuestRewards()
+-- Quests whose rewards hold a reagent or recipe item: name, giver and the factions that saw them offered. Only the offer
+-- shows the giver: another creature may take the finished quest
+function Recorder:QuestRewards(event)
     if not GetQuestID then return end
     local id = GetQuestID()
     if not id or CS.IsSecret(id) or id == 0 then return end
@@ -557,9 +558,9 @@ function Recorder:QuestRewards()
     end
     local title = GetTitleText()
     if title and not CS.IsSecret(title) and title ~= "" then q.n = title end
-    local giver = NpcOf(UnitGUID("npc"))
+    local giver = event == "QUEST_DETAIL" and NpcOf(UnitGUID("npc"))
     if giver then
-        q.g = giver
+        if q.g ~= giver then q.g, news = giver, true end
         Learn(giver, UnitName("npc"), UnitLevel("npc"), true, "npc")
     end
     local side = UnitFactionGroup("player") == "Horde" and 2 or 1

@@ -313,7 +313,7 @@ local function Lookup(self, itemID)
             local sort = QuestDB.Get(id, "zoneOrSort") -- positive is a zone, negative a quest category
             local starters = QuestDB.Get(id, "startedBy") -- { npcs, objects, items }
             local giver = starters and starters[1] and starters[1][1] and NpcEntry(starters[1][1])
-            out.quests[#out.quests + 1] = { name = name, level = level and level > 0 and level or nil,
+            out.quests[#out.quests + 1] = { quest = id, name = name, level = level and level > 0 and level or nil,
                 giver = giver and giver.name, zone = giver and giver.zones[1] or (sort and sort > 0 and ZoneName(sort)) or nil,
                 pin = giver and giver.pin }
         end
@@ -364,8 +364,8 @@ local function BuiltinLookup(itemID)
         local q = CS.BUILTIN_REWARDS and CS.BUILTIN_REWARDS[id]
         if q and (q[4] == 0 or q[4] == mine) then
             local giver = q[2] > 0 and BuiltinNpc(q[2])
-            out.quests[#out.quests + 1] = { name = q[1], giver = giver and giver.name,
-                zone = giver and giver.zones[1] or MapName(q[3]), pin = giver and giver.pin }
+            out.quests[#out.quests + 1] = { quest = id, name = q[1] ~= "" and q[1] or ("Quest " .. id),
+                giver = giver and giver.name, zone = giver and giver.zones[1] or MapName(q[3]), pin = giver and giver.pin }
         end
     end
     for _, id in ipairs(src[5] or {}) do out.containers[#out.containers + 1] = { id = id } end
@@ -419,9 +419,9 @@ local function Merge(a, b)
     for _, o in ipairs(b.objects) do
         if not objects[o.id] then a.objects[#a.objects + 1] = o end
     end
-    for _, q in ipairs(a.quests) do quests[q.name] = true end
+    for _, q in ipairs(a.quests) do quests[q.quest] = true end
     for _, q in ipairs(b.quests) do
-        if not quests[q.name] then a.quests[#a.quests + 1] = q end
+        if not quests[q.quest] then a.quests[#a.quests + 1] = q end
     end
     local containers = {}
     for _, c in ipairs(a.containers) do containers[c.id] = true end
