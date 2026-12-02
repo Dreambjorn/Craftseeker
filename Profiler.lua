@@ -18,7 +18,19 @@ local SKIP = { NewModule = true, GetModule = true, GetName = true, Enable = true
     CancelTimer = true, CancelAllTimers = true, TimeLeft = true, RegisterChatCommand = true, UnregisterChatCommand = true,
     GetArgs = true, Profile = true, IsSecret = true }
 
-local frameMs, frameKB, frameSelf = 0, 0, {}
+-- This frame's work and the last one's: { at, ms, kb, self = { [label] = ms }, mem = all addons' KB as it began, done }.
+-- GetTime changes once a frame (Warcraft Wiki, API_GetTime), so it tells them apart
+local frame, before = { self = {} }, { self = {} }
+
+local function CurrentFrame()
+    local now = GetTime()
+    if frame.at ~= now then
+        frame, before = before, frame
+        frame.at, frame.ms, frame.kb, frame.mem, frame.done = now, 0, 0, collectgarbage("count"), false
+        wipe(frame.self)
+    end
+    return frame
+end
 
 local function Finish(label, start, mem, ...)
     local ms = debugprofilestop() - start
@@ -32,7 +44,7 @@ local function Finish(label, start, mem, ...)
             Profiler.childMs[depth - 1] = Profiler.childMs[depth - 1] + ms
             Profiler.childKB[depth - 1] = Profiler.childKB[depth - 1] + kb
         else
-            frameMs, frameKB = frameMs + ms, frameKB + kb
+            frame.ms, frame.kb = frame.ms + ms, frame.kb + kb
         end
         local s = Profiler.stats[label]
         if not s then
@@ -41,7 +53,7 @@ local function Finish(label, start, mem, ...)
         end
         s.calls, s.ms, s.self, s.kb = s.calls + 1, s.ms + ms, s.self + selfMs, s.kb + selfKB
         if ms > s.peak then s.peak = ms end
-        frameSelf[label] = (frameSelf[label] or 0) + selfMs
+        frame.self[label] = (frame.self[label] or 0) + selfMs
     end
     return ...
 end
@@ -49,6 +61,7 @@ end
 local function Wrap(label, fn)
     return function(...)
         if not Profiler.active then return fn(...) end
+        CurrentFrame()
         local depth = Profiler.depth + 1
         Profiler.depth, Profiler.childMs[depth], Profiler.childKB[depth] = depth, 0, 0
         return Finish(label, debugprofilestop(), collectgarbage("count"), fn(...))
@@ -70,29 +83,44 @@ local function WrapTable(t, prefix)
     end
 end
 
+-- The slow frames kept are the ones Craftseeker worked longest in, then the longest, in the order they came
+local function KeepHitch(hitch)
+    local list = Profiler.hitches
+    list[#list + 1] = hitch
+    if #list <= HITCH_MAX then return end
+    local least = 1
+    for i = 2, #list do
+        local a, b = list[i], list[least]
+        if a.ms < b.ms or (a.ms == b.ms and a.frame < b.frame) then least = i end
+    end
+    table.remove(list, least)
+end
+
+-- Counts a finished frame once; its length in ms is known only when the next one begins, never for the one Stop ends
+local function CloseFrame(f, length)
+    if f.done then return end
+    f.done = true
+    Profiler.frames = Profiler.frames + 1
+    Profiler.frameSum = Profiler.frameSum + f.ms
+    if f.ms > Profiler.framePeak then Profiler.framePeak = f.ms end
+    if f.ms >= BUSY_MS then Profiler.busy = Profiler.busy + 1 end
+    if not length or length < HITCH_MS then return end
+    local top = {}
+    for label, ms in pairs(f.self) do top[#top + 1] = { label, ms } end
+    table.sort(top, function(a, b) return a[2] > b[2] end)
+    local parts = {}
+    for i = 1, math.min(3, #top) do parts[i] = ("%s %.1f ms"):format(top[i][1], top[i][2]) end
+    KeepHitch({ at = f.at - Profiler.startedAt, frame = length, ms = f.ms, kb = f.kb, grown = frame.mem - f.mem,
+        top = #parts > 0 and table.concat(parts, ", ") or "nothing" })
+end
+
+-- elapsed is the length of the frame before this one, so it belongs to the work done then
 local ticker = CreateFrame("Frame")
 ticker:Hide()
 ticker:SetScript("OnUpdate", function(_, elapsed)
     Profiler.depth = 0
-    Profiler.frames = Profiler.frames + 1
-    Profiler.frameSum = Profiler.frameSum + frameMs
-    if frameMs > Profiler.framePeak then Profiler.framePeak = frameMs end
-    if frameMs >= BUSY_MS then Profiler.busy = Profiler.busy + 1 end
-    local mem = collectgarbage("count")
-    local grown = mem - Profiler.lastMem
-    Profiler.lastMem = mem
-    if elapsed * 1000 >= HITCH_MS then
-        local top = {}
-        for label, ms in pairs(frameSelf) do top[#top + 1] = { label, ms } end
-        table.sort(top, function(a, b) return a[2] > b[2] end)
-        local parts = {}
-        for i = 1, math.min(3, #top) do parts[i] = ("%s %.1f ms"):format(top[i][1], top[i][2]) end
-        table.insert(Profiler.hitches, { at = GetTime() - Profiler.startedAt, frame = elapsed * 1000, ms = frameMs,
-            kb = frameKB, grown = grown, top = #parts > 0 and table.concat(parts, ", ") or "nothing" })
-        if #Profiler.hitches > HITCH_MAX then table.remove(Profiler.hitches, 1) end
-    end
-    frameMs, frameKB = 0, 0
-    wipe(frameSelf)
+    CurrentFrame()
+    CloseFrame(before, elapsed * 1000)
 end)
 
 local function AddonMemory()
@@ -100,40 +128,47 @@ local function AddonMemory()
     return GetAddOnMemoryUsage("Craftseeker") / 1024
 end
 
+-- Start and Stop clear the garbage, so the two sizes compare; it stalls the game for a moment
 function Profiler:Start()
     if self.active then return end
+    collectgarbage("collect")
     WrapTable(CS, "CS:")
     for name, module in CS:IterateModules() do WrapTable(module, name .. ":") end
     wipe(self.stats)
     wipe(self.hitches)
-    wipe(frameSelf)
-    frameMs, frameKB = 0, 0
     self.frames, self.frameSum, self.framePeak, self.depth, self.busy = 0, 0, 0, 0, 0
-    self.startedAt, self.lastMem, self.memAtStart = GetTime(), collectgarbage("count"), AddonMemory()
-    self.memNow = self.memAtStart
+    self.startedAt, self.stoppedAt = GetTime(), nil
+    self.memAtStart, self.memAtStop = AddonMemory(), nil
+    -- this frame holds the stall, and the one before ran unmeasured: neither counts
+    CurrentFrame().done, before.done = true, true
     self.active = true
     ticker:Show()
 end
 
 function Profiler:Stop()
     if not self.active then return end
-    self.active = false
+    self.active, self.stoppedAt = false, GetTime()
     ticker:Hide()
     for i = #self.originals, 1, -1 do
         local t, key, fn, wrapped = unpack(self.originals[i])
         if t[key] == wrapped then t[key] = fn end
     end
     wipe(self.originals)
-    self.memNow = AddonMemory()
+    -- the frame before may still wait for its length; this one has none yet
+    CurrentFrame()
+    CloseFrame(before, GetTickTime() * 1000)
+    CloseFrame(frame)
+    local full = AddonMemory()
+    collectgarbage("collect")
+    self.memAtStop = AddonMemory()
+    self.cleared = math.max(full - self.memAtStop, 0)
     CS.data.profileReport = self:ReportLines()
     self:Refresh()
 end
 
-local cleaned -- Craftseeker's memory right after a full collection, once the player asks for one
-
 -- The measured numbers, for the window and the saved report
 function Profiler:Summary()
-    local seconds = math.max(GetTime() - (self.startedAt or GetTime()), 0.001)
+    local seconds = math.max((self.stoppedAt or GetTime()) - (self.startedAt or GetTime()), 0.001)
     local list, totalKB = {}, 0
     for _, s in pairs(self.stats) do
         list[#list + 1] = s
@@ -158,9 +193,10 @@ function Profiler:ReportLines()
         ("Craftseeker profile %s, %.0f s, %d frames"):format(date("%Y-%m-%d %H:%M"), s.seconds, s.frames),
         ("Version %s, client %s"):format(version, (GetBuildInfo())),
         ("Data: %d recipes, %d other users, %d other loot addon peers, %d Drop Tables creatures, %d creatures seen"):format(
-            Count(CS.recipes), Count(data.shared), Count(data.bridges.fd), Count(data.bridges.dt), Count(data.npcs)),
-        ("Addon memory %.1f MB at start, %.1f MB now (uncollected garbage included)%s"):format(self.memAtStart or 0,
-            AddonMemory(), cleaned and (", %.1f MB after a cleanup"):format(cleaned) or ""),
+            Count(CS.recipes), Count(data.peers), Count(data.bridges.fdLists), Count(data.bridges.dt), Count(data.npcs)),
+        self.memAtStop and ("Addon memory without garbage: %.1f MB at start, %.1f MB at stop; stop cleared %.1f MB of garbage")
+            :format(self.memAtStart, self.memAtStop, self.cleared)
+            or ("Addon memory %.1f MB at start without garbage, %.1f MB now with it"):format(self.memAtStart or 0, AddonMemory()),
         ("Craftseeker Lua avg %.3f ms/frame, peak %.1f ms, %d frames over %d ms; allocated %.1f MB, %.0f KB/s"):format(
             s.avg, s.peak, s.busy, BUSY_MS, s.totalKB / 1024, s.totalKB / s.seconds),
     }
@@ -176,7 +212,7 @@ function Profiler:ReportLines()
     end
     Rows("Most time", "self")
     Rows("Most garbage", "kb")
-    lines[#lines + 1] = ("Frames of %d ms or more (last %d)"):format(HITCH_MS, HITCH_MAX)
+    lines[#lines + 1] = ("Frames of %d ms or more (the %d Craftseeker worked longest in)"):format(HITCH_MS, HITCH_MAX)
     for _, h in ipairs(self.hitches) do
         lines[#lines + 1] = ("- at %.1f s: frame %.0f ms, Craftseeker %.1f ms and %.0f KB, all addons %s; busiest: %s"):format(
             h.at, h.frame, h.ms, h.kb, h.grown < 0 and ("gc freed " .. math.floor(-h.grown) .. " KB")
@@ -266,8 +302,10 @@ local function Table(list, key)
 end
 
 -- From the average and how often Craftseeker alone filled a frame: one slow search or page draws a single spike,
--- which the player asked for and barely sees
+-- which the player asked for and barely sees. Over the first seconds that spike alone would make the average heavy
+local VERDICT_AFTER = 15
 local function Verdict(avg, busy, seconds)
+    if seconds < VERDICT_AFTER then return GREY .. ("No rating yet: it needs %d seconds of measuring|r"):format(VERDICT_AFTER) end
     local perMinute = busy * 60 / math.max(seconds, 60)
     if avg < 0.1 and perMinute <= 2 then return "|cff40ff40Light|r: you won't notice it" end
     if avg < 0.5 and perMinute <= 10 then return GOLD .. "Moderate|r: an occasional busy frame" end
@@ -290,7 +328,8 @@ function Profiler:Refresh()
     win.Status:SetText(self.active and ("Measuring for %d s"):format(s.seconds) or (self.startedAt and "Stopped" or "Not started"))
 
     if not self.startedAt then
-        Line(GREY .. "Press Start, play and use Craftseeker as usual for a few minutes, then press Stop and Report.|r")
+        Line(GREY .. "Press Start, play and use Craftseeker as usual for a few minutes, then press Stop and Report."
+            .. " Start and Stop clear garbage, so the game freezes for a moment.|r")
         content:SetHeight(-cursor + 10)
         return
     elseif self.active then
@@ -304,9 +343,10 @@ function Profiler:Refresh()
 
     Section("Memory")
     -- the game's own memory read walks every addon and stalls a frame, so it isn't repeated each second
-    Line(("|cffffffff%.1f MB|r when you %s%s"):format(self.memNow or 0,
-        cleaned and "cleaned up" or self.active and "started" or "stopped",
-        cleaned and "" or (GREY .. ", garbage included; Clean up shows the real size|r")))
+    Line(("|cffffffff%.1f MB|r when you started"):format(self.memAtStart)
+        .. (self.memAtStop and (", |cffffffff%.1f MB|r when you stopped"):format(self.memAtStop) or "")
+        .. GREY .. ", without garbage|r")
+    if self.memAtStop then Line(("|cffffffff%.1f MB|r of garbage cleared when you stopped"):format(self.cleared)) end
     Line(("|cffffffff%.0f KB|r of garbage a second while measuring"):format(s.totalKB / s.seconds))
 
     Section("Most time")
@@ -372,19 +412,6 @@ local function Build()
     ButtonTip(toggle, function()
         return Profiler.active and "Stop measuring and save the report" or "Measure from now"
     end)
-    local clean = CreateFrame("Button", nil, win, "UIPanelButtonTemplate")
-    clean:SetSize(BUTTON_W, 22)
-    clean:SetPoint("RIGHT", toggle, "LEFT", -6, 0)
-    clean:SetText("Clean up")
-    win.Clean = clean
-    ButtonTip(clean, "Clear garbage to show the real memory size")
-    -- a full collection stalls a frame, so it runs only on request
-    clean:SetScript("OnClick", function()
-        collectgarbage("collect")
-        cleaned = AddonMemory()
-        Profiler.memNow = cleaned
-        Profiler:Refresh()
-    end)
 
     local panel = CreateFrame("Frame", nil, win)
     win.Panel = panel
@@ -436,7 +463,7 @@ local function Build()
 
     local report = CreateFrame("Button", nil, win, "UIPanelButtonTemplate")
     report:SetSize(BUTTON_W, 22)
-    report:SetPoint("RIGHT", clean, "LEFT", -6, 0)
+    report:SetPoint("RIGHT", toggle, "LEFT", -6, 0)
     report:SetText("Report")
     -- the report needs the panel, so a minimized window opens up first
     report:SetScript("OnClick", function()
@@ -546,7 +573,6 @@ end
 -- /cs profiler: the window; measuring waits for Start
 function Profiler:Open()
     if not win then Build() end
-    cleaned = nil
     win:Show()
     self:ShowReport(false)
 end
