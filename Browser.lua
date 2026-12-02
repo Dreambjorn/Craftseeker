@@ -1357,6 +1357,9 @@ local function PriceTip(tip, v)
         tip[#tip + 1] = { "|cffcccccc" .. (needs and "Requires " .. needs or "Price") .. "|r", CS.PriceText(p) }
         if not p.tier then tip[#tip + 1] = "Reputation for this price not recorded" end
     end
+    if v.cost then
+        tip[#tip + 1] = { "|cffcccccc" .. (lines[1] and "Also costs" or "Costs") .. "|r", CS.CostText(v.cost, true) }
+    end
 end
 
 -- Vendors of an item, this faction only: what players saw (with price) joined with QuestieDB's list; heading takes the count
@@ -1378,25 +1381,27 @@ local function AddVendors(itemID, qs, heading)
             list[#list + 1] = entry
         end
     end
-    -- a vendor only we visited joins the list (other users' may be the other faction)
-    local seen, own = CS:SeenPrices(itemID)
-    for npc, p in pairs(seen) do
-        -- a vendor only players have seen joins the list: ours, or another user's of our faction (or neutral)
-        local faction = not own[npc] and CS:SeenNpc(npc).faction
-        if not byNpc[npc] and (own[npc] or faction == 3 or faction == (CS.PlayerFaction() == 2 and 2 or 1)) then
-            local entry = { name = p[3] or CS:NpcName(npc) or ("NPC " .. npc), zones = CS:GetPlaces(npc),
-                pin = CS:GetPin(npc) }
-            byNpc[npc] = entry
-            list[#list + 1] = entry
-        end
+    -- a vendor only players have seen joins the list when this character can buy there
+    local function Seen(npc, name, visited)
+        if byNpc[npc] or not CS:CanBuyFrom(npc, visited) then return end
+        local entry = { name = name or CS:NpcName(npc) or CS:GameNpcName(npc) or ("NPC " .. npc),
+            zones = CS:GetPlaces(npc), pin = CS:GetPin(npc) }
+        byNpc[npc] = entry
+        list[#list + 1] = entry
     end
+    local seen, own = CS:SeenPrices(itemID)
+    for npc, p in pairs(seen) do Seen(npc, p[3], own[npc] ~= nil) end
+    local costs, ownCosts = CS:VendorCosts(itemID)
+    for npc, c in pairs(costs) do Seen(npc, c.name, ownCosts[npc] ~= nil) end
     if #list == 0 then return false end
     local prices = CS:VendorPrices(itemID)
     for npc, entry in pairs(byNpc) do
-        local p = CS:PickPrice(prices[npc], npc)
-        entry.id, entry.prices = npc, prices[npc]
-        entry.price = p and CS.PriceText(p) or ""
-        entry.unit = p and p.copper / p.stack
+        local p, cost = CS:PickPrice(prices[npc], npc), costs[npc]
+        entry.id, entry.prices, entry.cost = npc, prices[npc], cost
+        entry.price = p and cost and (CS.Money(p.copper) .. " " .. CS.CostText(cost)) or p and CS.PriceText(p)
+            or cost and CS.CostText(cost) or ""
+        -- one asking tokens sorts after those asking money alone
+        entry.unit = p and not cost and p.copper / p.stack or nil
         entry.label = p and CS.PriceLabel(p.tier, p.bartering)
         if #entry.zones == 0 then entry.zones = CS:NpcZones(npc) or {} end
         FillSeen(entry, npc)

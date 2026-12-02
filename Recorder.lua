@@ -202,6 +202,39 @@ local function PriceChanged(prices, key, copper, unit)
     return false
 end
 
+-- What a vendor asks for slot i besides money, { kind, id, count, ... } per stack; nil when nothing or not all of it
+-- reads. The game's merchant window shows at most 3 (MAX_ITEM_COST)
+local MAX_COSTS = 3
+local function Costs(i)
+    local out = {}
+    for j = 1, MAX_COSTS do
+        local ok, texture, count, link = pcall(GetMerchantItemCostItem, i, j)
+        if not ok then return nil end
+        if texture then
+            if CS.IsSecret(count, link) or type(count) ~= "number" or count < 1 or type(link) ~= "string" then
+                return nil
+            end
+            local kind, id = "i", tonumber(link:match("item:(%d+)"))
+            if not id then kind, id = "c", tonumber(link:match("currency:(%d+)")) end
+            if not id then return nil end
+            local n = #out
+            out[n + 1], out[n + 2], out[n + 3] = kind, id, count
+        end
+    end
+    return out[1] and out or nil
+end
+
+local function SameCosts(a, b)
+    if not a or a.stack ~= b.stack or #a ~= #b then return false end
+    for i = 1, #a do
+        if a[i] ~= b[i] then return false end
+    end
+    return true
+end
+
+-- The list can still load after the window opens, and a filter can hide part of it: each change is read too. The vendor's
+-- own details count once a visit
+local visited
 function Recorder:MERCHANT_SHOW()
     local vendor = UnitName("npc")
     if not vendor or CS.IsSecret(vendor) then return end
@@ -237,6 +270,24 @@ function Recorder:MERCHANT_SHOW()
                     changed = changed or not old or old[1] ~= copper or old[2] ~= stack
                 end
                 prices[npc] = { copper, stack, vendor, s = next(s) and s or nil }
+            end
+            -- the latest tokens or currency asked; a vendor now asking money only loses its record
+            if npc and ok and info then
+                local costs = info.hasExtendedCost and Costs(i)
+                local held = CS.data.costs[itemID]
+                local old = held and held[npc]
+                if costs then
+                    sells = true
+                    costs.stack, costs.name = stack, vendor
+                    changed = changed or not SameCosts(old, costs)
+                    held = held or {}
+                    CS.data.costs[itemID] = held
+                    held[npc] = costs
+                elseif old and not info.hasExtendedCost then
+                    changed = true
+                    held[npc] = nil
+                    if not next(held) then CS.data.costs[itemID] = nil end
+                end
             end
         end
     end

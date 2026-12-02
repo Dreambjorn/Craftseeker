@@ -1388,20 +1388,29 @@ function CS.PriceLabelAt(at)
     return at and CS.PriceLabel(PriceTier(math.floor(at / 10)), at % 10)
 end
 
+-- Whether this character can buy from a vendor in the price records. Ours hold every character's visits, others' both
+-- factions'. The faction players saw decides (the built-in one is wrong for some); unseen, only a visit of ours counts
+function CS:CanBuyFrom(npc, visited)
+    local faction = self:SeenNpc(npc).faction
+    if not faction then return visited == true end
+    return faction == 3 or faction == (self.PlayerFaction() == 2 and 2 or 1)
+end
+
 -- The cheapest vendor this character can buy an item from, by price per item: name, copper per item, zone and what
 -- that price takes
 function CS:CheapestVendor(itemID)
     local best
-    local prices = self:VendorPrices(itemID)
+    local prices, costs = self:VendorPrices(itemID), self:VendorCosts(itemID)
     local function Take(npc, name, zone)
-        local p = self:PickPrice(prices[npc], npc)
+        local p = not costs[npc] and self:PickPrice(prices[npc], npc)
         local unit = p and p.copper / p.stack
         if unit and (not best or unit < best[2]) then best = { name, unit, zone, p, npc } end
     end
     for _, v in ipairs(self:GetVendors(itemID) or {}) do Take(v.npc, v.name, v.zone) end
-    -- vendors we visited ourselves sell to our faction
     for npc, p in pairs(self.data.prices[itemID] or {}) do
-        Take(npc, p[3] or self:NpcName(npc) or ("NPC " .. npc), self:GetPlaces(npc)[1])
+        if self:CanBuyFrom(npc, true) then
+            Take(npc, p[3] or self:NpcName(npc) or self:GameNpcName(npc) or ("NPC " .. npc), self:GetPlaces(npc)[1])
+        end
     end
     if best then return best[1], best[2], best[3], self:PriceNeeds(best[4], best[5]) end
 end
@@ -1411,8 +1420,33 @@ function CS:SeenPrices(itemID)
     local own = self.data.prices[itemID] or {}
     local out = {}
     for npc, p in pairs(own) do out[npc] = p end
-    for _, peer in pairs(self.data.shared) do
-        for npc, p in pairs(peer.prices and peer.prices[itemID] or {}) do out[npc] = out[npc] or p end
+    for _, peer in pairs(self:Copies()) do
+        local text = peer.prices and peer.prices[itemID]
+        if text then
+            for npc, p in pairs(self.ReadPrices(text)) do out[npc] = out[npc] or p end
+        end
+    end
+    return out, own
+end
+
+-- What vendors ask for an item besides money, [npc] = { kind, id, count, ..., stack = }, ours over others' over the
+-- built-in ones; and ours
+function CS:VendorCosts(itemID)
+    local own, out = self.data.costs[itemID] or {}, {}
+    for npc, c in pairs(own) do out[npc] = c end
+    for _, peer in pairs(self:Copies()) do
+        for npc, c in pairs(peer.costs and peer.costs[itemID] or {}) do out[npc] = out[npc] or c end
+    end
+    -- built in as npc, stack, parts, then the parts' kind, id, count
+    local built, i = self.BUILTIN_COSTS and self.BUILTIN_COSTS[itemID], 1
+    while built and built[i] do
+        local npc, n = built[i], built[i + 2]
+        if not out[npc] then
+            local c = { stack = built[i + 1] }
+            for j = i + 3, i + 2 + n * 3 do c[#c + 1] = built[j] end
+            out[npc] = c
+        end
+        i = i + 3 + n * 3
     end
     return out, own
 end

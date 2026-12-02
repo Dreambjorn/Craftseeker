@@ -79,6 +79,23 @@ function CS.PriceText(p)
     return CS.Money(p.copper) .. (p.stack > 1 and (GREY .. " /" .. p.stack .. "|r") or "")
 end
 
+-- What a vendor asks besides money: "30 |T...|t /5" for a cell, "30 Merchant's Favor" for a tooltip (long)
+function CS.CostText(c, long)
+    local parts = {}
+    for i = 1, #c, 3 do
+        local id, name, icon = c[i + 1], nil, nil
+        if c[i] == "c" then
+            local ok, info = pcall(C_CurrencyInfo.GetCurrencyInfo, id)
+            if ok and type(info) == "table" then name, icon = info.name, info.iconFileID end
+            name = name or ("currency " .. id)
+        else
+            name, icon = CS:ItemName(id) or ("item " .. id), C_Item.GetItemIconByID(id)
+        end
+        parts[#parts + 1] = c[i + 2] .. " " .. ((long or not icon) and name or ("|T" .. icon .. ":0|t"))
+    end
+    return table.concat(parts, long and ", " or " ") .. (c.stack > 1 and (GREY .. " /" .. c.stack .. "|r") or "")
+end
+
 -- Sorted "key: value" lines for a source bucket
 local function TopEntries(bucket, limit, fmt)
     local list = {}

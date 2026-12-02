@@ -235,7 +235,10 @@ local function ItemWays(itemID)
         Pause()
     end
     for _, v in ipairs(CS:GetVendors(itemID) or {}) do Note(ways, { v.zone }, "Vendors", any) end
-    for npc in pairs((CS:SeenPrices(itemID))) do Note(ways, NpcZones(npc), "Vendors", any) end
+    local seen, own = CS:SeenPrices(itemID)
+    for npc in pairs(seen) do
+        if CS:CanBuyFrom(npc, own[npc] ~= nil) then Note(ways, NpcZones(npc), "Vendors", any) end
+    end
     if #ids.containers > 0 then any.Containers = true end
     return ways, any
 end

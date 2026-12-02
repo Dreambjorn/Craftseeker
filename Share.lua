@@ -265,6 +265,17 @@ local function SerializeSource(src, own, cap)
     end
     for _, fields in pairs(byNpc) do Add(fields) end
     for _, fields in pairs(standings) do Add(fields) end
+    -- what vendors ask besides money as "x<npc>,item:stack:i<item>:count:c<currency>:count,..." (older versions skip)
+    local asks = {}
+    for item, vendors in pairs(src.costs or {}) do
+        for npc, c in pairs(vendors) do
+            asks[npc] = asks[npc] or { "x" .. npc }
+            local field = { item, c.stack }
+            for i = 1, #c, 3 do field[#field + 1] = c[i] .. c[i + 1] .. ":" .. c[i + 2] end
+            table.insert(asks[npc], table.concat(field, ":"))
+        end
+    end
+    for _, fields in pairs(asks) do Add(fields) end
     -- gathering as "k<npc>,profession,times,,item:drops,..." (corpses), "g<object>,profession,times,name,..." (nodes) and
     -- "c<item>,Container,times,,..." (containers) and "e<item>,Disenchanting,times,,..." (older versions skip both)
     for kind, book in pairs(src.gather or {}) do
@@ -481,6 +492,24 @@ function Share.Parse(text)
             if item and copper and copper > 0 and copper < 1e8 and stack and stack >= 1 and stack <= 1000 then
                 prices[item] = prices[item] or {}
                 prices[item][vendor] = { copper, stack }
+            end
+        end
+        local asker = tonumber(fields[1]:match("^x(%d+)$"))
+        for i = 2, asker and #fields or 0 do
+            local item, stack, rest = fields[i]:match("^(%d+):(%d+)(.*)$")
+            item, stack = tonumber(item), tonumber(stack)
+            local c, parts = { stack = stack }, 0
+            rest = (rest or "x"):gsub(":([ic])(%d+):(%d+)", function(kind, id, count)
+                id, count, parts = tonumber(id), tonumber(count), parts + 1
+                if id > 0 and id < 2 ^ 31 and count > 0 and count < 1e7 then
+                    c[#c + 1], c[#c + 2], c[#c + 3] = kind, id, count
+                end
+                return ""
+            end)
+            if item and item < 2 ^ 31 and stack >= 1 and stack <= 1000 and rest == "" and parts >= 1 and parts <= 3
+                and #c == parts * 3 then
+                costs[item] = costs[item] or {}
+                costs[item][asker] = c
             end
         end
         local seller = tonumber(fields[1]:match("^s(%d+)$"))
