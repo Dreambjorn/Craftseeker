@@ -6,7 +6,8 @@ local PREFIX = "Craftseeker"
 local VERSION = "1"
 local CHUNK = 200          -- addon messages carry 255 bytes; the rest is the header
 local HELLO_EVERY = 900    -- announce our counts this often
-local MAX_OPENED = 300     -- one install never outweighs everyone else
+local MAX_TIMES = 1000000  -- more corpses or tries than this in one record are made up
+local MAX_SEEN = 300       -- the most times one install may have seen something in a zone
 local MAX_PROVEN = 1000    -- proven recipes one install sends or we keep
 local MAX_MISSES = 1000    -- sources one install tried and found nothing counted in, sent or kept
 local MAX_FRIENDS = 10
@@ -229,8 +230,8 @@ function Share:Serialize(cap)
         trainers = d.trainers, trainerPrices = d.trainerPrices }, true, cap)
 end
 
--- Their counts and vendor prices back, checked: whole numbers only, drops never above corpses, at most MAX_OPENED
--- corpses each, prices below 10,000 gold
+-- Their counts and vendor prices back, checked: whole numbers only, drops never above corpses, at most MAX_TIMES
+-- corpses each, prices below 10,000 gold. Counts stay as sent, so passing them on changes nothing; the rates weigh them
 function Share.Parse(text)
     local counts, prices, objects, objectPins, npcs, gather, quests = {}, {}, {}, {}, {}, { k = {}, g = {}, c = {}, e = {} }, {}
     local proven, nProven, fish, locale, trainers = {}, 0, {}, nil, {}
@@ -250,13 +251,13 @@ function Share.Parse(text)
         local gkind, gid = fields[1]:match("^([kgce])(%d+)$")
         local times = tonumber(fields[3])
         gid = tonumber(gid)
-        if gkind and gid and GATHER_PROFS[fields[2]] and times and times > 0 and times == math.floor(times) then
-            local scale = times > MAX_OPENED and MAX_OPENED / times or 1
-            local e = { p = fields[2], k = math.floor(times * scale + 0.5), n = fields[4] and Unescape(fields[4]), i = {} }
+        if gkind and gid and GATHER_PROFS[fields[2]] and times and times > 0 and times <= MAX_TIMES
+            and times == math.floor(times) then
+            local e = { p = fields[2], k = times, n = fields[4] and Unescape(fields[4]), i = {} }
             for i = 5, #fields do
                 local item, n = fields[i]:match("^(%d+):(%d+)$")
                 item, n = tonumber(item), tonumber(n)
-                if item and n and n <= times then e.i[item] = math.floor(n * scale + 0.5) end
+                if item and n and n <= times then e.i[item] = n end
             end
             gather[gkind][gid] = e
         end
@@ -274,10 +275,10 @@ function Share.Parse(text)
         local object = tonumber(fields[1]:match("^o(%d+)$"))
         if object then
             objectPins[object] = ParsePin(fields[2])
-            objects[object] = ParseZones(fields, 3, MAX_OPENED)
+            objects[object] = ParseZones(fields, 3, MAX_SEEN)
         end
         local fished = tonumber(fields[1]:match("^h(%d+)$"))
-        if fished then fish[fished] = ParseZones(fields, 2, MAX_OPENED) end
+        if fished then fish[fished] = ParseZones(fields, 2, MAX_SEEN) end
         local npc = tonumber(fields[1]:match("^n(%d+)$"))
         if npc and #fields >= 5 then
             local lo, hi = tonumber(fields[3]), tonumber(fields[4])
@@ -335,13 +336,12 @@ function Share.Parse(text)
             if item and copper > 0 and copper < 1e8 then standings[#standings + 1] = { item, seller, at, copper } end
         end
         local npc, opened = tonumber(fields[1]), tonumber(fields[2])
-        if npc and opened and opened > 0 and opened == math.floor(opened) then
-            local scale = opened > MAX_OPENED and MAX_OPENED / opened or 1
-            local c = { opened = math.floor(opened * scale + 0.5), items = {} }
+        if npc and opened and opened > 0 and opened <= MAX_TIMES and opened == math.floor(opened) then
+            local c = { opened = opened, items = {} }
             for i = 3, #fields do
                 local item, n = fields[i]:match("^(%d+):(%d+)$")
                 item, n = tonumber(item), tonumber(n)
-                if item and n and n <= opened then c.items[item] = math.floor(n * scale + 0.5) end
+                if item and n and n <= opened then c.items[item] = n end
             end
             counts[npc] = c
         end

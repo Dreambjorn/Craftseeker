@@ -1276,7 +1276,7 @@ local function AddDrops(itemID, qs, heading, key, rates)
         if e.rank then tip[#tip + 1] = e.rank end
         if e.level then tip[#tip + 1] = "Level " .. e.level end
         ZoneTip(tip, e.zones)
-        tip[#tip + 1] = e.chance and (("%.2f%% over %d corpses looted by other players"):format(e.chance, e.kills))
+        tip[#tip + 1] = e.chance and (("%.2f%% over %d corpses looted"):format(e.chance, e.kills))
             or "No measured drop rate yet"
         if e.own and e.own > 0 then tip[#tip + 1] = ("%d of those corpses are your own"):format(e.own) end
         rows[#rows + 1] = { cells = { name, e.level and tostring(e.level) or "", ZoneCell(e.zones), chance, corpses }, tip = tip, pin = e.pin }

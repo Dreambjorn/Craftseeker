@@ -290,11 +290,37 @@ local function Total(t, npc)
     return e
 end
 
+-- What n of another player's tries or finds count for, out of all their tries of that source: 300 tries at most, so
+-- nobody outweighs everyone else. Never rounded, so a rare find keeps its rate
+local PLAYER_WEIGHT = 300
+local function Weigh(n, tries)
+    return tries > PLAYER_WEIGHT and n * PLAYER_WEIGHT / tries or n
+end
+
+-- Scraps, leathers and hides, which only skinning gives. Not all leather goods: Raptor Hide and Deviate Scale drop too.
+-- Of 590 finds of these as loot (build 71139), all but 3 were on creatures players skin for that same item
+local SKINS = {}
+for _, item in ipairs({ 2934, 2318, 2319, 4234, 4304, 8170, 783, 4232, 4235, 8169, 8171, 249427, 249428 }) do
+    SKINS[item] = true
+end
+CS.SKINS = SKINS
+
+-- Corpses really looted in a record that may hold skinned ones too: 1.4.0 and earlier knew Skinning by its English name
+-- only. Skinning gives one of SKINS 98% of the time (41,000 skinnings), so each find is one corpse
+function CS.LootedCorpses(opened, items)
+    local skins, most = 0, 0
+    for item, n in pairs(items or {}) do
+        if SKINS[item] then skins = skins + n else most = math.max(most, n) end
+    end
+    return skins > 0 and math.max(opened - skins, most) or opened
+end
+
 local function AddCounts(into, from, counts, own)
     for npc, c in pairs(counts) do
-        local e = Total(into, npc)
-        e.opened = e.opened + (c.opened or 0)
-        if own then e.own = e.own + (c.opened or 0) end
+        local e, opened = Total(into, npc), CS.LootedCorpses(c.opened or 0, c.items)
+        local tries = own and 0 or opened -- our own count in full
+        e.opened = e.opened + Weigh(opened, tries)
+        if own then e.own = e.own + opened end
         e.name = e.name or c.name
         for item, drops in pairs(c.items or {}) do
             e.items[item] = (e.items[item] or 0) + drops
