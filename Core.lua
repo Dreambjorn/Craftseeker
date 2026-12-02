@@ -11,7 +11,9 @@ local defaults = {
         verified = {},             -- [profession] = { [recipeID] = true }, the full list a window showed
         proven = {},               -- [recipeID] = true: a profession window, own or linked, showed it learned
         counts = {},               -- [npcID] = { name, opened = corpses looted, items = { [itemID] = drops } }
-        shared = {},               -- [install] = { stamp, from, counts, prices }: other Craftseeker users' counts
+        -- [install] = { stamp, from or relayed, at, size, counts, npcs, prices, misses = { [source key] = tries }, ... }: other
+        -- Craftseeker users' data. shared held it to 1.4.0 and stays empty, so going back to it works, only without them
+        peers = {}, shared = {}, lean = {},
         objects = {},              -- [objectID] = { [zone] = times }: where we looted reagents and recipes from objects
         gather = { k = {}, g = {}, c = {}, e = {} }, -- skinning etc. by creature (k), nodes/chests by object (g), containers (c) and disenchanted items (e) by item: { p, k, i, n }
         objectPins = {},           -- [objectID] = { uiMap, x, y } in thousandths, where we stood looting it
@@ -166,8 +168,8 @@ function CS:SlashCommand(input)
             if #names > 0 then print(("  %s %s."):format(L(group), table.concat(names, ", "))) end
         end
     elseif cmd == "reset" then
-        wipe(data.recipes); wipe(data.known); wipe(data.sources); wipe(data.verified); wipe(data.counts); wipe(data.shared); wipe(data.prices); wipe(data.objects); wipe(data.objectPins); wipe(data.npcs); wipe(data.gather.k); wipe(data.gather.g); wipe(data.gather.c); wipe(data.gather.e); wipe(data.quests); wipe(data.proven); wipe(data.trainers); wipe(data.trainerPrices)
-        wipe(data.bridges.dt); wipe(data.bridges.fd); wipe(data.bridges.dtSkins)
+        wipe(data.recipes); wipe(data.known); wipe(data.sources); wipe(data.verified); wipe(data.counts); wipe(data.peers); wipe(data.lean); wipe(data.prices); wipe(data.objects); wipe(data.objectPins); wipe(data.npcs); wipe(data.gather.k); wipe(data.gather.g); wipe(data.gather.c); wipe(data.gather.e); wipe(data.quests); wipe(data.proven); wipe(data.trainers); wipe(data.trainerPrices); wipe(data.costs)
+        wipe(data.bridges.dt); wipe(data.bridges.fd); wipe(data.bridges.dtSkins); wipe(data.bridges.fdLists)
         -- a new install id: the copies other players and the baked data hold of the old one stay valid, so a reset
         -- never takes counts back out of anyone's rates
         data.install, data.countsStamp = ("%08x"):format(math.random(0, 0x7fffffff)), nil
