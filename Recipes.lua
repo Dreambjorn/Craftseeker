@@ -190,9 +190,9 @@ function CS:GetLearnInfo(recipeID)
 end
 
 -- Counts other than the built-in ones, summed per creature, with the creatures each item dropped from; each source
--- is rebuilt only after its own counts change, so a Drop Tables answer never rebuilds every Forever Drops peer, and a
+-- is rebuilt only after its own counts change, so a Drop Tables answer never rebuilds every other player, and a
 -- lookup touches just the creatures that matter to the item. Our own loot is kept apart: it changes every corpse.
---   sharedTotals, fdTotals [npc] = { opened, own, name, items = { [itemID] = drops } }   Craftseeker, Forever Drops users
+--   sharedTotals, fdTotals [npc] = { opened, own, name, items = { [itemID] = drops } }   Craftseeker, other loot addon users
 --   ownTotals: the same for this account's loot
 --   dtTotals[npc] = { kills, lootable, opened, items = { [itemID] = drops } }   Drop Tables users
 --   sharedFrom, fdFrom, dtFrom, ownFrom [itemID] = { [npc] = true }
@@ -241,15 +241,16 @@ function CS:Installs()
     return out
 end
 
--- own: only this account's loot changed; source: "shared", "fd" or "dt" when only that one did
-function CS:CountsChanged(own, source)
+-- own: only this account's loot changed; source: "shared", "fd" or "dt" when only that one did; counted: its totals
+-- already follow (CountFD)
+function CS:CountsChanged(own, source, counted)
     self.countsVersion = (self.countsVersion or 0) + 1
     -- this account's own counts changed (or everything did): own indexes rebuild on their own version
     if own or not source then self.ownVersion = (self.ownVersion or 0) + 1 end
     if not own then
         self.sourceVersion = self.sourceVersion or { shared = 0, fd = 0, dt = 0 }
         for _, s in ipairs(SOURCES) do
-            if not source or s == source then self.sourceVersion[s] = self.sourceVersion[s] + 1 end
+            if not source or (s == source and not counted) then self.sourceVersion[s] = self.sourceVersion[s] + 1 end
         end
     end
     AceEvent:SendMessage("CRAFTSEEKER_COUNTS")
@@ -303,31 +304,138 @@ local function AddCounts(into, from, counts, own)
     end
 end
 
+-- The fields before the items of a record in Listener.lua's lists, the last how many items follow, two numbers each
+CS.FD_HEAD = { creatures = 4, gathered = 6 }
+
+-- One record of those lists into its totals, or out of them with sign -1. What is left of a sum once every part is out
+-- is rounding, far below the least one find can weigh (300 / 1,000,000)
+local NOTHING = 1e-6
+local function CountCreature(list, i, sign, totals, from)
+    local npc, k, last = list[i], list[i + 2], i + 2 + 2 * list[i + 3]
+    for j = i + 4, last, 2 do
+        if SKINS[list[j]] then
+            -- few records hold skins
+            local items = {}
+            for at = i + 4, last, 2 do items[list[at]] = list[at + 1] end
+            k = CS.LootedCorpses(k, items)
+            break
+        end
+    end
+    local e = Total(totals, npc)
+    e.opened = e.opened + sign * Weigh(k, k)
+    for j = i + 4, last, 2 do
+        local item = list[j]
+        local drops = SKINS[item] and 0 or (e.items[item] or 0) + sign * Weigh(list[j + 1], k)
+        local npcs = from[item]
+        if drops > NOTHING then
+            e.items[item] = drops
+            if not npcs then
+                npcs = {}
+                from[item] = npcs
+            end
+            npcs[npc] = true
+        else
+            e.items[item] = nil
+            if npcs then
+                npcs[npc] = nil
+                if not next(npcs) then from[item] = nil end
+            end
+        end
+    end
+    if e.opened <= NOTHING then totals[npc] = nil end
+end
+
+-- A player built into this release (BUILTIN_PLAYERS), as one we'd hold, or nil. It counts only while we hold no copy:
+-- one we hold has whatever it has, or newer (Listener.Compact and the transfers see to it)
+local function ReadList(text)
+    local list, n = {}, 0
+    for v in text:gmatch("[^,]+") do
+        n = n + 1
+        list[n] = tonumber(v) or v
+    end
+    return list
+end
+
+function CS:BakedRev(origin)
+    local b = self.BUILTIN_PLAYERS and self.BUILTIN_PLAYERS[origin]
+    return b and b[1] or 0
+end
+
+function CS:BakedPlayer(origin)
+    local b = self.BUILTIN_PLAYERS and self.BUILTIN_PLAYERS[origin]
+    return b and { rev = b[1], creatures = ReadList(b[2]), gathered = ReadList(b[3]) } or nil
+end
+
+-- The sums below build into new tables that nothing reads until they are done. pause comes from the warm-up
+-- (CS:WarmUp): it may hold the work to the next frame, and answers true once the work is no longer wanted
+local PAUSE_EVERY = 16 -- records between looks at the clock
+
+-- Every other loot addon player's list of kind: one we hold, or the built-in text. field is 2 for creatures, 3 for
+-- gathered
+local function PlayerLists(self, kind, field)
+    local held, lists = self.data.bridges.fdLists, {}
+    for _, peer in pairs(held) do lists[#lists + 1] = peer[kind] end
+    for origin, b in pairs(self.BUILTIN_PLAYERS or {}) do
+        if not held[origin] then lists[#lists + 1] = b[field] end
+    end
+    return lists
+end
+
+-- Whether a paused walk's lists are still the players': one swapped for the built-in copy or back isn't always counted
+local function SameLists(self, kind, field, lists)
+    local now, left = PlayerLists(self, kind, field), {}
+    if #now ~= #lists then return false end
+    for _, list in ipairs(lists) do left[list] = (left[list] or 0) + 1 end
+    for _, list in ipairs(now) do
+        if not left[list] or left[list] == 0 then return false end
+        left[list] = left[list] - 1
+    end
+    return true
+end
+
+-- Each record of every other loot addon player once, through count. The lists are taken first, so a paused walk
+-- never steps through a table changed meanwhile. Returns them, or nil when given up
+local function EachPlayer(self, kind, field, count, pause)
+    local head, lists, n = self.FD_HEAD[kind], PlayerLists(self, kind, field), 0
+    for _, list in ipairs(lists) do
+        if type(list) == "string" then list = ReadList(list) end
+        local i = 1
+        while list[i] do
+            count(list, i, 1)
+            i = i + head + 2 * list[i + head - 1]
+            n = n + 1
+            if pause and n % PAUSE_EVERY == 0 and pause() then return nil end
+        end
+    end
+    return lists
+end
+
+local function SumShared(self, pause)
+    local totals, from = {}, {}
+    for _, peer in ipairs(self:Installs()) do
+        AddCounts(totals, from, peer.counts or {}, false)
+        if pause and pause() then return nil end
+    end
+    return totals, from
+end
+
+-- The third value says whether the players walked are still the ones held
+local function SumFD(self, pause)
+    local totals, from = {}, {}
+    local lists = EachPlayer(self, "creatures", 2, function(list, i, sign) CountCreature(list, i, sign, totals, from) end,
+        pause)
+    if lists then return totals, from, function() return SameLists(self, "creatures", 2, lists) end end
+end
+
 function CS:BuildTotals()
     if ownBuiltFor ~= self.ownVersion or not ownTotals then
         ownBuiltFor = self.ownVersion
         ownTotals, ownFrom = {}, {}
         AddCounts(ownTotals, ownFrom, self.data.counts, true)
     end
-    if Stale(self, totalsFor, "shared") then
-        sharedTotals, sharedFrom = {}, {}
-        for _, peer in ipairs(self:Installs()) do AddCounts(sharedTotals, sharedFrom, peer.counts or {}, false) end
-    end
-    -- Forever Drops records hold k corpses and i items; read in place, no copy per peer
-    if Stale(self, totalsFor, "fd") then
-        fdTotals, fdFrom = {}, {}
-        for _, peer in pairs(self.data.bridges.fd) do
-            for npc, rec in pairs(peer.npcs) do
-                local e = Total(fdTotals, npc)
-                e.opened = e.opened + (rec.k or 0)
-                for item, drops in pairs(rec.i or {}) do
-                    e.items[item] = (e.items[item] or 0) + drops
-                    fdFrom[item] = fdFrom[item] or {}
-                    fdFrom[item][npc] = true
-                end
-            end
-        end
-    end
+    if Stale(self, totalsFor, "shared") then sharedTotals, sharedFrom = SumShared(self) end
+    -- other loot addon players are added up once; from then on CountFD keeps them
+    if Stale(self, totalsFor, "fd") then fdTotals, fdFrom = SumFD(self) end
     if Stale(self, totalsFor, "dt") then
         dtTotals, dtFrom = {}, {}
         for npc, origins in pairs(self.data.bridges.dt) do
@@ -348,7 +456,7 @@ function CS:BuildTotals()
 end
 
 -- Drop rates for an item: the built-in counts, Drop Tables users' live counts when they have more kills, this
--- account's own loot, other Craftseeker users' (baked or live, each install once) and Forever Drops users' counts.
+-- account's own loot, other Craftseeker users' (baked or live, each install once) and other loot addon users' counts.
 -- { { npc, name, chance %, kills }, ... }, best first; nil when nobody has seen it drop
 function CS:GetDropRates(itemID)
     self:BuildTotals()
@@ -398,7 +506,7 @@ function CS:GetDropRates(itemID)
 end
 
 -- Gathering counts (skinning, mining and herb gathering corpses; nodes and chests) from this account, other
--- Craftseeker users, Drop Tables users' skinning and Forever Drops users, summed per source and indexed by item.
+-- Craftseeker users, Drop Tables users' skinning and other loot addon users, summed per source and indexed by item.
 -- Rebuilt only after new counts; a lookup touches just the sources of the item.
 --   index[itemID] = { [key] = { kind = "k"/"g", id, p, n, k = times, drops, own } }; ours apart, like the drops
 local sharedGather, dtGather, fdGather, ownGather, ownGatherFor
@@ -467,13 +575,69 @@ local function BuildGather(self)
             end
         end
     end
-    if Stale(self, gatherFor, "shared") then
+end
+
+-- Whether there are totals to keep: before the first lookup a caller needn't read a built-in player for CountFD
+function CS:CountsFD()
+    return fdTotals ~= nil or fdGather ~= nil
+end
+
+-- A player's record is about to leave a list (sign -1) or has joined it (1); kind is "creatures" or
+-- "gathered". Adding every player up again took longer with each new one. Before the first lookup there is nothing to
+-- keep, and that lookup adds up every record. fdChanges tells a paused sum its lists changed
+local fdChanges = 0
+function CS:CountFD(kind, list, i, sign)
+    fdChanges = fdChanges + 1
+    if kind == "creatures" then
+        if fdTotals then CountCreature(list, i, sign, fdTotals, fdFrom) end
+    elseif fdGather then
+        CountGathered(list, i, sign, fdGather, fdTries)
         gatherStamp = gatherStamp + 1
-        sharedGather = {}
-        for _, peer in ipairs(self:Installs()) do
-            for kind, book in pairs(peer.gather or {}) do
-                for id, e in pairs(book) do AddGather(sharedGather, kind, id, e, false) end
-            end
+    end
+end
+
+-- Drop Tables' skinning database and Polestar's nodes and chests, which never change, and the most skins per creature
+local function SumBuiltinGather(self, pause)
+    local index, skins = {}, {}
+    local gathered = self.BUILTIN_GATHER or {}
+    for _, list in pairs(gathered) do
+        for i = 1, #list, 5 do
+            if list[i] == 1 then skins[list[i + 1]] = math.max(skins[list[i + 1]] or 0, list[i + 4]) end
+        end
+    end
+    for item, list in pairs(gathered) do
+        for i = 1, #list, 5 do
+            local kind, id, times = list[i] == 1 and "k" or "g", list[i + 1], list[i + 4]
+            local e = { p = GATHER_PROF[list[i + 2]], k = times, i = { [item] = list[i + 3] / 10000 * times } }
+            AddGather(index, kind, id, e) -- its times already count every try
+        end
+        if pause and pause() then return nil end
+    end
+    return index, skins
+end
+
+local function SumSharedGather(self, pause)
+    local index, tries = {}, {}
+    for _, peer in ipairs(self:Installs()) do
+        AddPlayer(index, tries, peer)
+        if pause and pause() then return nil end
+    end
+    return index, tries
+end
+
+local function SumFDGather(self, pause)
+    local index, tries = {}, {}
+    local lists = EachPlayer(self, "gathered", 3, function(list, i, sign) CountGathered(list, i, sign, index, tries) end,
+        pause)
+    if lists then return index, tries, function() return SameLists(self, "gathered", 3, lists) end end
+end
+
+local function BuildGather(self)
+    if ownGatherFor ~= self.ownVersion or not ownGather then
+        ownGatherFor, ownGather, ownTries = self.ownVersion, {}, {}
+        gatherStamp, disenchantStamp = gatherStamp + 1, disenchantStamp + 1
+        for kind, book in pairs(self.data.gather) do
+            for id, e in pairs(book) do AddGather(ownGather, kind, id, e, ownTries) end
         end
     end
     -- Drop Tables users' live skinning replaces a creature's built-in figure once it holds more skins, never adds:

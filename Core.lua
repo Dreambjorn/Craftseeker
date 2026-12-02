@@ -23,7 +23,9 @@ local defaults = {
         prices = {},               -- [itemID] = { [npc] = { copper per stack, stack, vendor name, s = { [standing * 10 + Bartering rank] = copper } } }: our vendor visits
         skills = {},               -- [character] = { [profession] = rank }
         items = {},                -- [character] = { bags = { [itemID] = n }, bank = { [itemID] = n } }
-        bridges = { dt = {}, fd = {}, dtSkins = {} },  -- other loot addons' counts: dt, dtSkins [npc][install], fd [player id]
+        -- other loot addons' counts: dt, dtSkins [npc][install], fdLists [player id] (Listener.lua has their layout). fd held
+        -- those players to 1.4.0 and stays empty, so going back to it works, only without them
+        bridges = { dt = {}, fd = {}, dtSkins = {}, fdLists = {} },
         -- hidden: [profession] = true; dt, fd: read those addons' counts; opposite: list the other faction's recipes;
         -- unconfirmed: list recipes no player has seen on Forever yet; sorts: [table] = { column, reversed };
         -- zoneOnly, nearLevel: the reagent source switches; deByItem: disenchant chances per item, not per item type;
@@ -72,6 +74,8 @@ function CS:OnInitialize()
     self.data = self.db.global
     self.data.settings.sources = nil -- source tracking is always on now; the old switch is dropped
     self.data.settings.dt, self.data.settings.fd = true, true -- other loot addons are always read; the switch is gone
+    self:GetModule("Listener").Compact()
+    self:GetModule("Share").Compact()
     self:DropBuiltinCopies()
     self:RebuildIndex()
     self:RegisterChatCommand("cs", "SlashCommand")

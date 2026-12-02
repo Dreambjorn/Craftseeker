@@ -547,10 +547,10 @@ local function ReplyTarget(chatType, sender, bnAccount)
 end
 
 -- Relaying --------------------------------------------------------------------
--- What we hold of other players travels on, as Drop Tables and Forever Drops do it, so data reaches players who were
+-- What we hold of other players travels on, as other loot addons do it, so data reaches players who were
 -- never online with its owner. "A" names one source and its stamp, "W" asks for what is newer, "Y" carries it. Each
 -- source is kept apart and replaced, never added, so copies from several relays change nothing. Keys: "c:" a
--- Craftseeker install, "f:" a Forever Drops player, "t:" a Drop Tables install. Older versions skip all three.
+-- Craftseeker install, "f:" another loot addon's player, "t:" a Drop Tables install. Older versions skip all three.
 local ADVERT_EVERY, ADVERTS, ADVERTS_CHANNEL = 600, 4, 2
 local SOLO_MAX = 20             -- sources no second player offered that one sender may place with us
 local RELAY_CHUNK = 195         -- 255 less the longest header: a 10-digit stamp, a 22-character key, 1000 pieces
@@ -670,7 +670,8 @@ local function SoloCounts()
     local by, solo = {}, CS.data.solo
     for key, who in pairs(solo) do
         local kind, id = key:sub(1, 1), key:sub(3)
-        if (kind == "c" and not CS.data.shared[id]) or (kind == "f" and not CS.data.bridges.fd[id]) then
+        if (kind == "c" and not CS.data.peers[id]) or (kind == "f" and not CS.data.bridges.fdLists[id])
+            or (kind == "l" and not CS.data.lean[id]) then
             solo[key] = nil
         else
             by[who] = (by[who] or 0) + 1
@@ -809,11 +810,15 @@ local function RelayText(key)
     if key == "c:" .. CS.data.install then return Share:Serialize(RELAY_MAX_TEXT) end
     if kind == "c" then return CS.data.shared[id] and SerializeSource(CS.data.shared[id], false, RELAY_MAX_TEXT) end
     if kind == "t" then return SerializeDT(id) end
-    local peer = CS.data.bridges.fd[id]
+    local peer = CS.data.bridges.fdLists[id] or CS:BakedPlayer(id)
     if not peer then return nil end
-    local counts = {}
-    for npc, rec in pairs(peer.npcs or {}) do counts[npc] = { opened = rec.k, items = rec.i } end
-    return SerializeSource({ counts = counts, gather = peer.gather }, false, RELAY_MAX_TEXT)
+    local counts, gather = CS:GetModule("Listener").UnpackFD(peer)
+    return SerializeSource({ counts = counts, gather = gather }, false, RELAY_MAX_TEXT)
+end
+
+-- A copy we read, compressed as compact copies keep it
+function Share.Compacted(peer)
+    return Pack(SerializeSource(peer, false, RELAY_MAX_TEXT))
 end
 
 -- Sends one source; onSent runs once its last piece is out. Returns how many pieces, or nil when there is nothing
