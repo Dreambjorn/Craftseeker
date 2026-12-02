@@ -1246,13 +1246,24 @@ local function AddFishing(itemID)
 end
 
 -- An item's creature list, kept per table until the counts change: a pane redraws on every loot, and rebuilding 1,700
--- entries each time made megabytes of garbage. Entries keep what Complete fills in
-local dropLists = {}
+-- entries each time made megabytes of garbage. Entries keep what Complete fills in. Only the 20 tables used last are
+-- kept, most recent last in order: 250 pages held 10 MB. One table, as this file has no locals to spare
+local dropLists = { lists = {}, order = {} }
 
-local function DropList(itemID, qs, key, rates)
-    local slot = key .. itemID
-    local kept = dropLists[slot]
-    if kept and kept.version == CS.countsVersion and kept.qs == qs then return kept.list end
+local function DropList(itemID, qs, key)
+    local slot, kept = key .. itemID, dropLists
+    if kept.version ~= CS.countsVersion then kept.version, kept.lists, kept.order = CS.countsVersion, {}, {} end
+    local order = kept.order
+    for i = #order, 1, -1 do
+        if order[i] == slot then
+            table.remove(order, i)
+            break
+        end
+    end
+    order[#order + 1] = slot
+    if #order > 20 then kept.lists[table.remove(order, 1)] = nil end
+    kept = kept.lists[slot]
+    if kept and kept.qs == qs then return kept.list end
     local byNpc, list = {}, {}
     for _, e in ipairs(qs and qs.drops or {}) do
         local entry = { npc = e.npc, name = e.name, level = e.level, rank = e.rank, zones = e.zones, pin = e.pin,
@@ -1260,8 +1271,7 @@ local function DropList(itemID, qs, key, rates)
         byNpc[e.npc] = entry
         list[#list + 1] = entry
     end
-    if rates == nil then rates = CS:GetDropRates(itemID) end
-    for _, r in ipairs(rates or {}) do
+    for _, r in ipairs(CS:GetDropRates(itemID) or {}) do
         local entry = byNpc[r.npc]
         if not entry then
             entry = { npc = r.npc, name = r.name, zones = {}, pin = CS:GetPin(r.npc) }
@@ -1275,15 +1285,15 @@ local function DropList(itemID, qs, key, rates)
         if e.zones and #e.zones == 0 then e.zones = CS:GetPlaces(e.npc) end
         if e.zones and #e.zones == 0 then e.zones = CS:NpcZones(e.npc) or {} end
     end
-    dropLists[slot] = { version = CS.countsVersion, qs = qs, list = list }
+    dropLists.lists[slot] = { qs = qs, list = list }
     return list
 end
 
 -- Every creature that drops an item, best measured rate first, then this zone's, then by name; nothing is cut. heading
 -- formats the count ("Recipe dropped by %d creature%s" when nil); key names the table
-local function AddDrops(itemID, qs, heading, key, rates)
+local function AddDrops(itemID, qs, heading, key)
     key = key or "drops"
-    local list = DropList(itemID, qs, key, rates)
+    local list = DropList(itemID, qs, key)
     if #list == 0 then return false end
     local here = GetRealZoneText()
     -- a light entry's main zone stands in for its places until a row shows it
@@ -1852,9 +1862,9 @@ end
 local function AddWhereToGet(itemID, makersShown)
     local qs = CS:GetItemSources(itemID)
     local settings = CS.data.settings
-    -- rates are built once here; the tables take them (false: none)
-    local drops, gathers = CS:GetDropRates(itemID) or false, CS:GetGatherRates(itemID) or false
-    local creatures = HasCreatures(qs, drops, gathers)
+    -- the creature list asks for drop rates only when the counts changed; gathering's are read here, once
+    local gathers = CS:GetGatherRates(itemID) or false
+    local creatures = HasCreatures(qs, #DropList(itemID, qs, "reagentDrops") > 0, gathers)
     cursor = cursor - 4
     local top = cursor
     detail.ZoneOnly.Text:SetText(LIGHTGRAY_FONT_COLOR:WrapTextInColorCode("This zone only"))

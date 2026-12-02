@@ -7,7 +7,7 @@ CS.madeBy = {}  -- [outputItemID] = { recipeID, ... }
 
 local FACTION_CODE = { Alliance = 1, Horde = 2 }
 local AceEvent = LibStub("AceEvent-3.0")
-local lowerNames = {} -- [itemID] or ["r" .. recipeID] = lower-case name, for search
+local lowerNames = {} -- [itemID] or [-recipeID] = lower-case name, for search; a number key makes no string
 
 local function AddIndex(index, key, recipeID)
     local list = index[key]
@@ -99,7 +99,7 @@ function CS:DropBuiltinCopies()
 end
 
 function CS:SetRecipe(recipeID, rec)
-    lowerNames["r" .. recipeID] = nil
+    lowerNames[-recipeID] = nil
     self.data.recipes[recipeID] = rec
     self.recipes[recipeID] = rec
     self:IndexRecipe(recipeID, rec)
@@ -175,18 +175,19 @@ function CS:ClassBooks()
     return books
 end
 
--- How a recipe is learned, from the built-in data; nil when unknown. Decoded once: list filters ask per recipe.
-local learnCache = {}
+-- How a recipe is learned, from the built-in data; nil when unknown. A new table each time, for a recipe's page: list
+-- filters read the row itself (LearnRow), as keeping one of these per recipe held 1.7 MB
 function CS:GetLearnInfo(recipeID)
-    local info = learnCache[recipeID]
-    if info ~= nil then return info or nil end
-    local s = self.BUILTIN_SOURCES and self.BUILTIN_SOURCES[recipeID]
-    info = s and {
+    local s = self:LearnRow(recipeID)
+    return s and {
         skill = s[1], how = s[2], cost = s[3], teach = s[4], favor = s[5], bound = s[6] == 1,
         side = s[7], vendors = s[8], quests = s[9], rep = s[10],
-    } or false
-    learnCache[recipeID] = info
-    return info or nil
+    } or nil
+end
+
+-- A recipe's BUILTIN_SOURCES row, or nil: [1] skill, [2] how, [4] recipe item, [7] faction, [8] vendors, [9] quests
+function CS:LearnRow(recipeID)
+    return self.BUILTIN_SOURCES and self.BUILTIN_SOURCES[recipeID]
 end
 
 -- Counts other than the built-in ones, summed per creature, with the creatures each item dropped from; each source
@@ -1154,25 +1155,25 @@ end
 -- Built once: [profession] = { [npc] = { highest skill taught, row offset in a recipe's list, that list } }
 local teachers
 function CS:LikelyTrainers(recipeID)
-    local rec, info = self.recipes[recipeID], self:GetLearnInfo(recipeID)
-    if not (rec and rec.p and info and self.BUILTIN_TRAINED_BY and self.BUILTIN_TRAINED_BY[recipeID] == 1) then return nil end
+    local rec, row = self.recipes[recipeID], self:LearnRow(recipeID)
+    if not (rec and rec.p and row and self.BUILTIN_TRAINED_BY and self.BUILTIN_TRAINED_BY[recipeID] == 1) then return nil end
     if not teachers then
         teachers = {}
         for id, list in pairs(self.BUILTIN_TRAINERS or {}) do
-            local r, li = self.recipes[id], self:GetLearnInfo(id)
-            if r and r.p and li then
+            local r, lr = self.recipes[id], self:LearnRow(id)
+            if r and r.p and lr then
                 local byNpc = teachers[r.p] or {}
                 teachers[r.p] = byNpc
                 for i = 1, #list, 5 do
                     local t = byNpc[list[i]]
-                    if not t or li.skill > t[1] then byNpc[list[i]] = { li.skill, i, list } end
+                    if not t or lr[1] > t[1] then byNpc[list[i]] = { lr[1], i, list } end
                 end
             end
         end
     end
     -- ranks teach in bands (apprentice to 75, journeyman 150, expert 225, artisan 300): one seen teaching anything
     -- in the recipe's band teaches the whole band
-    local s = info.skill
+    local s = row[1]
     local floor = s <= 75 and 0 or s <= 150 and 76 or s <= 225 and 151 or 226
     local flat = {}
     for _, t in pairs(teachers[rec.p] or {}) do
@@ -1679,23 +1680,24 @@ end
 
 -- False for recipes only the opposite faction can learn; the factions can't trade with each other.
 function CS:IsObtainable(recipeID)
-    local info = self:GetLearnInfo(recipeID)
-    if not info then return true end
+    local row = self:LearnRow(recipeID)
+    if not row then return true end
+    local how, teach, vendors, quests = row[2], row[4], row[8], row[9]
     -- a recipe item seen on the auction house reaches either faction, whoever sells it
-    if info.teach > 0 and self.BUILTIN_AH and self.BUILTIN_AH[info.teach] then return true end
+    if teach > 0 and self.BUILTIN_AH and self.BUILTIN_AH[teach] then return true end
     local mine = self.PlayerFaction()
-    if not ForMe(info.side, mine) then return false end
+    if not ForMe(row[7], mine) then return false end
     -- vendors and quests are the only faction-bound ways to learn a recipe
-    if info.how:find("[tdwcal]") or info.how == "" then return true end
-    local seen = info.teach > 0 and self.BUILTIN_VENDORS and self.BUILTIN_VENDORS[info.teach]
+    if how:find("[tdwcal]") or how == "" then return true end
+    local seen = teach > 0 and self.BUILTIN_VENDORS and self.BUILTIN_VENDORS[teach]
     for i = 3, seen and #seen or 0, 6 do
         if ForMe(seen[i], mine) then return true end
     end
-    for i = 2, #info.vendors, 2 do
-        if ForMe(info.vendors[i], mine) then return true end
+    for i = 2, #vendors, 2 do
+        if ForMe(vendors[i], mine) then return true end
     end
-    for i = 2, #info.quests, 3 do
-        if ForMe(info.quests[i], mine) then return true end
+    for i = 2, #quests, 3 do
+        if ForMe(quests[i], mine) then return true end
     end
     return false
 end
@@ -1886,9 +1888,9 @@ CS.SOURCE_FILTERS = { { "t", "Trainer" }, { "v", "Vendor" }, { "d", "Drop" }, { 
 
 function CS:LearnSources(recipeID)
     if self.BUILTIN_CLASS and self.BUILTIN_CLASS[recipeID] then return "t" end
-    local info = self:GetLearnInfo(recipeID)
+    local row = self:LearnRow(recipeID)
     -- a recipe learned with another (Goblin Mortar) files under Trainer, where that one is learned
-    local how = info and info.how:gsub("l", "t") or ""
+    local how = row and row[2]:gsub("l", "t") or ""
     if not how:find("t") and self.BUILTIN_TRAINERS and self.BUILTIN_TRAINERS[recipeID] then how = how .. "t" end
     return how
 end
@@ -2016,10 +2018,10 @@ function CS:TrainerInstead(itemID)
     local taught = self.recipeItems[itemID]
     if not taught then return nil end
     for _, recipeID in ipairs(taught) do
-        local info = self:GetLearnInfo(recipeID)
+        local row = self:LearnRow(recipeID)
         -- the list alone is no proof: it guesses "trainer" for poisons, and Deadly Poison V's handbook is a raid drop
         local seen = self.BUILTIN_TRAINERS and self.BUILTIN_TRAINERS[recipeID] or Recorded(self)[recipeID]
-        if not (seen and info and info.how == "t") then return nil end
+        if not (seen and row and row[2] == "t") then return nil end
     end
     local have, alts = self:ItemCounts(itemID)
     if have > 0 or #alts > 0 or self.data.sources[itemID] or self.BUILTIN_AH and self.BUILTIN_AH[itemID]
@@ -2049,7 +2051,7 @@ function CS:SearchRecipesByName(text)
     text = text:lower()
     local hits = {}
     for recipeID, rec in pairs(self.recipes) do
-        local name = Lower("r" .. recipeID, rec.n)
+        local name = Lower(-recipeID, rec.n)
         local made = rec.o and Lower(rec.o, self:ItemName(rec.o, true))
         if ((name and name:find(text, 1, true)) or (made and made:find(text, 1, true))) and self:Shown(recipeID) then
             hits[#hits + 1] = recipeID
@@ -2063,8 +2065,8 @@ end
 
 -- The skill to learn a recipe and where it turns yellow, green and grey, as the profession window colours it
 function CS:SkillRange(recipeID)
-    local info = self:GetLearnInfo(recipeID)
-    local learn = info and info.skill or 0
+    local row = self:LearnRow(recipeID)
+    local learn = row and row[1] or 0
     local k = self.BUILTIN_SKILL and self.BUILTIN_SKILL[recipeID]
     if not k then return learn end
     return learn, k[1], math.floor((k[1] + k[2]) / 2), k[2]

@@ -446,15 +446,18 @@ local function Merge(a, b)
     return a
 end
 
--- Neither source changes during a session, and an item can drop from hundreds of creatures, so each item is looked up
--- once; callers copy what they change
-local cache, cachedWithQuestie = {}, nil
+-- Neither source changes during a session, and an item can drop from hundreds of creatures, so an item is looked up
+-- once; callers copy what they change. The 50 items with sources used last are kept, most recent last in order (250
+-- pages held 7 MB); an item without any stays known for good
+local SOURCES_KEPT = 50
+local cache, order, cachedWithQuestie = {}, {}, nil
 function CS:GetItemSources(itemID)
     if not itemID then return nil end
     -- QuestieDB showing up later (loaded on demand) starts the cache over
     local questie = self:HasQuestieDB()
     if questie ~= cachedWithQuestie then
         wipe(cache)
+        wipe(order)
         cachedWithQuestie = questie
     end
     local hit = cache[itemID]
@@ -462,6 +465,16 @@ function CS:GetItemSources(itemID)
         hit = Merge(BuiltinLookup(itemID), questie and Lookup(self, itemID) or nil)
         if hit and #hit.drops + #hit.vendors + #hit.objects + #hit.quests + #hit.containers == 0 then hit = nil end
         cache[itemID] = hit or false
+    end
+    if hit then
+        for i = #order, 1, -1 do
+            if order[i] == itemID then
+                table.remove(order, i)
+                break
+            end
+        end
+        order[#order + 1] = itemID
+        if #order > SOURCES_KEPT then cache[table.remove(order, 1)] = nil end
     end
     return hit or nil
 end
