@@ -220,6 +220,125 @@ function CS.HideChannel(name)
     end
 end
 
+-- Hidden channels are joined and left only when safe, as Drop Tables does it: not in combat or a messaging lockdown,
+-- where the game may block it. Instances are fine: a login in one still shares. A join never takes /1, nor, right
+-- after a loading screen, a number below one of the player's channels, which the game may still be joining: theirs
+-- would come back under another number. One join at a time, JOIN_GAP apart; a failed one waits longer each time
+local JOIN_GAP, JOIN_CHECK, JOIN_RETRY, JOIN_BACKOFF, SETTLE = 4, 3, 15, 600, 60
+local joins, leaves = {}, {}  -- joins: { name, joined = fn(id), wait, at = next try } in order; leaves: [name] = true
+local checking, lastJoin, loadedAt, joinTicker = nil, -JOIN_GAP, -math.huge, nil
+local JoinStep
+
+local loading = CreateFrame("Frame")
+loading:RegisterEvent("PLAYER_ENTERING_WORLD")
+loading:SetScript("OnEvent", function() loadedAt = GetTime() end)
+
+local function SafeForChannels()
+    return not InCombatLockdown() and not CS.MessagingBlocked()
+end
+
+-- Whether a join may take the lowest free number now
+local function NumberFree()
+    local list, used, highest = { GetChannelList() }, {}, 0
+    for i = 1, #list, 3 do
+        used[list[i]] = true
+        highest = math.max(highest, list[i])
+    end
+    if not used[1] then return false end
+    local lowest = 1
+    while used[lowest] do lowest = lowest + 1 end
+    return lowest > highest or GetTime() - loadedAt >= SETTLE
+end
+
+local function FindJoin(name)
+    for i, j in ipairs(joins) do
+        if j.name == name then return i, j end
+    end
+end
+
+local function Later(j)
+    j.at, j.wait = GetTime() + j.wait, math.min(j.wait * 2, JOIN_BACKOFF)
+end
+
+local function CheckJoin(j)
+    if checking ~= j then
+        -- given up while the join was on its way
+        if not FindJoin(j.name) and CS.ChannelNumber(j.name) then leaves[j.name] = true end
+        return JoinStep()
+    end
+    checking = nil
+    local id = CS.ChannelNumber(j.name)
+    if id == 1 then pcall(LeaveChannelByName, j.name) end
+    if id ~= 1 and id then
+        table.remove(joins, (FindJoin(j.name)))
+        j.joined(id)
+    else
+        Later(j)
+    end
+    JoinStep()
+end
+
+function JoinStep()
+    -- one we are in already, as after a /reload, needs no join
+    local done = {}
+    for i = #joins, 1, -1 do
+        local id = joins[i] ~= checking and CS.ChannelNumber(joins[i].name)
+        if id and id ~= 1 then done[#done + 1] = { table.remove(joins, i), id } end
+    end
+    if SafeForChannels() then
+        for name in pairs(leaves) do
+            pcall(LeaveChannelByName, name)
+            leaves[name] = nil
+        end
+        local now = GetTime()
+        if not checking and now - lastJoin >= JOIN_GAP then
+            for _, j in ipairs(joins) do
+                if now >= j.at then
+                    if NumberFree() then
+                        lastJoin, checking = now, j
+                        if pcall(JoinTemporaryChannel, j.name) then
+                            C_Timer.After(JOIN_CHECK, function() CheckJoin(j) end)
+                        else
+                            checking = nil
+                            Later(j)
+                        end
+                    end
+                    break
+                end
+            end
+        end
+    end
+    local work = joins[1] ~= nil or next(leaves) ~= nil
+    if work and not joinTicker then
+        joinTicker = C_Timer.NewTicker(JOIN_GAP, JoinStep)
+    elseif not work and joinTicker then
+        joinTicker:Cancel()
+        joinTicker = nil
+    end
+    for _, d in ipairs(done) do d[1].joined(d[2]) end
+end
+
+-- Joins a hidden channel once it is safe; joined(id) runs when the player is in it
+function CS.JoinHidden(name, joined)
+    leaves[name] = nil
+    local _, j = FindJoin(name)
+    if j then
+        j.joined = joined
+    else
+        joins[#joins + 1] = { name = name, joined = joined, wait = JOIN_RETRY, at = -math.huge }
+    end
+    JoinStep()
+end
+
+-- Leaves a hidden channel once it is safe, and gives up a join still waiting
+function CS.LeaveHidden(name)
+    local i = FindJoin(name)
+    if i then table.remove(joins, i) end
+    if checking and checking.name == name then checking = nil end
+    if CS.ChannelNumber(name) then leaves[name] = true end
+    JoinStep()
+end
+
 -- Forever writes some names "First Last"; a whisper the server refuses that way is tried as "First-Last"
 function CS.DashedName(name)
     return type(name) == "string" and name:find(" ") and (name:gsub(" ", "-")) or nil

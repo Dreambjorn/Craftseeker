@@ -14,11 +14,6 @@ local function NpcFromGUID(guid)
     return (kind == "Creature" or kind == "Vehicle") and tonumber(id) or nil
 end
 
-local JOIN_GAP = 4
-local function JoinHidden(name)
-    pcall(JoinTemporaryChannel, name)
-end
-
 -- Drop Tables -----------------------------------------------------------------
 -- Its users ask on a hidden channel about the mob they target ("Q|asker|npc|held") and whisper their counts back to
 -- whoever asked ("D|origin|records"); "C|asker|npc" calls further answers off. Group members also send "D|" to the
@@ -35,7 +30,7 @@ local DT_SOURCES = 12       -- installs kept per mob
 -- it, a new install only takes the place of one not heard from for DT_STALE, as with the other loot addon's players
 local DT_MAX, DT_STALE = 25000, 7 * 86400
 local DT_FIELDS = { M = 9, I = 7, L = 3, Z = 3, P = 4 }
-local dtChannel, dtName    -- the channel's number, and the name it was joined by
+local dtChannel, dtName    -- the channel's number once in it, and the name it was asked for by
 local dtLast = -DT_GAP
 local dtWaiting = {}        -- mobs waiting for the gap, newest last
 local dtAsked = {}          -- [npc] = { at, step, answers, origins = {}, calledOff }
@@ -355,7 +350,7 @@ local FD_PENDING, FD_TIMEOUT = 3, 60
 -- and FD_PLAYER in a list of one, ten times today's largest. Past FD_MAX, a new player only takes the place of one not
 -- heard from for FD_STALE: they would push each other out and be fetched over and over
 local FD_MAX, FD_PLAYER, FD_STALE = 500000, 35000, 7 * 86400
-local fdChannel
+local fdChannel, fdAsked   -- the channel's number once in it, and whether it was asked for
 CS.FD_REV_MAX = 10000000    -- a player's revision counts their records, thousands in weeks: more is made up
 local fdPending = {}        -- [origin] = { from, t, held = whether we held a copy of that player at any point since asking }
 local fdNothing = {}        -- [origin] = the revision up to which a player we hold no copy of had nothing to keep, this session
@@ -886,7 +881,8 @@ function Listener:Tick()
     end
 end
 
--- Joins or leaves the two hidden channels as the settings say: leaves at once, joins at most once a minute, as Share does
+-- Joins or leaves the two hidden channels as the settings say: leaves at once, joins at most once a minute, as Share
+-- does; CS.JoinHidden waits until either is safe
 local APPLY_GAP = 60
 local lastJoin = -APPLY_GAP
 function Listener:Apply()
@@ -894,15 +890,15 @@ function Listener:Apply()
         self:CancelTimer(self.pendingJoin)
         self.pendingJoin = nil
     end
-    if not DTEnabled() and dtChannel then
-        pcall(LeaveChannelByName, dtName)
-        dtChannel = nil
+    if not DTEnabled() and dtName then
+        CS.LeaveHidden(dtName)
+        dtChannel, dtName = nil, nil
     end
-    if not FDEnabled() and fdChannel then
-        pcall(LeaveChannelByName, FD_CHANNEL)
-        fdChannel = nil
+    if not FDEnabled() and fdAsked then
+        CS.LeaveHidden(FD_CHANNEL)
+        fdChannel, fdAsked = nil, false
     end
-    local joinDT, joinFD = DTEnabled() and not dtChannel, FDEnabled() and not fdChannel
+    local joinDT, joinFD = DTEnabled() and not dtName, FDEnabled() and not fdAsked
     if not joinDT and not joinFD then return end
     local wait = lastJoin + APPLY_GAP - GetTime()
     if wait > 0 then
@@ -914,23 +910,20 @@ function Listener:Apply()
         dtName = DTChannel()
         -- the plain one, joined by 1.4.0, lasts a /reload; Drop Tables itself leaves it when loaded
         if dtName ~= DT_OLD_CHANNEL and CS.ChannelNumber(DT_OLD_CHANNEL) and not C_AddOns.IsAddOnLoaded("DropTables") then
-            pcall(LeaveChannelByName, DT_OLD_CHANNEL)
+            CS.LeaveHidden(DT_OLD_CHANNEL)
         end
-        JoinHidden(dtName)
+        local name = dtName
+        CS.JoinHidden(name, function(id)
+            dtChannel = id
+            CS.HideChannel(name)
+        end)
     end
-    -- joins a few seconds apart: back-to-back joins draw the server's "doing that too fast"
-    if joinFD then C_Timer.After(JOIN_GAP, function() JoinHidden(FD_CHANNEL) end) end
-    self:ScheduleTimer("ChannelsJoined", JOIN_GAP + 3)
-end
-
-function Listener:ChannelsJoined()
-    if DTEnabled() then
-        dtChannel = CS.ChannelNumber(dtName)
-        if dtChannel then CS.HideChannel(dtName) end
-    end
-    if FDEnabled() then
-        fdChannel = CS.ChannelNumber(FD_CHANNEL)
-        if fdChannel then CS.HideChannel(FD_CHANNEL) end
+    if joinFD then
+        fdAsked = true
+        CS.JoinHidden(FD_CHANNEL, function(id)
+            fdChannel = id
+            CS.HideChannel(FD_CHANNEL)
+        end)
     end
 end
 

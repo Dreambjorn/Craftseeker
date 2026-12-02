@@ -2041,8 +2041,7 @@ end
 -- The hidden channel reaches Craftseeker users who share no guild, group or friends list
 function Share:JoinChannel()
     if not Enabled() or channelId or channelOk == false then return end
-    pcall(JoinTemporaryChannel, CHANNEL)
-    self:ScheduleTimer("ChannelJoined", 3)
+    CS.JoinHidden(CHANNEL, function() self:ChannelJoined() end)
 end
 
 function Share:ChannelJoined()
@@ -2062,7 +2061,7 @@ function Share:ChannelChecked(token)
     if token ~= pingToken or channelOk or not channelId then return end
     CS:Debug("sharing channel %s carries no addon messages; left until the next login", CHANNEL)
     channelOk, channelId = false, nil
-    pcall(LeaveChannelByName, CHANNEL)
+    CS.LeaveHidden(CHANNEL)
 end
 
 -- The settings checkbox and /cs share: leave at once; join and announce at most once a minute, so flipping the switch
@@ -2085,7 +2084,7 @@ function Share:Apply()
         self:Hello()
     else
         -- turned off and on again, the channel gets another try
-        if channelId then pcall(LeaveChannelByName, CHANNEL) end
+        CS.LeaveHidden(CHANNEL)
         channelId, channelOk = nil, nil
     end
 end
