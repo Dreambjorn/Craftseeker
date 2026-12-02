@@ -45,9 +45,13 @@ Drop rates improve as you play. Every loot, gathered node, disenchant and catch 
 
 <img alt="Zones a fish is caught in" src="https://raw.githubusercontent.com/Dreambjorn/Craftseeker/main/.github/images/fishing-zones.webp" />
 
+<img alt="What a piece of gear disenchants into, with each material's chance" src="https://raw.githubusercontent.com/Dreambjorn/Craftseeker/main/.github/images/disenchants-into.webp" />
+
 ---
 
 Vendor and trainer prices say which reputation they need, where that's known. Hover a row to see every recorded price.
+
+<img alt="Vendors with their prices and the reputation each needs" src="https://raw.githubusercontent.com/Dreambjorn/Craftseeker/main/.github/images/reputation-prices.webp" />
 
 ---
 
