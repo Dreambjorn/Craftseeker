@@ -132,8 +132,50 @@ local function BagItemNamed(name)
 end
 
 local disenchanting -- { id, at }: the item a Disenchant cast was sent at
+local DISENCHANT = 13262 -- the only Disenchant in SpellName, build 71139
+
+-- Pick Pocket opens a loot window like a corpse's, with the living creature as its source. What is left in the pocket can
+-- turn up on the corpse, before its own loot or with it, so the corpse counts only once its pocket was seen emptied
+local PICK_POCKET = 921
+local PICK_WINDOW = 2       -- seconds from the cast being sent to its loot window
+local PICK_UNITS = { "target", "mouseover", "softenemy" }
+local pick                  -- { at, guid = who was marked for it } of the last Pick Pocket sent, until its loot window
+local pockets = {}          -- [creature GUID] = { at, open = something may be left in its pocket }
+local pocket                -- { guid, slots = those not taken yet } of the pocket whose window is open
+
+-- The cast names who it was sent at. Of two with that name this may be the wrong one, until its window shows
+local function PickSent(target)
+    pick = { at = GetTime() }
+    local known = target and not CS.IsSecret(target) and target
+    for _, unit in ipairs(PICK_UNITS) do
+        local guid, name, dead = UnitGUID(unit), UnitName(unit), UnitIsDead(unit)
+        if NpcOf(guid) and not CS.IsSecret(dead) and not dead and (not known or not CS.IsSecret(name) and name == known) then
+            -- another try at one already emptied gives nothing
+            if not pockets[guid] then
+                pockets[guid], pick.guid = { at = pick.at, open = true }, guid
+            end
+            return
+        end
+    end
+end
+
+-- The creature whose pocket this loot window shows, or nil for a corpse or anything else. A unit we can see tells by
+-- being alive; one we can't, by the cast
+local function PocketShown()
+    for slot = 1, GetNumLootItems() do
+        local source = GetLootSourceInfo(slot)
+        if NpcOf(source) then
+            for _, unit in ipairs(PICK_UNITS) do
+                local guid, dead = UnitGUID(unit), UnitIsDead(unit)
+                if not CS.IsSecret(guid) and not CS.IsSecret(dead) and guid == source then return not dead and source or nil end
+            end
+            return pick and GetTime() - pick.at < PICK_WINDOW and source or nil
+        end
+    end
+end
 
 function Recorder:UNIT_SPELLCAST_SENT(_, unit, target, _, spellID)
+    if not CS.IsSecret(unit) and not CS.IsSecret(spellID) and unit == "player" and spellID == PICK_POCKET then PickSent(target) end
     -- the whole payload can be secret, and comparing a secret value errors
     if CS.IsSecret(unit) or CS.IsSecret(target) or CS.IsSecret(spellID) or unit ~= "player" then return end
     lastCast = target and target ~= "" and { target = target, t = GetTime() } or nil
@@ -302,6 +344,21 @@ function Recorder:LOOT_READY()
     for key, at in pairs(looted) do
         if now - at > LOOTED_TTL then looted[key] = nil end
     end
+    for guid, p in pairs(pockets) do
+        if now - p.at > LOOTED_TTL then pockets[guid] = nil end
+    end
+    local picked = PocketShown()
+    if picked then
+        if pick and pick.guid then pockets[pick.guid] = nil end
+        pick, pockets[picked], pocket = nil, { at = now, open = true }, { guid = picked, slots = {} }
+        for slot = 1, GetNumLootItems() do
+            pocket.slots[slot] = true
+            local link = GetLootSlotLink(slot)
+            local itemID = link and CS.ItemIDFromText(link)
+            if itemID and CS:IsCountedItem(itemID) then CS:ProveItem(itemID) end
+        end
+        return
+    end
     local fishing = IsFishingLoot()
     local gathering = lastGather and now - lastGather.at < GATHER_WINDOW and lastGather.prof or nil
     lastGather = nil
@@ -352,7 +409,7 @@ function Recorder:LOOT_READY()
                         placed[guid] = true
                         RecordObject(guid)
                     end
-                elseif not looted["d" .. guid] then
+                elseif not looted["d" .. guid] and not (pockets[guid] and pockets[guid].open) then
                     CountCorpse(opened, guid, counted)
                 end
             end
@@ -493,6 +550,8 @@ end
 
 function Recorder:LOOT_CLOSED()
     lootCounted = false
+    if pocket and not next(pocket.slots) then pockets[pocket.guid].open = false end
+    pocket = nil
 end
 
 function Recorder:OnEnable()
@@ -506,5 +565,6 @@ function Recorder:OnEnable()
     self:RegisterEvent("QUEST_DETAIL", "QuestRewards")
     self:RegisterEvent("QUEST_COMPLETE", "QuestRewards")
     self:RegisterEvent("LOOT_READY")
+    self:RegisterEvent("LOOT_SLOT_CLEARED")
     self:RegisterEvent("LOOT_CLOSED")
 end
