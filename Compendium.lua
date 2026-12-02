@@ -249,14 +249,16 @@ function CS:CompendiumStale()
 end
 
 -- The index: { byZone = { [zone] = { [itemID] = { [way] = true } } }, zones = { sorted }, ways = { [itemID] = ... },
--- lookup = { [lower-case zone] = zone }, allWays = { [itemID] = { [way] = true } } },
--- or nil and the share done (0 to 1) while it is still being built a little each frame; done() runs once it is ready
+-- lookup = { [ZoneKey(zone)] = zone }, allWays = { [itemID] = { [way] = true } } },
+-- and the share done (0 to 1) while one is built a little each frame. Until the new one is ready the old one serves, nil
+-- the first time; done() runs once it is
 function CS:ReagentIndex(done)
-    if index and not (stale and GetTime() - builtAt > REBUILD_AFTER) then return index end
     if building then
         building.done = done or building.done
-        return nil, building.at / math.max(#building.items, 1)
+        return index, building.at / math.max(#building.items, 1)
     end
+    if index and not (stale and GetTime() - builtAt > REBUILD_AFTER) then return index end
+    stale = false -- counts that arrive from here on may miss the new index and ask for another
     local items = {}
     for itemID in pairs(self.usedIn) do
         if self:GetUses(itemID) then items[#items + 1] = itemID end
@@ -304,11 +306,10 @@ function CS:ReagentIndex(done)
             end
         end
         table.sort(zones)
-        index, builtAt, stale = { byZone = byZone, zones = zones, ways = job.ways, lookup = lookup, allWays = allWays },
-            GetTime(), false
+        index, builtAt = { byZone = byZone, zones = zones, ways = job.ways, lookup = lookup, allWays = allWays }, GetTime()
         building = nil
         if job.done then job.done() end
         if CS.OnIndexProgress then CS.OnIndexProgress() end
     end))
-    return nil, 0
+    return index, 0
 end

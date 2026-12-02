@@ -134,29 +134,47 @@ function CS:ProveItem(itemID)
     for _, recipeID in ipairs(self.recipeItems[itemID] or {}) do self:Prove(recipeID) end
 end
 
--- Recipes other Craftseeker users proved, counted by sender so one player's made-up installs unhide nothing
-local sharedProof, sharedProofFor
-function CS:SharedProof(recipeID)
+-- Recipes other Craftseeker users proved, counted by sender so one player's made-up installs unhide nothing.
+-- proofVersion moves only when that list does: few arrivals prove anything new, and visibility is costly to redo
+local sharedProof, sharedProofFor, proofVersion = nil, nil, 0
+
+local function SameSet(a, b)
+    if not a then return false end
+    for k in pairs(a) do if not b[k] then return false end end
+    for k in pairs(b) do if not a[k] then return false end end
+    return true
+end
+
+local function ReadSharedProof(self)
     local version = self.sourceVersion and self.sourceVersion.shared or 0
-    if sharedProofFor ~= version or not sharedProof then
-        sharedProofFor, sharedProof = version, {}
-        local senders = {}
-        for install, peer in pairs(self.data.shared) do
-            local who = peer.from or install
-            for id in pairs(peer.proven or {}) do
-                senders[id] = senders[id] or {}
-                senders[id][who] = true
-                if next(senders[id], next(senders[id])) then sharedProof[id] = true end
-            end
+    if sharedProofFor == version and sharedProof then return end
+    local was, senders = sharedProof, {}
+    sharedProofFor, sharedProof = version, {}
+    for install, peer in pairs(self:Copies()) do
+        local who = peer.from or install
+        for id in pairs(peer.proven or {}) do
+            senders[id] = senders[id] or {}
+            senders[id][who] = true
+            if next(senders[id], next(senders[id])) then sharedProof[id] = true end
         end
     end
+    if not SameSet(was, sharedProof) then proofVersion = proofVersion + 1 end
+end
+
+function CS:SharedProof(recipeID)
+    ReadSharedProof(self)
     return sharedProof[recipeID] == true
+end
+
+function CS:ProofVersion()
+    ReadSharedProof(self)
+    return proofVersion
 end
 
 -- Kept until a recipe, proof or known list changes: the start page redraws on every bag change
 local recipeCount, countVis, countShared
 function CS:CountRecipes()
-    local vis, shared = self.visVersion or 0, self.sourceVersion and self.sourceVersion.shared or 0
+    local vis, shared = self.visVersion or 0, self:ProofVersion()
     if recipeCount and countVis == vis and countShared == shared then return recipeCount end
     local n = 0
     for id in pairs(self.recipes) do
@@ -1819,7 +1837,7 @@ local shownCache = {}
 -- True when the kept visibility answers still hold: ours and the shared proofs' versions are unchanged. Two numbers,
 -- not a string, so the check makes no garbage on every call
 local function StillVisible(self, cache)
-    local vis, shared = self.visVersion or 0, self.sourceVersion and self.sourceVersion.shared or 0
+    local vis, shared = self.visVersion or 0, self:ProofVersion()
     if cache.vis == vis and cache.shared == shared then return true end
     cache.vis, cache.shared = vis, shared
     return false
@@ -2057,8 +2075,8 @@ function CS:SearchRecipesByName(text)
             hits[#hits + 1] = recipeID
         end
     end
-    -- sorted, not kept: the cache is keyed by list, and this one is new every search
-    return Sorted(self, hits) or {}
+    -- unsorted: the list sorts its sections itself
+    return hits
 end
 
 -- Skill ---------------------------------------------------------------------

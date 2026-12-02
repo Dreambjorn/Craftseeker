@@ -1298,13 +1298,9 @@ local function AddDrops(itemID, qs, heading, key)
     local here = GetRealZoneText()
     -- a light entry's main zone stands in for its places until a row shows it
     local function ZoneOf(e) return e.zones and e.zones[1] or e.main end
-    table.sort(list, function(a, b)
-        if (a.chance or -1) ~= (b.chance or -1) then return (a.chance or -1) > (b.chance or -1) end
-        local ah, bh = ZoneOf(a) == here, ZoneOf(b) == here
-        if ah ~= bh then return ah end
-        return a.name < b.name
-    end)
+    local all = list
     local function Complete(e)
+        local zone, name = ZoneOf(e), e.name
         if e.source then
             CS:FillDropper(e.source)
             e.zones, e.pin, e.level, e.rank, e.source = e.source.zones, e.source.pin, e.source.level, e.source.rank, nil
@@ -1319,20 +1315,36 @@ local function AddDrops(itemID, qs, heading, key)
             e.seen = seen
             FillSeen(e, e.npc)
         end
+        if e.name == "NPC " .. e.npc then e.name = CS:SeenNpcName(e.npc) or e.name end
+        if ZoneOf(e) ~= zone or e.name ~= name then all.sortedIn = nil end
     end
     local columns = { { function(e) return Lower(e.name) end }, { function(e) return (CS.LevelRange(e.level)) end },
         { function(e) return Lower(e.zones[1]) end }, { function(e) return CS.RateFloor(e.chance and e.chance / 100, e.sample) end, true },
         { function(e) return e.chance and e.kills end, true }, default = 4 }
     -- rows past the table's fold aren't built: a reagent can drop from hundreds of creatures, redrawn on every loot;
     -- the switches and a level or zone sort need every row's level and places, so only then are all completed
-    local sortBy = SortChoice(key, columns)
-    if sourceFilter or sortBy then
-        if sourceFilter or sortBy == 2 or sortBy == 3 then
-            for _, e in ipairs(list) do Complete(e) end
+    local sortBy, descending = SortChoice(key, columns)
+    -- the order is kept until the zone, the sort or a shown row's name or zone changes: Aquamarine's 1,700 creatures
+    -- took 3.7 ms a redraw. Not with the switches or a level or zone sort, which fill in every row first
+    local order = not sourceFilter and sortBy ~= 2 and sortBy ~= 3
+        and (here .. "|" .. tostring(sortBy) .. tostring(descending))
+    if not order or all.sortedIn ~= order then
+        table.sort(list, function(a, b)
+            if (a.chance or -1) ~= (b.chance or -1) then return (a.chance or -1) > (b.chance or -1) end
+            local ah, bh = ZoneOf(a) == here, ZoneOf(b) == here
+            if ah ~= bh then return ah end
+            if a.name ~= b.name then return a.name < b.name end
+            return a.npc < b.npc
+        end)
+        if sourceFilter or sortBy then
+            if sourceFilter or sortBy == 2 or sortBy == 3 then
+                for _, e in ipairs(list) do Complete(e) end
+            end
+            list = Keep(list, function(e) return Passes(e.zones, e.level) end)
+            if #list == 0 then return false end
+            ApplySort(list, key, columns)
         end
-        list = Keep(list, function(e) return Passes(e.zones, e.level) end)
-        if #list == 0 then return false end
-        ApplySort(list, key, columns)
+        all.sortedIn = order or nil
     end
     AddHeading((heading or "Recipe dropped by %d creature%s"):format(#list, #list == 1 and "" or "s"), "attack")
     local rows = {}
@@ -2305,27 +2317,26 @@ local function Build()
         if compendium then return NarrowCompendium(self:GetText()) end
         Browser:Show(self:GetText())
     end)
-    -- live search; a short delay keeps each keystroke from rebuilding the list
-    local pending
+    -- live search; a short delay keeps each keystroke from rebuilding the list. Text we set is never a search, and
+    -- nothing promises its event comes before SetText returns, so only userInput tells them apart
     searchBox:HookScript("OnTextChanged", function(self, userInput)
-        -- the clear button empties the box without user input: back to the start page and your reagents
-        if not userInput then
-            -- the clear button in the compendium widens its list again; a tab switch fills the box itself
-            -- the query, not the list: a tab switch sets the box before the list is drawn
-            if (currentQuery or ""):match("^reagents:") then
-                if self:GetText() == "" and cmpSearch ~= "" and compendium then NarrowCompendium("") end
-            elseif self:GetText() == "" and currentQuery ~= "" then
-                Browser:Show("", true)
-            end
-            return
-        end
-        if pending then pending:Cancel() end
-        pending = C_Timer.NewTimer(0.3, function()
-            pending = nil
+        if not userInput then return end
+        Browser:StopTyping()
+        Browser.typing = C_Timer.NewTimer(0.3, function()
+            Browser.typing = nil
             local text = strtrim(self:GetText())
             if compendium then return NarrowCompendium(text) end
             if text == "" or #text >= 2 then Browser:Show(text, true) end
         end)
+    end)
+    -- the clear button, once its own click emptied the box: back to the start page, or to the whole compendium
+    searchBox.clearButton:HookScript("OnClick", function()
+        Browser:StopTyping()
+        if (currentQuery or ""):match("^reagents:") then
+            if cmpSearch ~= "" then NarrowCompendium("") end
+        elseif currentQuery ~= "" then
+            Browser:Show("", true)
+        end
     end)
     Browser.searchBox = searchBox
 
@@ -2403,11 +2414,15 @@ local function RecipeSection(list, title, ids)
 end
 
 -- Each of this character's professions on the start page, folded: what it knows, then what it can still learn, by
--- the skill each needs, so the red ones are what it will be able to make
-local SKILL_FIRST = function(a, b)
-    local sa, sb = CS:SkillRange(a) or 0, CS:SkillRange(b) or 0
-    if sa ~= sb then return sa < sb end
-    return (CS.recipes[a].n or "") < (CS.recipes[b].n or "")
+-- the skill each needs, so the red ones are what it will be able to make. Read once a recipe, not once a comparison:
+-- every bag change redraws the start page
+local function SkillFirst(ids)
+    local skill = {}
+    for _, id in ipairs(ids) do skill[id] = CS:SkillRange(id) or 0 end
+    table.sort(ids, function(a, b)
+        if skill[a] ~= skill[b] then return skill[a] < skill[b] end
+        return (CS.recipes[a].n or "") < (CS.recipes[b].n or "")
+    end)
 end
 local function MyProfessionSections(list)
     local skills = CS.data.skills[CS.CharKey()] or {}
@@ -2426,7 +2441,7 @@ local function MyProfessionSections(list)
         if not IsCollapsed(key) then
             for _, part in ipairs({ { "Known", t.known }, { "To learn", t.learn } }) do
                 if #part[2] > 0 then
-                    table.sort(part[2], SKILL_FIRST)
+                    SkillFirst(part[2])
                     local sub = key .. ":" .. part[1]
                     list[#list + 1] = { divider = true, key = sub, text = part[1] .. "  " .. GREY .. #part[2] .. "|r" }
                     for _, id in ipairs(collapsed[sub] and {} or part[2]) do
@@ -2517,8 +2532,13 @@ local function WelcomeView()
 end
 
 -- The zones the compendium can show: everywhere, where you are, then each zone a reagent comes from
+function Browser.IndexReady()
+    Browser:CompendiumChanged()
+    if f and f:IsShown() and currentQuery:match("^reagents:") then Render(true) end
+end
+
 function ZoneMenuItems(_, root)
-    local index, done = CS:ReagentIndex()
+    local index, done = CS:ReagentIndex(Browser.IndexReady)
     root:SetScrollMode(400)
     root:CreateButton("All zones", function() Browser:Show("reagents:") end)
     local here = GetRealZoneText()
@@ -2607,7 +2627,7 @@ end
 local function CompendiumRows(zone, index)
     local key = (zone or "") .. "|" .. cmpVersion .. "|" .. (index and "i" or "")
     -- recipes shown, proofs shared and skill ranks change the rows too; a skill scan replaces the ranks table
-    local vis, shared = CS.visVersion or 0, CS.sourceVersion and CS.sourceVersion.shared or 0
+    local vis, shared = CS.visVersion or 0, CS:ProofVersion()
     local ranks = CS.data.skills[CS.CharKey()]
     local c = cmpCache
     if c and c.key == key and c.index == index and c.vis == vis and c.shared == shared and c.ranks == ranks then
@@ -2695,20 +2715,19 @@ local function CompendiumView(zone)
     -- a redraw or Back keeps the picked reagent on the right; a new visit starts without one
     if not (renderKeep or restoring) then cmpItem = nil end
     if cmpItem then currentItem, itemPage = cmpItem, true end
-    -- the player is looking at it: the index may take a bigger share of each frame
-    CS.indexHurry = true
     if zone == "here" then zone = GetRealZoneText() end
     if zone == "" then zone = nil end
-    local index, done = CS:ReagentIndex(function()
-        Browser:CompendiumChanged()
-        if f and f:IsShown() and currentQuery:match("^reagents:") then Render(true) end
-    end)
+    local index, done = CS:ReagentIndex(Browser.IndexReady)
+    -- the player waits for the first index, which may take a bigger share of each frame; a later one isn't waited for
+    CS.indexHurry = index == nil
     -- one zone under several spellings ("Atal'Hakkar", "Atal'hakkar") is shown under the one the index keeps
     if zone and index then zone = index.lookup[CS.ZoneKey(zone)] or zone end
     SetHeading("Interface\\Icons\\INV_Misc_Book_09", "Reagent compendium",
         zone and ("Reagents from %s"):format(zone) or "Every reagent your recipes use")
     local list = { { zoneMenu = true, zoneText = zone or "All zones" }, { spacer = true } }
-    if zone and not index then
+    -- the filters on how to get a reagent need the index too: without it they'd let everything through
+    local cf = CompendiumFilters()
+    if not index and (zone or cf.gather or next(HiddenWays(cf))) then
         list[3] = { left = GREY .. ("Finding where each reagent comes from... %d%%|r"):format(done * 100) }
         return list
     end
@@ -2840,7 +2859,9 @@ function ProfessionSections(ids, reagentID, pickNone)
             end
             if makeable[a] ~= makeable[b] then return makeable[a] end
             if order[a] ~= order[b] then return order[a] < order[b] end
-            return (CS.recipes[a].n or "") < (CS.recipes[b].n or "")
+            local na, nb = CS.recipes[a].n or "", CS.recipes[b].n or ""
+            if na ~= nb then return na < nb end
+            return a < b -- recipes of one name keep one order, whatever order they came in
         end)
         list[#list + 1] = { header = true, key = p, text = p .. "  " .. GREY .. #section .. "|r" }
         local perCat = {}
@@ -2855,7 +2876,10 @@ function ProfessionSections(ids, reagentID, pickNone)
                     shownCat = cat
                     list[#list + 1] = { divider = true, key = catKey, text = cat .. "  " .. GREY .. perCat[cat] .. "|r" }
                 end
-                if cats < 2 or not collapsed[catKey] then list[#list + 1] = RecipeRow(recipeID, reagentID) end
+                -- Trim builds the row if it shows it: most of a long section stays behind "Show all"
+                if cats < 2 or not collapsed[catKey] then
+                    list[#list + 1] = { unbuilt = true, recipeID = recipeID, reagentID = reagentID }
+                end
             end
         end
         if not collapsed[p] then list[#list + 1] = { spacer = true } end
@@ -2974,7 +2998,7 @@ local function Trim(list)
         else
             n = n + 1
             if n <= LIST_ROWS or listedAll[key] or (e.recipeID and e.recipeID == selectedRecipe) then
-                out[#out + 1] = e
+                out[#out + 1] = e.unbuilt and RecipeRow(e.recipeID, e.reagentID) or e
             else
                 held = held + 1
             end
@@ -3075,8 +3099,15 @@ local function Remember(query, typed, cmp)
     h.at = #h
 end
 
+-- A search still waiting on the last keystroke would read whatever the box holds by then
+function Browser:StopTyping()
+    if self.typing then self.typing:Cancel() end
+    self.typing = nil
+end
+
 -- show the item's name rather than item:123 or a raw link
 local function SearchText(query)
+    Browser:StopTyping()
     if query:match("^reagents:") then return searchBox:SetText(cmpSearch) end
     local itemID = CS.ItemIDFromText(query) or tonumber(query:match("^made:(%d+)$"))
     -- gear no recipe uses or makes isn't found by its name, so the box stays empty
@@ -3119,7 +3150,7 @@ function Browser:Show(query, fromTyping, spot)
         end)
         -- every opening starts with the sections folded again, unless it reopens the window as it was left
         f:HookScript("OnShow", function() if not Browser.reopening then wipe(collapsed) end end)
-        CS:ReagentIndex()
+        CS:ReagentIndex(Browser.IndexReady)
     end
     f:Show()
     -- remembered first: the page being left is saved with its own query
