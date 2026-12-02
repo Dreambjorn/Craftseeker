@@ -31,8 +31,13 @@ local function Bump(tbl, key)
     tbl[key] = (tbl[key] or 0) + 1
 end
 
+-- The zone we are in, or nil when the game names none. Right after a loading screen it may still name the last one: two
+-- innkeepers were once saved where their visitors had used their hearthstones
+local ARRIVING = 5
+local arrivedAt = -ARRIVING
 local function Zone()
-    return GetRealZoneText() or "?"
+    local zone = GetRealZoneText()
+    return GetTime() - arrivedAt >= ARRIVING and zone ~= "" and zone or nil
 end
 
 local function IsNPCGUID(guid)
@@ -73,8 +78,10 @@ local function Learn(npc, name, level, near, unit)
         if not e.hi or level > e.hi then e.hi, news = level, true end
     end
     local zone = Zone()
-    if not e.z[zone] then news = true end
-    if near or not e.z[zone] then e.z[zone] = (e.z[zone] or 0) + 1 end
+    if zone and (near or not e.z[zone]) then
+        news = news or not e.z[zone]
+        e.z[zone] = (e.z[zone] or 0) + 1
+    end
     if near and not e.p then
         e.p = PlayerPin()
         news = news or e.p ~= nil
@@ -198,7 +205,7 @@ end
 function Recorder:MERCHANT_SHOW()
     local vendor = UnitName("npc")
     if not vendor or CS.IsSecret(vendor) then return end
-    local key = vendor .. " (" .. Zone() .. ")"
+    local key = vendor .. " (" .. (Zone() or "?") .. ")"
     local npc = NpcOf(UnitGUID("npc"))
     local changed, sells = false, false
     -- the game shows prices after our discounts, so each is kept with what they depend on
@@ -256,13 +263,13 @@ local function RecordSource(itemID, guid, gathering)
         local name = guidNames[guid] or CS:NpcName(tonumber(npcID)) or CS:SeenNpcName(tonumber(npcID))
             or ("NPC #" .. (npcID or "?"))
         if gathering then
-            Bump(Bucket(itemID, "gather"), gathering .. " " .. name .. " (" .. Zone() .. ")")
+            Bump(Bucket(itemID, "gather"), gathering .. " " .. name .. " (" .. (Zone() or "?") .. ")")
         else
-            Bump(Bucket(itemID, "loot"), name .. " (" .. Zone() .. ")")
+            Bump(Bucket(itemID, "loot"), name .. " (" .. (Zone() or "?") .. ")")
         end
     elseif kind == "GameObject" then
         local how = lastCast and GetTime() - lastCast.t < 8 and lastCast.target or "Node/object"
-        Bump(Bucket(itemID, "gather"), how .. " (" .. Zone() .. ")")
+        Bump(Bucket(itemID, "gather"), how .. " (" .. (Zone() or "?") .. ")")
     elseif kind == "Item" then
         local id = ContainerID(guid)
         Bump(Bucket(itemID, "container"), id and CS:ItemName(id) or "Container")
@@ -345,6 +352,8 @@ local function RecordObject(guid)
         CS.data.objectPins[id] = PlayerPin()
         if CS.data.objectPins[id] then CS.data.countsStamp = time() end
     end
+    local zone = Zone()
+    if not zone then return end
     local zones = CS.data.objects[id] or {}
     CS.data.objects[id] = zones
     if not zones[Zone()] then CS.data.countsStamp = time() end
@@ -433,8 +442,9 @@ function Recorder:LOOT_READY()
             end
             if counted and CS.usedIn[counted] then
                 if fishing then
-                    if i == 1 then
-                        Bump(Bucket(counted, "fish"), Zone())
+                    local zone = i == 1 and Zone()
+                    if zone then
+                        Bump(Bucket(counted, "fish"), zone)
                         fished = true
                     end
                 else

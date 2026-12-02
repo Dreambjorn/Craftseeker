@@ -3296,6 +3296,16 @@ function Browser:CountsChanged()
     if f and f:IsShown() then ShowDetail(true) end
 end
 
+-- A new zone: the compendium may show the one we are in, or an item's page only what is here
+function Browser:ZoneChanged()
+    if not (f and f:IsShown()) then return end
+    if currentQuery == "reagents:here" then
+        Render(true)
+    elseif CS.data.settings.zoneOnly then
+        ShowDetail(true)
+    end
+end
+
 -- Reagent counts changed ({ [itemID] = true }, nil for everything): the list when a recipe it holds uses one, since it
 -- sorts craftable recipes first and the materials filter reads the bags; else the pane when its recipe does
 function Browser:BagsChanged(_, changed)
@@ -3370,6 +3380,7 @@ function Browser:OnEnable()
     self:RegisterMessage("CRAFTSEEKER_GEAR", "GearChanged")
     self:RegisterBucketMessage("CRAFTSEEKER_FILTER", 0.2, "FilterChanged")
     self:RegisterEvent("TRACKED_RECIPE_UPDATE", "ItemsChanged")
+    self:RegisterEvent("ZONE_CHANGED_NEW_AREA", "ZoneChanged")
     -- loot and shared counts come in bursts; one redraw every few seconds at most
     self:RegisterBucketMessage("CRAFTSEEKER_COUNTS", 3, "CountsChanged")
     -- our requests answer with ITEM_DATA_LOAD_RESULT (Blizzard's ItemEventListener waits on it); other lookups with this
