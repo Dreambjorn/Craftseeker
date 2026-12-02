@@ -8,6 +8,7 @@ local CHUNK = 200          -- addon messages carry 255 bytes; the rest is the he
 local HELLO_EVERY = 900    -- announce our counts this often
 local MAX_OPENED = 300     -- one install never outweighs everyone else
 local MAX_PROVEN = 1000    -- proven recipes one install sends or we keep
+local MAX_MISSES = 1000    -- sources one install tried and found nothing counted in, sent or kept
 local MAX_FRIENDS = 10
 local CHANNEL = "CraftseekerShare"
 local REPLIES = 6          -- data replies per REPLY_WINDOW seconds, however many ask
@@ -234,6 +235,7 @@ function Share.Parse(text)
     local counts, prices, objects, objectPins, npcs, gather, quests = {}, {}, {}, {}, {}, { k = {}, g = {}, c = {}, e = {} }, {}
     local proven, nProven, fish, locale, trainers = {}, 0, {}, nil, {}
     local standings, taught, trainerPrices = {}, {}, {}
+    local misses, nMisses, areas, costs = {}, 0, {}, {}
     for entry in text:gmatch("[^;]+") do
         local fields = { strsplit(",", entry) }
         locale = locale or fields[1]:match("^l(%a%a%a%a)$")
@@ -257,6 +259,17 @@ function Share.Parse(text)
                 if item and n and n <= times then e.i[item] = math.floor(n * scale + 0.5) end
             end
             gather[gkind][gid] = e
+        end
+        local missed = fields[1]:match("^z([kgce])$")
+        if missed and (missed ~= "k" or GATHER_PROFS[fields[2]]) then
+            for i = 3, #fields do
+                local id, n = fields[i]:match("^(%d+):(%d+)$")
+                id, n = tonumber(id), tonumber(n)
+                if id and id > 0 and id < 2 ^ 31 and n > 0 and n <= MAX_TIMES and nMisses < MAX_MISSES then
+                    local key = missed .. id .. (missed == "k" and ":" .. fields[2] or "")
+                    if not misses[key] then misses[key], nMisses = n, nMisses + 1 end
+                end
+            end
         end
         local object = tonumber(fields[1]:match("^o(%d+)$"))
         if object then
@@ -348,7 +361,8 @@ function Share.Parse(text)
             trainerPrices[npc][id][e[3]] = e[4]
         end
     end
-    return counts, prices, objects, objectPins, npcs, gather, quests, proven, fish, locale, trainers, trainerPrices
+    return counts, prices, objects, objectPins, npcs, gather, quests, proven, fish, locale, trainers, trainerPrices,
+        next(misses) and misses or nil, next(areas) and areas or nil, next(costs) and costs or nil
 end
 
 -- Names and zone names in another language than ours, or an unknown one, are dropped: counts stay, and rows fall back

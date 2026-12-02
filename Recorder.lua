@@ -286,6 +286,11 @@ function Recorder:UNIT_SPELLCAST_SUCCEEDED(_, unit, _, spellID)
     if prof then lastGather = { prof = prof, at = GetTime() } end
 end
 
+-- A corpse we stood at, when its creature's details are kept
+local function Met(npc, guid)
+    if CS:IsSourceNpc(npc) then Learn(npc, guidNames[guid], nil, true) end
+end
+
 -- Own drop counts feed CS:GetDropRates: each corpse counts once as opened, and reagents and recipe items count per
 -- corpse they came from
 local function CountCorpse(opened, guid, itemID)
@@ -300,7 +305,6 @@ local function CountCorpse(opened, guid, itemID)
         opened[guid] = true
         c.opened = (c.opened or 0) + 1
         c.name = c.name or guidNames[guid]
-        if CS:IsSourceNpc(npc) then Learn(npc, guidNames[guid], nil, true) end
     end
     if itemID then
         c.items = c.items or {}
@@ -438,10 +442,16 @@ function Recorder:LOOT_READY()
                 Gather("g", id, gathering or "Chest", node, items)
             elseif id then
                 Gather("k", id, gathering, nil, items)
+                -- a corpse we looted told its place then
+                if not looted["d" .. guid] or not CS.data.npcs[id] then Met(id, guid) end
             end
         end
     end
-    for guid in pairs(opened) do looted["d" .. guid] = now end
+    -- last, as a first find makes a creature one whose place is kept
+    for guid in pairs(opened) do
+        looted["d" .. guid] = now
+        Met(NpcOf(guid), guid)
+    end
     if next(opened) or next(gathered) or fished then
         CS.data.countsStamp = time()
         CS:CountsChanged(true)

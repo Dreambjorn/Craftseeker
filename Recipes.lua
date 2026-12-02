@@ -508,9 +508,13 @@ end
 -- Gathering counts (skinning, mining and herb gathering corpses; nodes and chests) from this account, other
 -- Craftseeker users, Drop Tables users' skinning and other loot addon users, summed per source and indexed by item.
 -- Rebuilt only after new counts; a lookup touches just the sources of the item.
---   index[itemID] = { [key] = { kind = "k"/"g", id, p, n, k = times, drops, own } }; ours apart, like the drops
+--   index[itemID] = { [key] = { kind = "k"/"g", id, p, n, k = times, drops } }; ours apart, like the drops
+--   tries[key] = every time a source was gathered or opened, whatever it gave: the index alone would count a player
+--   who found the item once and leave out one who looked a hundred times
 local sharedGather, dtGather, fdGather, ownGather, ownGatherFor
-local gatherStamp = 0 -- grows whenever any gathering index is rebuilt
+local sharedTries, dtTries, fdTries, ownTries
+local gatherStamp = 0 -- grows whenever any gathering index is rebuilt or changes
+local disenchantStamp = 0 -- the same for the two that hold disenchants, ours and other Craftseeker users'
 local gatherFor = {} -- [source] = the version its index was built for
 local builtinGather, builtinSkins, liveSkinItems -- built-in index, most skins per creature, live skins over it
 local GATHER_PROF = { "Skinning", "Mining", "Herbalism", "Chest", "Cultivation" }
@@ -527,12 +531,21 @@ function CS.IsGear(itemID)
     return classID == 2 or classID == 4
 end
 
-local function AddGather(index, kind, id, e, own)
-    if not e or not e.k or e.k <= 0 then return end
-    local prof = e.p
+-- A source's key, and its kind and profession
+local function SourceKey(kind, id, prof)
     -- earlier versions saved some disenchants as containers opened
     if kind == "c" and CS.IsGear(id) then kind, prof = "e", "Disenchanting" end
-    local key = kind .. id
+    -- each profession takes its own loot from a corpse; a node or chest has only one kind, though some are mislabelled
+    return kind == "k" and kind .. id .. ":" .. (prof or "?") or kind .. id, kind, prof
+end
+
+-- weighed: another player's tries of each source; without it the record counts in full
+local function AddGather(index, kind, id, e, tries, weighed)
+    if not e or not e.k or e.k <= 0 then return end
+    local key, prof
+    key, kind, prof = SourceKey(kind, id, e.p)
+    local all = weighed and weighed[key] or 0
+    if tries then tries[key] = (tries[key] or 0) + e.k end
     for item, drops in pairs(e.i or {}) do
         local byKey = index[item]
         if not byKey then
@@ -541,38 +554,60 @@ local function AddGather(index, kind, id, e, own)
         end
         local t = byKey[key]
         if not t then
-            t = { kind = kind, id = id, k = 0, drops = 0, own = 0 }
+            t = { kind = kind, id = id, k = 0, drops = 0 }
             byKey[key] = t
         end
-        t.k, t.drops = t.k + e.k, t.drops + drops
+        t.k, t.drops = t.k + Weigh(e.k, all), t.drops + Weigh(drops, all)
         t.p, t.n = Prof(t.p, prof), t.n or e.n
-        if own then t.own = t.own + e.k end
     end
 end
 
-local function BuildGather(self)
-    if ownGatherFor ~= self.ownVersion or not ownGather then
-        ownGatherFor, ownGather = self.ownVersion, {}
-        gatherStamp = gatherStamp + 1
-        for kind, book in pairs(self.data.gather) do
-            for id, e in pairs(book) do AddGather(ownGather, kind, id, e, true) end
+-- Another Craftseeker user's gathering. A source's empty tries, and disenchants saved as containers, come apart from
+-- its finds, so the player's tries of each source are added up and weighed together
+local playerTries = {}
+local function AddPlayer(index, tries, peer)
+    local gather, misses = peer.gather or {}, peer.misses
+    wipe(playerTries)
+    for kind, book in pairs(gather) do
+        for id, e in pairs(book) do
+            if (e.k or 0) > 0 then
+                local key = SourceKey(kind, id, e.p)
+                playerTries[key] = (playerTries[key] or misses and misses[key] or 0) + e.k
+            end
         end
     end
-    -- built-in counts (Drop Tables' skinning database, Polestar's nodes and chests) never change: indexed once
-    if not builtinGather then
-        builtinGather, builtinSkins = {}, {}
-        local gathered = self.BUILTIN_GATHER or {}
-        for _, list in pairs(gathered) do
-            for i = 1, #list, 5 do
-                if list[i] == 1 then builtinSkins[list[i + 1]] = math.max(builtinSkins[list[i + 1]] or 0, list[i + 4]) end
-            end
+    for key, n in pairs(playerTries) do tries[key] = (tries[key] or 0) + Weigh(n, n) end
+    for key, n in pairs(misses or {}) do
+        if not playerTries[key] then tries[key] = (tries[key] or 0) + Weigh(n, n) end
+    end
+    for kind, book in pairs(gather) do
+        for id, e in pairs(book) do AddGather(index, kind, id, e, nil, playerTries) end
+    end
+end
+
+-- As CountCreature, for a gathering record
+local function CountGathered(list, i, sign, gather, tries)
+    local kind, id, prof, k = list[i], list[i + 1], list[i + 2], list[i + 4]
+    if k <= 0 then return end
+    local key, weight = SourceKey(kind, id, prof), Weigh(k, k)
+    local all = (tries[key] or 0) + sign * weight
+    tries[key] = all > NOTHING and all or nil
+    for j = i + 6, i + 4 + 2 * list[i + 5], 2 do
+        local item = list[j]
+        local byKey = gather[item]
+        if not byKey then
+            byKey = {}
+            gather[item] = byKey
         end
-        for item, list in pairs(gathered) do
-            for i = 1, #list, 5 do
-                local kind, id, times = list[i] == 1 and "k" or "g", list[i + 1], list[i + 4]
-                local e = { p = GATHER_PROF[list[i + 2]], k = times, i = { [item] = list[i + 3] / 10000 * times } }
-                AddGather(builtinGather, kind, id, e, false)
-            end
+        local t = byKey[key]
+        if not t then
+            t = { kind = kind, id = id, k = 0, drops = 0 }
+            byKey[key] = t
+        end
+        t.k, t.drops, t.p = t.k + sign * weight, t.drops + sign * Weigh(list[j + 1], k), Prof(t.p, prof)
+        if t.drops <= NOTHING then
+            byKey[key] = nil
+            if not next(byKey) then gather[item] = nil end
         end
     end
 end
@@ -640,11 +675,17 @@ local function BuildGather(self)
             for id, e in pairs(book) do AddGather(ownGather, kind, id, e, ownTries) end
         end
     end
+    -- built-in counts never change: indexed once
+    if not builtinGather then builtinGather, builtinSkins = SumBuiltinGather(self) end
+    if Stale(self, gatherFor, "shared") then
+        gatherStamp, disenchantStamp = gatherStamp + 1, disenchantStamp + 1
+        sharedGather, sharedTries = SumSharedGather(self)
+    end
     -- Drop Tables users' live skinning replaces a creature's built-in figure once it holds more skins, never adds:
     -- the database holds the same installs
     if Stale(self, gatherFor, "dt") then
         gatherStamp = gatherStamp + 1
-        dtGather, liveSkinItems = {}, {}
+        dtGather, dtTries, liveSkinItems = {}, {}, {}
         for npc, origins in pairs(self.data.bridges.dtSkins or {}) do
             local live, items = 0, {}
             for _, e in pairs(origins) do
@@ -653,18 +694,13 @@ local function BuildGather(self)
             end
             if live > (builtinSkins[npc] or 0) then
                 liveSkinItems[npc] = items
-                for _, e in pairs(origins) do AddGather(dtGather, "k", npc, e, false) end
+                for _, e in pairs(origins) do AddGather(dtGather, "k", npc, e, dtTries) end
             end
         end
     end
     if Stale(self, gatherFor, "fd") then
         gatherStamp = gatherStamp + 1
-        fdGather = {}
-        for _, peer in pairs(self.data.bridges.fd) do
-            for kind, book in pairs(peer.gather or {}) do
-                for id, e in pairs(book) do AddGather(fdGather, kind, id, e, false) end
-            end
-        end
+        fdGather, fdTries = SumFDGather(self)
     end
 end
 
@@ -681,7 +717,9 @@ local function GatherRates(self, itemID)
                 m = { kind = t.kind, id = t.id, k = 0, drops = 0, own = 0 }
                 merged[key] = m
             end
-            m.k, m.drops, m.own = m.k + t.k, m.drops + t.drops, m.own + t.own
+            m.drops = m.drops + t.drops
+            -- Drop Tables' skins stand in for the built-in ones, so they count only where the built-in ones don't
+            if index == dtGather then m.k = m.k + dtTries[key] end
             m.p = Prof(m.p, t.p)
             if t.n and (nameK[key] or 0) < (index == ownGather and math.huge or t.k) then
                 m.n, nameK[key] = t.n, index == ownGather and math.huge or t.k
@@ -702,7 +740,9 @@ local function GatherRates(self, itemID)
         end
     end
     local out = {}
-    for _, m in pairs(merged) do
+    for key, m in pairs(merged) do
+        m.own = ownTries[key] or 0
+        m.k = m.k + m.own + (sharedTries[key] or 0) + (fdTries[key] or 0)
         m.chance = math.min(m.drops / m.k, 1) * 100
         -- a known node's profession beats whatever a recording said
         if m.kind == "g" then m.p = self:NodeProf(m.id) or m.p end
@@ -873,7 +913,70 @@ function CS:LikelyTrainers(recipeID)
     return SeenNpcs(flat, 5)
 end
 
--- Creatures whose blanks we fill: drop sources, our own loot of counted items, built-in vendors and trainers
+-- A creature this account or another player found something counted on, by loot or by gathering its corpse. Other
+-- Craftseeker players' are listed once per change, as every creature under the mouse and every empty record asks
+local peerFinds, peerNodes, peerFindsFor
+local function Counted(items)
+    for item in pairs(items or {}) do
+        if CS:IsCountedItem(item) then return true end
+    end
+end
+
+local function ReadPeerFinds(self)
+    local version = self.sourceVersion and self.sourceVersion.shared or 0
+    if peerFinds and peerFindsFor == version then return end
+    peerFinds, peerNodes, peerFindsFor = {}, {}, version
+    for _, peer in ipairs(self:Installs()) do
+        local gather = peer.gather or {}
+        for id, c in pairs(peer.counts or {}) do
+            if not peerFinds[id] and Counted(c.items) then peerFinds[id] = true end
+        end
+        for id, e in pairs(gather.k or {}) do
+            if not peerFinds[id] and Counted(e.i) then peerFinds[id] = true end
+        end
+        for id, e in pairs(gather.g or {}) do
+            if not peerNodes[id] and Counted(e.i) then peerNodes[id] = true end
+        end
+    end
+end
+
+function CS:HasFinds(npc)
+    ReadPeerFinds(self)
+    local own, b = self.data.gather.k[npc], self.data.bridges
+    return peerFinds[npc] or own and Counted(own.i) or b.dt[npc] ~= nil or b.dtSkins[npc] ~= nil
+        or self:GetModule("Listener").HasFinds(npc)
+end
+
+-- The same for a node or chest, the built-in data's too
+local builtinNodes
+function CS:NodeHasFinds(id)
+    if not builtinNodes then
+        builtinNodes = {}
+        for _, list in pairs(self.BUILTIN_GATHER or {}) do
+            for i = 1, #list, 5 do
+                if list[i] == 2 then builtinNodes[list[i + 1]] = true end
+            end
+        end
+        for _, src in pairs(self.BUILTIN_ITEM_SOURCES or {}) do
+            for _, object in ipairs(src[3]) do builtinNodes[object] = true end
+        end
+        for _, b in pairs(self:BakedInstalls()) do
+            for object in pairs(b.gather.g) do builtinNodes[object] = true end
+        end
+        for object in ((self.BUILTIN_PLAYER_SOURCES or {})[2] or ""):gmatch(",g(%d+)") do builtinNodes[tonumber(object)] = true end
+    end
+    ReadPeerFinds(self)
+    local own = self.data.gather.g[id]
+    return builtinNodes[id] or peerNodes[id] or own and Counted(own.i) or self:GetModule("Listener").HasFinds("g" .. id)
+end
+
+-- Creatures whose corpses count even when they held nothing counted: a rate needs every try. Without one that gave
+-- something, such corpses say nothing, and there are very many
+function CS:CountsEmpty(npc)
+    return self:IsRelevantNpc(npc) or self:HasFinds(npc)
+end
+
+-- Creatures whose blanks we fill: any a rate row can show, and built-in vendors and trainers
 function CS:IsSourceNpc(npc)
     if not self.sourceNpcs then
         local set = {}
@@ -883,9 +986,18 @@ function CS:IsSourceNpc(npc)
         for _, list in pairs(self.BUILTIN_TRAINERS or {}) do
             for i = 1, #list, 5 do set[list[i]] = true end
         end
+        for _, list in pairs(self.BUILTIN_GATHER or {}) do
+            for i = 1, #list, 5 do
+                if list[i] == 1 then set[list[i + 1]] = true end
+            end
+        end
+        for _, b in pairs(self:BakedInstalls()) do
+            for id in pairs(b.gather.k) do set[id] = true end
+        end
+        for id in ((self.BUILTIN_PLAYER_SOURCES or {})[2] or ""):gmatch(",k(%d+)") do set[tonumber(id)] = true end
         self.sourceNpcs = set
     end
-    return self.sourceNpcs[npc] or self:IsRelevantNpc(npc) or self.data.npcs[npc] ~= nil
+    return self.sourceNpcs[npc] or self:IsRelevantNpc(npc) or self.data.npcs[npc] ~= nil or self:HasFinds(npc)
 end
 
 local SEEN_RANK = { "Elite", "Rare Elite", "Boss", "Rare" }

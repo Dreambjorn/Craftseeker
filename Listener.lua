@@ -283,7 +283,7 @@ local function DTQuestion(npc)
 end
 
 function Listener:AskDT(npc)
-    if not DTEnabled() or not dtChannel or not CS:IsRelevantNpc(npc) then return end
+    if not DTEnabled() or not dtChannel or not CS:CountsEmpty(npc) then return end
     local now, last = GetTime(), dtAsked[npc]
     if last and now - last.at < DT_PAUSES[last.answers > 0 and 1 or last.step] then return end
     if DTSample(npc) >= DT_ENOUGH and last then return end
