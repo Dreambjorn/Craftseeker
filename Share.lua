@@ -23,6 +23,7 @@ local asked = {}           -- [install] = stamp requested this session
 local relayFetched = {}    -- [key] = { [stamp] = true }: relays that arrived this session, or how many came unreadable
 local UNREADABLE = 3       -- unreadable copies of one source and stamp before it is left alone for the session
 local answered = {}        -- [sender] = GetTime() of our last data reply
+local digested = {}        -- [install] = true once we sent them our digest this session
 local roster, online      -- group members and online friends at the last look; nil until the first
 local channelId, channelOk, pingToken
 local replies = {}         -- GetTime() of recent data replies
@@ -34,6 +35,15 @@ local greeted = {}         -- [install] = true once they heard our hello this se
 local GREET_GAP = 300      -- our hello on the channel, answering the opposite faction, at most this often
 local GREET_ECHO = 120     -- a direct hello this soon after our own broadcast is them answering it
 local lastChannelHello, lastHello = -GREET_GAP, -GREET_ECHO
+-- In a crowd on the channel only a few, by chance, answer a hello: everyone answering would send thousands of whispers
+-- for one login, as multicast replies would if not scaled to the group's size (RTCP; Trickle, RFC 6206)
+local ANSWERS = 12         -- players who greet each one heard, about: a newcomer sends its list to six and asks three a minute
+local ASKERS = 24          -- and who ask them for their data: they answer six in ten minutes, the rest comes passed on
+local CHANNEL_ANSWERS = 3  -- and who answer the opposite faction over the channel, where everyone hears each answer
+local CROWD_FOR = 3600     -- seconds since their last hello that players of our faction still count as on the channel
+local crowd, crowdSize, crowdAt = {}, 0, nil -- [install] = GetTime() of their last hello there
+local CHANNEL_ASKED = 60   -- seconds an ask on the channel for someone's data serves everyone who hears it
+local channelAsked = {}    -- [install] = GetTime() anyone last asked on the channel for their data
 local addonVersion         -- this install's release, from the TOC
 local newerSeen            -- a newer release someone runs, told once a session
 -- What sharing heard and sent this session, for /cs status
@@ -566,6 +576,39 @@ local function MyFaction()
     return UnitFactionGroup("player") == "Horde" and "H" or "A"
 end
 
+-- Whether we are one of about `few` of our faction's players on the channel to answer: all of them while that many or
+-- fewer are there. They are counted once a minute, which also forgets those gone and old asks
+local function Chosen(few)
+    local now = GetTime()
+    if not crowdAt or now - crowdAt > 60 then
+        crowdAt, crowdSize = now, 0
+        for install, at in pairs(crowd) do
+            if now - at > CROWD_FOR then crowd[install] = nil else crowdSize = crowdSize + 1 end
+        end
+        for install, at in pairs(channelAsked) do
+            if now - at >= CHANNEL_ASKED then channelAsked[install] = nil end
+        end
+    end
+    return crowdSize <= few or math.random() * crowdSize < few
+end
+
+-- Whether to greet a player whose hello we heard, and whether we may ask them for their data. Off the channel always
+local function Answers(install, chatType, opposite, viaChannel)
+    if chatType ~= "CHANNEL" then return true, true end
+    if not opposite then
+        if not crowd[install] then crowdSize = crowdSize + 1 end
+        crowd[install] = GetTime()
+    end
+    local greet, ask = Chosen(viaChannel and CHANNEL_ANSWERS or ANSWERS), Chosen(viaChannel and CHANNEL_ANSWERS or ASKERS)
+    -- an ask on the channel reaches the owner for everyone, so one heard lately serves us too
+    if viaChannel and GetTime() - (channelAsked[install] or -CHANNEL_ASKED) < CHANNEL_ASKED then ask = false end
+    return greet, ask
+end
+
+local function AskHeard(install)
+    channelAsked[install] = GetTime()
+end
+
 local function HelloText()
     return "H" .. VERSION .. "," .. CS.data.install .. "," .. (CS.data.countsStamp or 0) .. "," .. MyFaction()
 end
@@ -753,6 +796,25 @@ local function HeldStamp(key)
     if kind == "c" then return CS.data.shared[id] and CS.data.shared[id].stamp or 0 end
     if kind == "f" then return CS.data.bridges.fd[id] and CS.data.bridges.fd[id].rev or 0 end
     return DTStamp(id)
+end
+
+-- In a crowd a newer copy of one we hold waits UPDATE_PER_PLAYER seconds per player there: a copy is some 13 pieces of
+-- 255 bytes, so updates stay near 200 B/s, a quarter of the send rate all addons share, however many play
+local UPDATE_PER_PLAYER = 17
+local function Due(key)
+    local kind, id = key:sub(1, 1), key:sub(3)
+    if kind == "l" then
+        local l = CS.data.lean[id]
+        return not l or time() - (l.at or 0) >= math.max(LEAN_EVERY, leanCount * LEAN_PER_COPY)
+    end
+    if crowdSize <= ANSWERS then return true end
+    local held = kind == "c" and CS.data.peers[id] or kind == "f" and CS.data.bridges.fdLists[id]
+    return not held or time() - (held.at or 0) >= crowdSize * UPDATE_PER_PLAYER
+end
+
+-- A hello from the channel, or whispered back by someone there: a friend's, the guild's and the group's never wait
+local function Crowded(chatType, sender)
+    return chatType == "CHANNEL" or chatType == "WHISPER" and not (online and online["WHISPER" .. tostring(sender)])
 end
 
 -- Every source we could relay, by key, in a fixed order
@@ -1075,6 +1137,16 @@ function Share:RelayAsked(key, have, chatType, sender, bnAccount)
     local now = GetTime()
     local who = (sender or ("bn:" .. tostring(bnAccount))) .. key
     if now - (relayAnswered[who] or -999) < 300 then return end
+    -- one per source asked for, all evening: the ones past their five minutes go now and then
+    if not relayAnswered[who] then
+        relayAnswers = relayAnswers + 1
+        if relayAnswers > 500 then
+            relayAnswers = 0
+            for k, at in pairs(relayAnswered) do
+                if now - at >= 300 then relayAnswered[k] = nil else relayAnswers = relayAnswers + 1 end
+            end
+        end
+    end
     relayAnswered[who] = now
     heard.relays = heard.relays + 1
     local t, target = ReplyTarget(chatType, sender, bnAccount)
@@ -1088,7 +1160,6 @@ end
 -- a newcomer.
 local DIGESTS = 6               -- digests we send per REPLY_WINDOW seconds
 local digestsSent = {}          -- GetTime() of recent digests
-local digested = {}             -- [install] = true once we sent them ours this session
 
 -- Every source we hold, ours first, by key: { key = stamp }, and the keys newest first
 local function Holdings()
@@ -1208,7 +1279,10 @@ function Share:PullNext()
                     local held = HeldStamp(job.key)
                     for n = #job.holders, 1, -1 do
                         local h = job.holders[n]
-                        if not Wanted(job.key, h.stamp, held) or Fetched(job.key, h.stamp) then table.remove(job.holders, n) end
+                        if not Wanted(job.key, h.stamp, held) or not Due(job.key) or Fetched(job.key, h.stamp)
+                            or NoRoom(job.key) then
+                            table.remove(job.holders, n)
+                        end
                     end
                     emptied = emptied or not job.holders[1]
                     local trusted = held > 0 or Corroborated(job.key)
@@ -1312,6 +1386,7 @@ end
 -- BROADCAST_EVERY, and every release since relays answers it
 function Share:AskOnChannel(install, have)
     if not channelOk then return end
+    channelAsked[install] = GetTime()
     Send("CHANNEL", channelId, ("Q%s,%s,%d,%s,z,d"):format(VERSION, CS.data.install, have, install))
     Tally(heard.asked, "channel")
 end
@@ -1384,13 +1459,16 @@ function Share:OnMessage(msg, chatType, sender, bnAccount)
         if rest ~= "" and rest ~= MyFaction() then heard.opposite[install] = true end
         -- whispers reach neither the opposite faction nor another ruleset: those go over the channel
         local viaChannel = opposite or (chatType == "CHANNEL" and CS.IsUnreachable(sender))
-        -- they have newer counts than we stored: ask once per stamp, a few peers a minute
         local now = GetTime()
+        local greet, ask = Answers(install, chatType, opposite, viaChannel)
+        -- they have newer counts than we stored: ask once per stamp, a few peers a minute, and one we don't hold only
+        -- while there is room
         while requests[1] and now - requests[1] > 60 do table.remove(requests, 1) end
-        if stamp > ((shared[install] and shared[install].stamp) or 0) and asked[install] ~= stamp and #requests < REQUESTS then
+        local have = HeldStamp("c:" .. install)
+        if ask and stamp > have and Real("c:", stamp) and asked[install] ~= stamp and #requests < REQUESTS
+            and (not Crowded(chatType, sender) or Due("c:" .. install)) and not NoRoom("c:" .. install) then
             asked[install] = stamp
             requests[#requests + 1] = now
-            local have = (shared[install] and shared[install].stamp) or 0
             if viaChannel then
                 self:AskOnChannel(install, have)
             else
@@ -1400,8 +1478,10 @@ function Share:OnMessage(msg, chatType, sender, bnAccount)
                 Tally(heard.asked, t == "BN" and "Battle.net" or "whisper")
                 if t == "WHISPER" and chatType == "CHANNEL" then requested[install] = { sender = sender, have = have } end
                 -- and tell them about ours, so both sides catch up
-                Greet(t, target)
-                greeted[install] = true
+                if greet then
+                    Greet(t, target)
+                    greeted[install] = true
+                end
             end
         end
         -- a player answering us directly: our digest, so each side asks the other for what it lacks
@@ -1410,7 +1490,7 @@ function Share:OnMessage(msg, chatType, sender, bnAccount)
             self:SendDigest(t, target, install)
         end
         -- hellos go out only at login and after new loot, so a peer already online would never hear about ours
-        if not greeted[install] then
+        if not greeted[install] and greet then
             if (chatType == "WHISPER" or chatType == "BN") and now - lastHello < GREET_ECHO then
                 greeted[install] = true
             elseif not viaChannel then
@@ -1444,6 +1524,7 @@ function Share:OnMessage(msg, chatType, sender, bnAccount)
         -- asked on the channel for our data: everyone listening gets it, so once per BROADCAST_EVERY at most
         local target = rest:match("^(%x+)")
         local now = GetTime()
+        if chatType == "CHANNEL" and target then AskHeard(target) end
         if chatType == "CHANNEL" and target == CS.data.install and channelOk and (CS.data.countsStamp or 0) > stamp
             and now - lastBroadcast > BROADCAST_EVERY then
             lastBroadcast = now
