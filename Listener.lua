@@ -24,7 +24,7 @@ end
 -- whoever asked ("D|origin|records"); "C|asker|npc" calls further answers off. Group members also send "D|" to the
 -- group. Records are ";"-joined, numbers base 36: M<npc>.<bucket>.<kills>.<lootable>.<opened>.<money...> per level
 -- bucket and I<npc>.<bucket>.<item>.<drops>.<qty>.<min>.<max>; the level, map and name records are skipped.
-local DT_PREFIX, DT_CHANNEL = "DropTables", "DropTablesShare"
+local DT_PREFIX, DT_OLD_CHANNEL = "DropTables", "DropTablesShare"
 local DT_GAP = 5            -- seconds between two questions, the pace Drop Tables keeps
 local DT_PAUSES = { 120, 300, 600, 1800 }  -- before the same mob again: answered, then each unanswered try
 local DT_WINDOW = 120       -- answers are taken this long after the question
@@ -35,7 +35,7 @@ local DT_SOURCES = 12       -- installs kept per mob
 -- it, a new install only takes the place of one not heard from for DT_STALE, as with the other loot addon's players
 local DT_MAX, DT_STALE = 25000, 7 * 86400
 local DT_FIELDS = { M = 9, I = 7, L = 3, Z = 3, P = 4 }
-local dtChannel
+local dtChannel, dtName    -- the channel's number, and the name it was joined by
 local dtLast = -DT_GAP
 local dtWaiting = {}        -- mobs waiting for the gap, newest last
 local dtAsked = {}          -- [npc] = { at, step, answers, origins = {}, calledOff }
@@ -44,6 +44,12 @@ local dtRoomAt, dtRoom = -math.huge, false -- HasRoom's answer: a digest asks it
 
 local function DTEnabled()
     return CS.data.settings.dt
+end
+
+-- Since its 0.7.1 each ruleset has a channel of its own, the plain name only where the game names no ruleset
+local function DTChannel()
+    local ruleset = CS.Ruleset()
+    return ruleset and DT_OLD_CHANNEL .. ruleset or DT_OLD_CHANNEL
 end
 
 -- The records of one message, all about one mob, or nil when anything in it is malformed or impossible
@@ -889,7 +895,7 @@ function Listener:Apply()
         self.pendingJoin = nil
     end
     if not DTEnabled() and dtChannel then
-        pcall(LeaveChannelByName, DT_CHANNEL)
+        pcall(LeaveChannelByName, dtName)
         dtChannel = nil
     end
     if not FDEnabled() and fdChannel then
@@ -904,7 +910,14 @@ function Listener:Apply()
         return
     end
     lastJoin = GetTime()
-    if joinDT then JoinHidden(DT_CHANNEL) end
+    if joinDT then
+        dtName = DTChannel()
+        -- the plain one, joined by 1.4.0, lasts a /reload; Drop Tables itself leaves it when loaded
+        if dtName ~= DT_OLD_CHANNEL and CS.ChannelNumber(DT_OLD_CHANNEL) and not C_AddOns.IsAddOnLoaded("DropTables") then
+            pcall(LeaveChannelByName, DT_OLD_CHANNEL)
+        end
+        JoinHidden(dtName)
+    end
     -- joins a few seconds apart: back-to-back joins draw the server's "doing that too fast"
     if joinFD then C_Timer.After(JOIN_GAP, function() JoinHidden(FD_CHANNEL) end) end
     self:ScheduleTimer("ChannelsJoined", JOIN_GAP + 3)
@@ -912,8 +925,8 @@ end
 
 function Listener:ChannelsJoined()
     if DTEnabled() then
-        dtChannel = CS.ChannelNumber(DT_CHANNEL)
-        if dtChannel then CS.HideChannel(DT_CHANNEL) end
+        dtChannel = CS.ChannelNumber(dtName)
+        if dtChannel then CS.HideChannel(dtName) end
     end
     if FDEnabled() then
         fdChannel = CS.ChannelNumber(FD_CHANNEL)
