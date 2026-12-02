@@ -1466,6 +1466,33 @@ function CS:GetVendors(itemID)
     return SeenNpcs(self.BUILTIN_VENDORS and self.BUILTIN_VENDORS[itemID], 6)
 end
 
+-- Vendors whose wares were recorded (reagents and recipe items), built in or ours; rebuilt when ours change
+local stores, storesFor
+local function Stores(self)
+    if stores and storesFor == self.ownVersion then return stores end
+    stores, storesFor = {}, self.ownVersion
+    for _, list in pairs(self.BUILTIN_VENDORS or {}) do
+        for i = 1, #list, 6 do stores[list[i]] = true end
+    end
+    for _, kind in ipairs({ "prices", "costs" }) do
+        for _, book in pairs(self.data[kind]) do
+            for npc in pairs(book) do stores[npc] = true end
+        end
+    end
+    return stores
+end
+
+-- True when a vendor's recorded wares leave the item out. Asked only of a quest giver listed as the vendor of the
+-- quest's reward (Fimbo Greasemitz): 36 limited recipes are missing from some recorded stores yet sold
+function CS:StoreLacks(npc, itemID)
+    if not Stores(self)[npc] then return false end
+    local built = self.BUILTIN_VENDORS and self.BUILTIN_VENDORS[itemID]
+    for i = 1, built and #built or 0, 6 do
+        if built[i] == npc then return false end
+    end
+    return not self:SeenPrices(itemID)[npc] and not self:VendorCosts(itemID)[npc]
+end
+
 -- False for recipes only the opposite faction can learn; the factions can't trade with each other.
 function CS:IsObtainable(recipeID)
     local info = self:GetLearnInfo(recipeID)

@@ -1375,7 +1375,7 @@ local function AddVendors(itemID, qs, heading)
         if entry then
             if #entry.zones == 0 then entry.zones = e.zones end
             entry.pin = entry.pin or e.pin
-        else
+        elseif not (e.givesIt and CS:StoreLacks(e.npc, itemID)) then
             entry = { name = e.name, zones = e.zones, pin = e.pin }
             byNpc[e.npc] = entry
             list[#list + 1] = entry

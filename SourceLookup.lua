@@ -303,7 +303,13 @@ local function Lookup(self, itemID)
                 pin = SpawnPin(spawns) }
         end
     end
-    local quests = ItemDB.Get(itemID, "questRewards") or {}
+    -- a list of our own: QuestieDB's tables are its own, and read-only
+    local quests = { unpack(ItemDB.Get(itemID, "questRewards") or {}) }
+    local givers = {}
+    for _, id in ipairs(quests) do
+        local starters = QuestDB.Get(id, "startedBy") -- { npcs, objects, items }
+        for _, npc in ipairs(starters and starters[1] or {}) do givers[npc] = true end
+    end
     local start = ItemDB.Get(itemID, "startQuest")
     if start and start > 0 then quests[#quests + 1] = start end
     for _, id in ipairs(quests) do
@@ -311,13 +317,15 @@ local function Lookup(self, itemID)
         if name and QuestForMe(id) then
             local level = QuestDB.Get(id, "questLevel") or QuestDB.Get(id, "requiredLevel")
             local sort = QuestDB.Get(id, "zoneOrSort") -- positive is a zone, negative a quest category
-            local starters = QuestDB.Get(id, "startedBy") -- { npcs, objects, items }
+            local starters = QuestDB.Get(id, "startedBy")
             local giver = starters and starters[1] and starters[1][1] and NpcEntry(starters[1][1])
             out.quests[#out.quests + 1] = { quest = id, name = name, level = level and level > 0 and level or nil,
                 giver = giver and giver.name, zone = giver and giver.zones[1] or (sort and sort > 0 and ZoneName(sort)) or nil,
                 pin = giver and giver.pin }
         end
     end
+    -- a reward quest's giver listed as its vendor may only give it: CS:StoreLacks decides when shown
+    for _, e in ipairs(out.vendors) do e.givesIt = givers[e.npc] end
     if #out.drops + #out.vendors + #out.objects + #out.quests + #out.containers == 0 then return nil end
     return out
 end
@@ -394,8 +402,15 @@ function CS:ItemSourceIds(itemID)
     end
     if self:HasQuestieDB() and ItemDB.Exists(itemID) then
         for _, id in ipairs(ItemDB.Get(itemID, "npcDrops") or {}) do Add("drops", id) end
+        local givers = {}
+        for _, q in ipairs(ItemDB.Get(itemID, "questRewards") or {}) do
+            local starters = QuestDB.Get(q, "startedBy")
+            for _, npc in ipairs(starters and starters[1] or {}) do givers[npc] = true end
+        end
         for _, id in ipairs(ItemDB.Get(itemID, "vendors") or {}) do
-            if FriendlyToMe(NpcDB.Get(id, "friendlyToFaction")) then Add("vendors", id) end
+            if FriendlyToMe(NpcDB.Get(id, "friendlyToFaction")) and not (givers[id] and self:StoreLacks(id, itemID)) then
+                Add("vendors", id)
+            end
         end
         for _, id in ipairs(ItemDB.Get(itemID, "objectDrops") or {}) do Add("objects", id) end
         for _, id in ipairs(ItemDB.Get(itemID, "itemDrops") or {}) do Add("containers", id) end
