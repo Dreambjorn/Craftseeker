@@ -236,6 +236,11 @@ end
 -- own details count once a visit
 local visited
 function Recorder:MERCHANT_SHOW()
+    visited = nil
+    self:MERCHANT_UPDATE()
+end
+
+function Recorder:MERCHANT_UPDATE()
     local vendor = UnitName("npc")
     if not vendor or CS.IsSecret(vendor) then return end
     local key = vendor .. " (" .. (Zone() or "?") .. ")"
@@ -291,7 +296,10 @@ function Recorder:MERCHANT_SHOW()
             end
         end
     end
-    if npc and (sells or CS:IsSourceNpc(npc)) then Learn(npc, vendor, UnitLevel("npc"), true, "npc") end
+    if npc and npc ~= visited and (sells or CS:IsSourceNpc(npc)) then
+        visited = npc
+        Learn(npc, vendor, UnitLevel("npc"), true, "npc")
+    end
     -- a new price is news for other Craftseeker users, like new loot, and redraws an open window
     if changed then
         CS:News()
@@ -634,6 +642,26 @@ function Recorder:TRAINER_SHOW()
     self:TRAINER_UPDATE()
 end
 
+-- Services load their names one by one: read together, while that trainer's window is still open
+local naming = false
+function Recorder:TRAINER_SERVICE_INFO_NAME_UPDATE()
+    if naming then return end
+    naming = true
+    C_Timer.After(0.5, function()
+        naming = false
+        if NpcOf(UnitGUID("npc")) and GetNumTrainerServices() > 0 then self:TRAINER_UPDATE() end
+    end)
+end
+
+function Recorder:PLAYER_ENTERING_WORLD()
+    arrivedAt = GetTime()
+end
+Recorder.LOADING_SCREEN_DISABLED = Recorder.PLAYER_ENTERING_WORLD
+
+function Recorder:LOOT_SLOT_CLEARED(_, slot)
+    if pocket and not CS.IsSecret(slot) and slot then pocket.slots[slot] = nil end
+end
+
 function Recorder:LOOT_CLOSED()
     lootCounted = false
     if pocket and not next(pocket.slots) then pockets[pocket.guid].open = false end
@@ -646,6 +674,10 @@ function Recorder:OnEnable()
     self:RegisterEvent("UNIT_SPELLCAST_SENT")
     self:RegisterEvent("UNIT_SPELLCAST_SUCCEEDED")
     self:RegisterEvent("MERCHANT_SHOW")
+    self:RegisterEvent("MERCHANT_UPDATE")
+    self:RegisterEvent("TRAINER_SERVICE_INFO_NAME_UPDATE")
+    self:RegisterEvent("PLAYER_ENTERING_WORLD")
+    self:RegisterEvent("LOADING_SCREEN_DISABLED")
     self:RegisterEvent("TRAINER_SHOW")
     self:RegisterEvent("TRAINER_UPDATE")
     self:RegisterEvent("QUEST_DETAIL", "QuestRewards")
