@@ -1317,13 +1317,39 @@ function CS:IsObtainable(recipeID)
 end
 
 CS.missingNames = {} -- [itemID] = true: shown before the client had its name
-local requested = {} -- once a session: the server answers even for items it lacks, and each answer redraws
+local requested = {} -- [itemID] = GetTime(), once a session: the server answers even for items it lacks, and each answer redraws
 
 -- Only for an item the window shows; searches never ask, as they read thousands of names on every redraw
 function CS:LoadItem(itemID)
     if requested[itemID] or C_Item.IsItemDataCachedByID(itemID) then return end
-    requested[itemID] = true
+    requested[itemID] = GetTime()
     C_Item.RequestLoadItemDataByID(itemID)
+end
+
+-- Asked for and still on its way; one that takes longer than ITEM_WAIT seconds counts as never coming
+CS.ITEM_WAIT = 2
+function CS:ItemPending(itemID)
+    if C_Item.IsItemDataCachedByID(itemID) then return false end
+    self:LoadItem(itemID)
+    self.missingNames[itemID] = true -- its arrival redraws
+    return GetTime() - requested[itemID] < self.ITEM_WAIT
+end
+
+-- Containers opened and items disenchanted load early, so a page never shows "Item 12345" or half a disenchant list.
+-- Only items the client knows, and LOAD_MAX of one player's: made-up data can't flood the server with requests
+local LOAD_MAX = 200
+function CS:LoadGathered(gather)
+    local n = 0
+    for _, kind in ipairs({ "c", "e" }) do
+        for id, e in pairs(gather and gather[kind] or {}) do
+            if n >= LOAD_MAX then return end
+            -- a container that gave nothing counted is on no page
+            if (kind == "e" or next(e.i or {})) and C_Item.GetItemInfoInstant(id) then
+                n = n + 1
+                self:LoadItem(id)
+            end
+        end
+    end
 end
 
 -- quiet: a search reading names, which marks nothing for a redraw

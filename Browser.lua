@@ -704,6 +704,8 @@ local function AddTable(header, rows, justify, key, group, total, columns)
         if r.pin then
             r.tip[#r.tip + 1] = GOLD .. "Click to set a map pin|r"
             click = function() SetPin(r.pin, r.tip[1]) end
+        elseif r.lookup then
+            click = function() Browser:Show("item:" .. r.lookup) end
         end
         AddRow(Columns(r.cells), r.tip, nil, click, nil, r.item)
     end
@@ -1001,60 +1003,61 @@ local function TierLevels(low, high)
     return low <= 0 and ("up to about level %d"):format(high) or ("about level %d to %d"):format(low, high)
 end
 
-local AddDisenchants
+local AddDisenchants, AddDisenchantsInto
 do
-    -- The tier an item disenchants by, and whether it is a weapon or armor; nil until the client has the item
-    local function DisenchantTier(id)
-        local _, _, quality, level = C_Item.GetItemInfo(id)
-        if not level then return nil end
-        local class = select(6, C_Item.GetItemInfoInstant(id))
-        if class ~= 2 and class ~= 4 then return nil end
-        for _, t in ipairs(CS.DISENCHANT_TIERS) do
-            if t[1] == quality and level >= t[2] and level <= t[3] then return t, class end
-        end
+    -- "Green armor", and the levels it is for
+    local function TierName(tier, class)
+        return ("%s %s"):format(QUALITY_NAME[tier[1]], class == 2 and "weapons" or "armor"), TierLevels(tier[2], tier[3])
     end
 
-    -- Items of one tier share a loot table, so their counts add up to one surer chance; items not yet cached stay apart
-    local function PoolByTier(list)
-        local byKey, out = {}, {}
-        for _, e in ipairs(list) do
-            local t, class = DisenchantTier(e.id)
-            if t then
-                local key = class .. ":" .. t[1] .. ":" .. t[2]
-                local p = byKey[key]
-                if not p then
-                    p = { quality = t[1], k = 0, drops = 0, own = 0, tier = true,
-                        kind = ("%s %s"):format(QUALITY_NAME[t[1]], class == 2 and "weapons" or "armor"), levels = TierLevels(t[2], t[3]) }
-                    p.name = p.kind .. " for " .. p.levels
-                    byKey[key] = p
-                    out[#out + 1] = p
-                end
-                p.k, p.drops, p.own = p.k + e.k, p.drops + e.drops, p.own + (e.own or 0)
-            else
-                out[#out + 1] = e
-            end
-        end
-        for _, p in ipairs(out) do
-            if p.tier then p.chance = math.min(p.drops / p.k, 1) * 100 end
-        end
-        return out
+    -- Chances would change as each item loads, so the list waits for them all; one that never comes ends the wait
+    local retry = false
+    local function AddLoading()
+        AddText(GREY .. "Loading items...|r")
+        if retry then return end
+        retry = true
+        C_Timer.After(CS.ITEM_WAIT + 0.1, function()
+            retry = false
+            if f and f:IsShown() then Render(true) end
+        end)
     end
 
-    -- Items players disenchanted into this one, with how often each gave it: by tier, or each item on its own
-    function AddDisenchants(itemID, rates)
-        local list = {}
-        if rates == nil then rates = CS:GetGatherRates(itemID) end
-        for _, g in ipairs(rates or {}) do
-            if g.kind == "e" then
-                CS:LoadItem(g.id)
-                local name = CS:ItemName(g.id) or CS:QuestieItemName(g.id) or ("Item " .. g.id)
-                list[#list + 1] = { id = g.id, name = name, chance = g.chance, k = g.k, drops = g.drops, own = g.own }
-            end
-        end
-        if #list == 0 then return false end
-        local items = #list
+    -- Items players disenchanted into this one, with how often each gave it: by tier, or each item on its own. Items of
+    -- one tier share a loot table, so their counts add up to one surer chance
+    function AddDisenchants(itemID)
+        local list, items = {}, 0
         local byItem = CS.data.settings.deByItem
-        if not byItem then list = PoolByTier(list) end
+        local function AddItem(id, t)
+            if not t.items[itemID] then return end
+            CS:LoadItem(id)
+            list[#list + 1] = { id = id, name = CS:ItemName(id) or CS:QuestieItemName(id) or ("Item " .. id), k = t.k,
+                drops = t.items[itemID], own = t.own }
+        end
+        for _, t in pairs(CS:Disenchants()) do
+            if t.items[itemID] then items = items + 1 end
+        end
+        if items == 0 then return false end
+        local pools, loose
+        if byItem then
+            for id, t in pairs(CS:Disenchants()) do AddItem(id, t) end
+        else
+            pools, loose = CS:DisenchantPools()
+            for _, p in ipairs(pools or {}) do
+                if p.items[itemID] then
+                    local kind, levels = TierName(p.tier, p.class)
+                    list[#list + 1] = { tier = true, quality = p.tier[1], kind = kind, levels = levels,
+                        name = kind .. " for " .. levels, k = p.k, drops = p.items[itemID], own = p.own }
+                end
+            end
+            for id, t in pairs(loose or {}) do AddItem(id, t) end
+            -- every item that gives it still loads
+            if #list == 0 then
+                AddHeading(("Disenchanted from %d item%s"):format(items, items == 1 and "" or "s"), "enchant")
+                AddLoading()
+                return true
+            end
+        end
+        for _, e in ipairs(list) do e.chance = math.min(e.drops / e.k, 1) * 100 end
         local columns = { { function(e) return Lower(e.name) end }, nil, nil,
             { function(e) return CS.RateFloor(e.chance and e.chance / 100, e.k) end, true }, { function(e) return e.k end, true },
             default = 4 }
@@ -1086,6 +1089,66 @@ do
             #list, columns)
         return true
     end
+
+    -- What a weapon or armor piece disenchants into, from every counted disenchant of its type. Enchanters also see
+    -- what the loot rules name but nobody has counted, as only they see those rules elsewhere
+    function AddDisenchantsInto(itemID)
+        if not CS:MayDisenchant(itemID) then return end
+        AddSection("What it disenchants into")
+        local tier, class = CS:CanDisenchant(itemID)
+        local pools = CS:DisenchantPools()
+        if not (tier and pools) then return AddLoading() end
+        local tierPool = { k = 0, own = 0, items = {} }
+        for _, p in ipairs(pools) do
+            if p.tier == tier and p.class == class then tierPool = p end
+        end
+        local list, has = {}, {}
+        local function Add(id, drops, rare)
+            if has[id] then
+                has[id].rare = rare
+                return
+            end
+            CS:LoadItem(id)
+            has[id] = { id = id, name = CS:ItemName(id) or ("Item " .. id), k = tierPool.k, rare = rare,
+                chance = drops and math.min(drops / tierPool.k, 1) * 100 }
+            list[#list + 1] = has[id]
+        end
+        for id, drops in pairs(tierPool.items) do Add(id, drops) end
+        if CS:SkillOf(CS.CharKey(), "Enchanting") then
+            for id, rules in pairs(CS.DISENCHANT_RULES) do
+                for _, r in ipairs(rules) do
+                    -- one band of a rule can span two tiers, and the last one is open-ended
+                    if r[1] == tier[1] and r[2] <= tier[3] and r[3] >= tier[2] then Add(id, nil, r[4]) end
+                end
+            end
+        end
+        local kind, levels = TierName(tier, class)
+        AddText(("%s%s|r for %s %s these chances."):format(ITEM_QUALITY_COLORS[tier[1]].hex, kind, levels,
+            class == 2 and "share" or "shares"))
+        if #list == 0 then return AddText(GREY .. "Nobody has counted a disenchant of this type yet.|r") end
+        table.sort(list, function(a, b)
+            if (a.chance or -1) ~= (b.chance or -1) then return (a.chance or -1) > (b.chance or -1) end
+            return a.name < b.name
+        end)
+        local columns = { { function(e) return Lower(e.name) end }, nil, nil,
+            { function(e) return CS.RateFloor(e.chance and e.chance / 100, e.k) end, true }, nil, default = 4 }
+        ApplySort(list, "disenchantsInto", columns)
+        local rows = {}
+        for i, e in ipairs(list) do
+            local color = QualityColor(e.id)
+            local tip = { e.name, e.chance and ("%.2f%% over %d disenchanted"):format(e.chance, e.k) or "Nobody has counted it yet" }
+            if e.chance then
+                tip[#tip + 1] = tierPool.own > 0 and ("%d of those are your own"):format(tierPool.own)
+                    or "All counted by other players"
+            end
+            if e.rare then tip[#tip + 1] = "Only now and then" end
+            tip[#tip + 1] = GOLD .. "Click to see where else it comes from|r"
+            rows[i] = { cells = { color and (color.hex .. e.name .. "|r") or e.name, "", "",
+                e.chance and ("%s%.2f%%|r"):format(GOLD, e.chance) or (GREY .. "no data|r"),
+                e.chance and ("%s(%d)|r"):format(GREY, e.k) or "" }, tip = tip, item = e.id, lookup = e.id }
+        end
+        AddTable({ "Material", "", "", "Chance", "" }, rows, SOURCE_COLUMNS, "disenchantsInto", "sources", nil, columns)
+    end
 end
 
 -- Which items an enchanter disenchants for it, by quality and item level; only enchanters see it
@@ -1103,7 +1166,7 @@ local function AddDisenchantRule(itemID)
     for _, place in ipairs({ { "bagGear", "Bags" }, { "bankGear", "Bank" } }) do
         for id, n in pairs(mine[place[1]] or {}) do
             local name, _, quality, level = C_Item.GetItemInfo(id)
-            for _, r in ipairs(level and rules or {}) do
+            for _, r in ipairs(CS:CanDisenchant(id) and rules or {}) do
                 if r[1] == quality and level >= r[2] and level <= r[3] then
                     rows[#rows + 1] = { cells = { ITEM_QUALITY_COLORS[quality].hex .. name .. "|r",
                         GREY .. place[2] .. (n > 1 and (" " .. n) or "") .. "|r" }, tip = { name, r[4] and
@@ -1830,7 +1893,7 @@ local function AddWhereToGet(itemID, makersShown)
     any = AddAbility(itemID) or any
     any = AddDevice(itemID) or any
     any = AddDisenchantRule(itemID) or any
-    any = AddDisenchants(itemID, gathers) or any
+    any = AddDisenchants(itemID) or any
     local filtered = sourceFilter ~= nil
     sourceFilter = nil
     -- this account's own records name the zone in brackets, so the zone switch reads it there
@@ -1886,15 +1949,22 @@ local function DrawItemPage(itemID)
     detail.Name:SetText(CS:ItemName(itemID) or ("item " .. itemID))
     if color then detail.Name:SetTextColor(color.r, color.g, color.b) else detail.Name:SetTextColor(1, 1, 1) end
     local uses, taught = CS:GetUses(itemID), CS:GetTaught(itemID)
+    -- gear is neither: its bag counts aren't kept and it has no source data, only what it disenchants into
+    local counted = CS:IsCountedItem(itemID)
     detail.Sub:SetText(uses and ("Used in %d recipe%s"):format(#uses, #uses == 1 and "" or "s")
         or taught and ("Teaches " .. (CS.recipes[taught[1]].n or "a recipe") .. (#taught > 1 and (" and %d more"):format(#taught - 1) or ""))
-        or (GREY .. "Not used in any recipe you can learn|r"))
+        or not counted and "" or (GREY .. "Not used in any recipe you can learn|r"))
     cursor = -6 - SLOT
     -- the compendium keeps its list, so the recipes that use the reagent are one click away here
     if compendium and uses then
         cursor = cursor - 6
         AddRow({ { "|A:Cursor_trainer_32:18:18|a " .. GOLD .. ("Used in %d recipe%s|r"):format(#uses, #uses == 1 and "" or "s"), DETAIL_W } },
             { "Click to see the recipes that use it" }, nil, function() Browser:Show("item:" .. itemID) end)
+    end
+    if not counted then
+        AddDisenchantsInto(itemID)
+        content:SetHeight(-cursor + 12)
+        return
     end
     local have, alts, bank = CS:ItemCounts(itemID)
     AddSection("You have")
@@ -1905,6 +1975,7 @@ local function DrawItemPage(itemID)
         for k = 1, #alts do parts[k] = alts[k][1] .. " " .. alts[k][2] end
         AddText(GREY .. "Alts: " .. table.concat(parts, ", ") .. "|r")
     end
+    AddDisenchantsInto(itemID)
     local makers = CS:GetMakers(itemID)
     if makers then AddMakers(itemID, makers) end
     AddSection("Where to get it")
@@ -2795,13 +2866,16 @@ local function ItemView(itemID)
     local taught = not uses and CS:GetTaught(itemID)
     -- reagents and recipe items get a page of their own, opened on a new lookup; a redraw stays on what the reader
     -- picked. Other items have no source data, so they get none.
-    local hasPage = CS.usedIn[itemID] ~= nil or CS.recipeItems[itemID] ~= nil
+    local hasSources = CS:IsCountedItem(itemID)
+    local gear = CS:MayDisenchant(itemID)
+    local hasPage = hasSources or gear
     local page = hasPage and (wasPage or not (renderKeep or restoring))
     local list = ProfessionSections(uses or taught or nil, uses and itemID or nil)
     itemPage = page
     if page then selectedRecipe = nil end
     if hasPage then
-        table.insert(list, 1, { page = true, itemID = itemID, icon = C_Item.GetItemIconByID(itemID), left = "Where to get it" })
+        table.insert(list, 1, { page = true, itemID = itemID, icon = C_Item.GetItemIconByID(itemID),
+            left = hasSources and "Where to get it" or "What it disenchants into" })
         table.insert(list, 2, { spacer = true })
     end
     local n, nProfs, seen = uses and #uses or 0, 0, {}
@@ -2813,12 +2887,14 @@ local function ItemView(itemID)
     local sub = n > 0 and ("Used in %d recipe%s across %d profession%s"):format(n, n == 1 and "" or "s", nProfs, nProfs == 1 and "" or "s")
         or taught and ("Teaches %d %s recipe%s"):format(#taught, CS.recipes[taught[1]].p or "", #taught == 1 and "" or "s")
         or CS.recipeItems[itemID] and "Teaches no recipe you can learn"
-        or (CS.usedIn[itemID] and "Only used in recipes the opposite faction learns" or "Not used in any recipe")
+        or CS.usedIn[itemID] and "Only used in recipes the opposite faction learns"
+        or gear and "Can be disenchanted" or "Not used in any recipe"
     SetHeading(C_Item.GetItemIconByID(itemID), CS:ItemName(itemID) or ("item " .. itemID), sub, itemID)
     if #list == (hasPage and 2 or 0) then
         if n > 0 or taught then return list, FILTERED end
         if CS.recipeItems[itemID] then return list, "Only the opposite faction can learn what this teaches." end
-        return list, CS.usedIn[itemID] and "Only used in recipes the opposite faction learns." or "No recipe uses this item."
+        return list, CS.usedIn[itemID] and "Only used in recipes the opposite faction learns."
+            or not gear and "No recipe uses this item." or nil
     end
     return list
 end
@@ -2830,12 +2906,19 @@ local function MadeView(itemID)
     local makers = CS:GetMakers(itemID)
     local list = ProfessionSections(makers)
     local n = makers and #makers or 0
+    -- crafted gear still opens on its recipes, except on Alt+Click: the player holds it and may disenchant it
+    local listed, gear = #list > 0, CS:MayDisenchant(itemID)
+    if gear then
+        table.insert(list, 1, { page = true, itemID = itemID, icon = C_Item.GetItemIconByID(itemID), left = "What it disenchants into" })
+        table.insert(list, 2, { spacer = true })
+        if Browser.altClicked or wasPage and (renderKeep or restoring) then itemPage, selectedRecipe = true, nil end
+    end
     SetHeading(C_Item.GetItemIconByID(itemID), CS:ItemName(itemID) or ("item " .. itemID),
         n > 0 and ("Made by %d recipe%s"):format(n, n == 1 and "" or "s")
             or (CS.madeBy[itemID] and "Only made by the opposite faction" or "No recipe makes this"), itemID)
-    if #list == 0 then
-        if n > 0 then return nil, FILTERED end
-        return nil, CS.madeBy[itemID] and "Only the opposite faction can make this." or "No recipe makes this item."
+    if not listed then
+        if n > 0 then return list, FILTERED end
+        return list, CS.madeBy[itemID] and "Only the opposite faction can make this." or "No recipe makes this item."
     end
     return list
 end
@@ -2987,7 +3070,9 @@ end
 local function SearchText(query)
     if query:match("^reagents:") then return searchBox:SetText(cmpSearch) end
     local itemID = CS.ItemIDFromText(query) or tonumber(query:match("^made:(%d+)$"))
-    searchBox:SetText(itemID and CS:ItemName(itemID) or query)
+    -- gear no recipe uses or makes isn't found by its name, so the box stays empty
+    local unlisted = itemID and not CS:IsCountedItem(itemID) and not CS.madeBy[itemID] and CS:MayDisenchant(itemID)
+    searchBox:SetText(unlisted and "" or itemID and CS:ItemName(itemID) or query)
 end
 
 -- The first opening draws every texture for the first time, and textures load in the background: the window stays
@@ -3155,6 +3240,8 @@ local function Relabel(arrived)
         if reordered then Render(true) elseif cmpItem then ShowDetail(true) end
         return
     end
+    -- gear's page depends on its quality and level, which just arrived
+    if currentItem and arrived[currentItem] and CS.IsGear(currentItem) then return Render(true) end
     scrollBox:ForEachFrame(function(row)
         local id = row.itemID
         local data = id and arrived[id] and row.GetElementData and row:GetElementData()
@@ -3332,7 +3419,11 @@ function Browser:OnEnable()
     hooksecurefunc("HandleModifiedItemClick", function(link)
         if not link or CS.IsSecret(link) or not link:find("item:") then return end
         if IsAltKeyDown() and not IsShiftKeyDown() and not IsControlKeyDown() then
-            self:Show(link)
+            -- cleared even if the page errors, or crafted gear would keep opening on its disenchant page
+            self.altClicked = true
+            local ok, err = pcall(self.Show, self, link)
+            self.altClicked = false
+            if not ok then geterrorhandler()(err) end
         elseif IsShiftKeyDown() and searchBox and searchBox:HasFocus() then
             searchBox:ClearFocus()
             self:Show(link)

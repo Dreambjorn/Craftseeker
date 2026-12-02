@@ -60,6 +60,57 @@ for quality = 2, 4 do
     end
 end
 
+-- The tier an item disenchants by, and whether it is a weapon (2) or armor (4); nil for anything else, and until the
+-- client has the item
+function CS:DisenchantTier(itemID)
+    local _, _, quality, level = C_Item.GetItemInfo(itemID)
+    if not level then return nil end
+    local class = select(6, C_Item.GetItemInfoInstant(itemID))
+    if class ~= 2 and class ~= 4 then return nil end
+    for _, t in ipairs(self.DISENCHANT_TIERS) do
+        if t[1] == quality and level >= t[2] and level <= t[3] then return t, class end
+    end
+end
+
+-- The same, and nothing for gear the game's data says can't be disenchanted
+function CS:CanDisenchant(itemID)
+    local tier, class = self:DisenchantTier(itemID)
+    local no = self.BUILTIN_NO_DISENCHANT
+    if tier and not (no and no:find("," .. itemID .. ",", 1, true)) then return tier, class end
+end
+
+-- Whether to show what it disenchants into: also for gear the client still loads, which may turn out not to
+function CS:MayDisenchant(itemID)
+    return self:CanDisenchant(itemID) ~= nil or (self.IsGear(itemID) and self:ItemPending(itemID))
+end
+
+-- Every counted disenchant added up by tier and class: { { tier, class, k, own, items }, ... }, and the items of no
+-- known tier. While the client loads an item its tier isn't known, so the last answer stands, nil at first
+local lastPools, lastLoose
+function CS:DisenchantPools()
+    local byKey, pools, loose, waiting = {}, {}, {}, false
+    for id, t in pairs(self:Disenchants()) do
+        local tier, class = self:DisenchantTier(id)
+        if tier then
+            byKey[tier] = byKey[tier] or {}
+            local p = byKey[tier][class]
+            if not p then
+                p = { tier = tier, class = class, k = 0, own = 0, items = {} }
+                byKey[tier][class] = p
+                pools[#pools + 1] = p
+            end
+            p.k, p.own = p.k + t.k, p.own + t.own
+            for material, times in pairs(t.items) do p.items[material] = (p.items[material] or 0) + times end
+        elseif self.IsGear(id) and self:ItemPending(id) then
+            waiting = true
+        else
+            loose[id] = t
+        end
+    end
+    if not waiting then lastPools, lastLoose = pools, loose end
+    return lastPools, lastLoose
+end
+
 -- The object a fishing catch is looted from: QuestieDB lists fish caught where it has no zone as its drops
 CS.FISHING_BOBBER = 35591
 

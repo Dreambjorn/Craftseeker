@@ -82,18 +82,11 @@ function CS:OnInitialize()
     self:RegisterChatCommand("craftseeker", "SlashCommand")
 end
 
--- Containers opened and items disenchanted, by anyone: their names load early, so a page never shows "Item 12345"
+-- What other players share later loads as it arrives (Share.lua)
 function CS:OnEnable()
     C_Timer.After(5, function()
-        for _, book in ipairs({ self.data.gather.c, self.data.gather.e }) do
-            for id in pairs(book or {}) do self:LoadItem(id) end
-        end
-        for _, peer in pairs(self.data.shared) do
-            local g = peer.gather or {}
-            for _, book in ipairs({ g.c, g.e }) do
-                for id in pairs(book or {}) do self:LoadItem(id) end
-            end
-        end
+        self:LoadGathered(self.data.gather)
+        for _, peer in ipairs(self:Installs()) do self:LoadGathered(peer.gather) end
     end)
 end
 
