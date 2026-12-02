@@ -1,7 +1,7 @@
 # Craftseeker
 Craftseeker is a reagent and recipe browser for WoW: Forever, laid out like the profession window.
 
-Alt+Click any item to see every recipe it goes into, how to learn each one, and where to get it.
+Alt+Click any item to see every recipe it goes into, how to learn each one, and where to get it. Alt+Click gear to see what it disenchants into.
 
 <img alt="Start page with your reagents and professions" src="https://raw.githubusercontent.com/Dreambjorn/Craftseeker/main/.github/images/start-page.webp" />
 
@@ -11,7 +11,9 @@ What it shows:
 - Recipes That Use or Make an Item
 - How to Learn Every Recipe
 - Reagent Sources and Drop Rates
+- Prices by Reputation
 - Reagent Compendium
+- What Gear Disenchants Into
 - Disenchanting for Enchanters
 - Your Professions, Known and to Learn
 - Profession Categories and Skill-Ups
@@ -37,11 +39,15 @@ Workbench holds your favorites, tracked recipes, reagents and professions, while
 
 ---
 
-Drop rates improve as you play. Every loot, gathered node, disenchant and catch is counted and shared with other Craftseeker users online, who pass it on to players you never meet. Disenchant chances add up items of one quality and level band, or show each item on its own.
+Drop rates improve as you play. Every loot, gathered node, disenchant and catch is counted and shared with other Craftseeker users online, who pass it on to players you never meet. Rates also count tries that didn't give the item. Disenchant chances add up items of one quality and level band, or show each item on its own.
 
 <img alt="Drop rates by creature and the containers a reagent comes from" src="https://raw.githubusercontent.com/Dreambjorn/Craftseeker/main/.github/images/source-tables.webp" />
 
 <img alt="Zones a fish is caught in" src="https://raw.githubusercontent.com/Dreambjorn/Craftseeker/main/.github/images/fishing-zones.webp" />
+
+---
+
+Vendor and trainer prices say which reputation they need, where that's known. Hover a row to see every recorded price.
 
 ---
 
@@ -103,13 +109,13 @@ With [QuestieDB](https://github.com/Questie/QuestieDB) installed, Craftseeker al
 
 ## Credits
 
-- Drop rates and skinning: Drop Tables contributors, https://github.com/valcheffnet/DropTables (CC BY-SA 4.0), and the Polestar authors' Recorder sessions, https://github.com/fitzforge/polestar (CC BY 4.0). The rate, gathering and creature-place tables are shared under CC BY-SA 4.0.
+- Drop rates and skinning: Forever Drop Tables contributors, https://github.com/valcheffnet/DropTables (CC BY-SA 4.0), and the Polestar authors' Recorder sessions, https://github.com/fitzforge/polestar (CC BY 4.0). The rate, gathering and creature-place tables are shared under CC BY-SA 4.0.
 - Drop Tables' database also carries data from Blackthornes Farmer, https://github.com/Blackthornes/Blackthornes_Farmer (MIT), and Everloot, https://everloot.app (CC BY-SA 4.0).
 - Recipe sources: WhatsTraining, https://github.com/fusionpit/WhatsTraining (MIT).
 - Which profession opens each herb and ore node: GatherLite, https://github.com/Wuild/GatherLite (MIT).
 - Trainers, vendors and creature names: Data from Efficient Games (https://efficient.games), licensed under CC BY 4.0.
 - Creature places, quest names and givers, fishing zones: AllTheThings, https://github.com/ATTWoWAddon/AllTheThings (MIT).
-- Libraries: Ace3, LibDataBroker, LibDBIcon, ChatThrottleLib and LibDeflate, each under its own licence in its `Libs` folder or file header; LibDataBroker states none.
+- Libraries: Ace3, CallbackHandler, LibStub, LibDataBroker, LibDBIcon, ChatThrottleLib and LibDeflate, each under its own licence in its `Libs` folder or file header; LibDataBroker states none.
 - Full notices: `DATA-NOTICES.md`.
 
 ## License
