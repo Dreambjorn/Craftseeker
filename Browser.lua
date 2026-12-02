@@ -2110,6 +2110,8 @@ local function Build()
     f:SetPortraitToAsset(DEFAULT_ICON)
     f:Hide()
     tinsert(UISpecialFrames, "CraftseekerBrowser")
+    -- the template's X calls HideUIPanel, which refuses addons in combat (UIParentPanelManager, forever branch)
+    f.CloseButton:SetScript("OnClick", function() f:Hide() end)
 
     title = Text(f, "GameFontHighlightLarge2")
     title:SetPoint("TOPLEFT", 66, -30)

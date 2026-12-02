@@ -361,6 +361,8 @@ local function Build()
     win:SetTitle("Craftseeker profiler")
     win:SetPortraitToAsset("Interface\\Icons\\INV_Misc_PocketWatch_01")
     tinsert(UISpecialFrames, "CraftseekerProfiler")
+    -- as for the browser window: the template's X does nothing in combat
+    win.CloseButton:SetScript("OnClick", function() win:Hide() end)
 
     local toggle = CreateFrame("Button", nil, win, "UIPanelButtonTemplate")
     toggle:SetSize(BUTTON_W, 22)
