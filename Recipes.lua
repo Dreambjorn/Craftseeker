@@ -820,6 +820,190 @@ function CS:GetGatherRates(itemID)
     return hit or nil
 end
 
+-- After login, out of combat, what the window's first page needs is built WARM_MS of each frame, as the compendium's
+-- index is: in one go it stalled the first opening. A lookup meanwhile builds as before, and the warm-up drops its copy
+local WARM_MS, WARM_TRIES = 3, 3
+local warmUntil, warmed = 0, false
+
+-- Holds the work to the next frame once this one's share is used; true when gone() says it is no longer wanted
+local function Hold(gone)
+    return function()
+        if debugprofilestop() < warmUntil then return false end
+        coroutine.yield()
+        return gone()
+    end
+end
+
+-- A source's sum for built (totalsFor or gatherFor), kept as Stale would keep it; started again when its data changed
+local function Warm(self, built, source, sum, keep)
+    for _ = 1, WARM_TRIES do
+        if built[source] ~= nil then return end
+        local version, changes = self.sourceVersion and self.sourceVersion[source] or 0, fdChanges
+        local function Gone()
+            return built[source] ~= nil or (self.sourceVersion and self.sourceVersion[source] or 0) ~= version
+                or source == "fd" and fdChanges ~= changes
+        end
+        local a, b, same = sum(self, Hold(Gone))
+        if a and not Gone() and (not same or same()) then
+            keep(a, b)
+            built[source] = version
+            builtAt[built] = builtAt[built] or {}
+            builtAt[built][source] = GetTime()
+            return
+        end
+    end
+end
+
+function CS:WarmUp()
+    if warmed then return end
+    warmed = true
+    local work = coroutine.create(function()
+        Warm(self, totalsFor, "shared", SumShared, function(t, f) sharedTotals, sharedFrom = t, f end)
+        Warm(self, totalsFor, "fd", SumFD, function(t, f) fdTotals, fdFrom = t, f end)
+        coroutine.yield()
+        self:BuildTotals() -- ours and Drop Tables users': few
+        if not builtinGather then
+            local index, skins = SumBuiltinGather(self, Hold(function() return builtinGather ~= nil end))
+            if index and not builtinGather then builtinGather, builtinSkins = index, skins end
+        end
+        Warm(self, gatherFor, "shared", SumSharedGather, function(index, tries)
+            gatherStamp, disenchantStamp = gatherStamp + 1, disenchantStamp + 1
+            sharedGather, sharedTries = index, tries
+        end)
+        Warm(self, gatherFor, "fd", SumFDGather, function(index, tries)
+            gatherStamp = gatherStamp + 1
+            fdGather, fdTries = index, tries
+        end)
+        coroutine.yield()
+        BuildGather(self)
+        -- each of these in a frame of its own
+        coroutine.yield()
+        self:HasFinds(0)
+        coroutine.yield()
+        self:IsSourceNpc(0)
+        coroutine.yield()
+        self:GetTrainers(0)
+        coroutine.yield()
+        self:CountRecipes()
+        local reagents = {}
+        for itemID in pairs(self.usedIn) do reagents[#reagents + 1] = itemID end
+        local Next = Hold(function() return false end)
+        for _, itemID in ipairs(reagents) do
+            self:GetUses(itemID)
+            Next()
+        end
+    end)
+    local ticker
+    -- profiled by name, so its slices show in /cs profiler
+    ticker = C_Timer.NewTicker(0, CS.Profile("Warm-up", function()
+        if UnitAffectingCombat("player") then return end
+        warmUntil = debugprofilestop() + WARM_MS
+        local ok, err = coroutine.resume(work)
+        if not ok then
+            ticker:Cancel()
+            geterrorhandler()(err)
+        elseif coroutine.status(work) == "dead" then
+            ticker:Cancel()
+        end
+    end))
+end
+
+-- Our tries that gave nothing counted, to share: [source key] = times. Only of sources someone found something in, or
+-- the built-in data lists: quest objects and the like would only fill everyone's data.
+-- Looks up our few records directly: the gathering indexes take megabytes, and sharing runs with the window closed
+function CS:OwnMisses()
+    local out, open, left = {}, { k = {}, g = {}, c = {} }, 0
+    for book, records in pairs(self.data.gather) do
+        for id, e in pairs(records) do
+            if (e.k or 0) > 0 and not next(e.i or {}) then
+                local key, kind, prof = SourceKey(book, id, e.p)
+                if kind == "e" then
+                    out[key] = (out[key] or 0) + e.k
+                else
+                    open[kind][id], left = { key = key, p = prof, k = e.k }, left + 1
+                end
+            end
+        end
+    end
+    local function Found(kind, id, prof)
+        local miss = open[kind][id]
+        if miss and (kind ~= "k" or miss.p == prof) then
+            out[miss.key], open[kind][id], left = miss.k, nil, left - 1
+        end
+    end
+    local function Look(gather)
+        for kind, misses in pairs(open) do
+            for id, e in pairs(gather and gather[kind] or {}) do
+                if misses[id] and next(e.i or {}) then Found(kind, id, e.p) end
+            end
+        end
+    end
+    if left == 0 then return out end
+    for _, peer in ipairs(self:Installs()) do Look(peer.gather) end
+    for _, peer in pairs(self.data.bridges.fdLists) do
+        local list, i = peer.gathered, 1
+        while list[i] do
+            if list[i + 5] > 0 then Found(list[i], list[i + 1], list[i + 2]) end
+            i = i + 6 + 2 * list[i + 5]
+        end
+    end
+    for npc in pairs(self.data.bridges.dtSkins or {}) do Found("k", npc, "Skinning") end
+    if left == 0 then return out end
+    local known = (self.BUILTIN_PLAYER_SOURCES or {})[2]
+    for kind, misses in pairs(known and open or {}) do
+        for id, miss in pairs(misses) do
+            if known:find("," .. miss.key .. ",", 1, true) then Found(kind, id, miss.p) end
+        end
+    end
+    for _, list in pairs(self.BUILTIN_GATHER or {}) do
+        for i = 1, #list, 5 do Found(list[i] == 1 and "k" or "g", list[i + 1], GATHER_PROF[list[i + 2]]) end
+    end
+    for _, src in pairs(self.BUILTIN_ITEM_SOURCES or {}) do
+        for _, id in ipairs(src[3]) do Found("g", id) end
+        for _, id in ipairs(src[5] or {}) do Found("c", id) end
+    end
+    return out
+end
+
+-- Disenchants counted by us and other Craftseeker users: [itemID] = { k, own, items = { [material] = times } }. The
+-- index above holds an item only under what it gave, so its chances leave out the disenchants that gave something else
+local disenchants, disenchantsFor
+function CS:Disenchants()
+    BuildGather(self)
+    if disenchants and disenchantsFor == disenchantStamp then return disenchants end
+    disenchants, disenchantsFor = {}, disenchantStamp
+    local function Add(gather, misses, own)
+        -- one player's disenchants of an item can come apart; they are weighed together, as above
+        local all = {}
+        local function Take(id, e)
+            if (e.k or 0) <= 0 then return end
+            local t = all[id] or { k = 0, items = {} }
+            all[id], t.k = t, t.k + e.k
+            for material, times in pairs(e.i or {}) do t.items[material] = (t.items[material] or 0) + times end
+        end
+        for _, kind in ipairs({ "e", "c" }) do
+            for id, e in pairs(gather and gather[kind] or {}) do
+                if kind == "e" or self.IsGear(id) then Take(id, e) end
+            end
+        end
+        for key, n in pairs(misses or {}) do
+            local id = key:byte() == 101 and tonumber(key:sub(2)) -- "e<item>"
+            if id then Take(id, { k = n }) end
+        end
+        for id, one in pairs(all) do
+            local t, tries = disenchants[id] or { k = 0, own = 0, items = {} }, own and 0 or one.k
+            disenchants[id], t.k = t, t.k + Weigh(one.k, tries)
+            if own then t.own = t.own + one.k end
+            for material, times in pairs(one.items) do
+                t.items[material] = (t.items[material] or 0) + Weigh(times, tries)
+            end
+        end
+    end
+    Add(self.data.gather, nil, true)
+    for _, peer in ipairs(self:Installs()) do Add(peer.gather, peer.misses, false) end
+    return disenchants
+end
+
 function CS.PlayerFaction()
     return FACTION_CODE[UnitFactionGroup("player")] or 0
 end
