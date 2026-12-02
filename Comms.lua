@@ -231,6 +231,19 @@ function CS.FromBase36(s)
     return tonumber(s, 36)
 end
 
+-- Our counts have news. They are dated by the server's clock, as a wrong one here would make others refuse them; a date
+-- up to AHEAD later, from an earlier version's clock, still has to move on
+CS.AHEAD = 86400
+function CS:News()
+    local now, last = GetServerTime(), self.data.countsStamp or 0
+    self.data.countsStamp = last > now and last <= now + CS.AHEAD and last + 1 or now
+end
+
+-- A date no clock can give yet: a wrong clock or made up, and whatever has it would keep out all that comes after
+function CS.IsFuture(stamp)
+    return stamp > GetServerTime() + CS.AHEAD
+end
+
 -- Other players' counts not refreshed for this long are dropped at login, so saved data doesn't grow for ever
 CS.PEER_MAX_AGE = 30 * 86400
 

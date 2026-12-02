@@ -659,7 +659,7 @@ function Share:SendData(chatType, target, compressed)
     if not (reply and reply.stamp == stamp and reply.at > stamp) then
         local data = self:Serialize()
         if compressed then data = Deflate:EncodeForWoWAddonChannel(Deflate:CompressDeflate(data)) end
-        reply = { stamp = stamp, at = time(), data = data }
+        reply = { stamp = stamp, at = GetServerTime(), data = data }
         built[kind] = reply
     end
     local data = reply.data
@@ -731,6 +731,13 @@ end
 local function Wanted(key, stamp, held)
     if key:sub(1, 1) == "t" then return stamp ~= held end
     return stamp > held
+end
+
+-- A stamp that can be real: a date no clock gives yet, or a revision nobody reaches, would keep out all newer copies
+local function Real(key, stamp)
+    local kind = key:sub(1, 1)
+    if kind == "c" or kind == "l" then return not CS.IsFuture(stamp) end
+    return kind ~= "f" or stamp <= CS.FD_REV_MAX
 end
 
 -- A copy that arrived is never fetched again this session: two holders whose Drop Tables sums differ would otherwise
@@ -1021,7 +1028,7 @@ function Share:StoreRelay(key, stamp, text, sender, install)
     -- an install's own uncut data may replace the cut copy its older-style reply left at the same stamp; a smaller
     -- Drop Tables copy may still hold mobs we lack
     local held = HeldStamp(key)
-    if (stamp < held and kind ~= "t") or (stamp == held and id ~= install) then return end
+    if not Real(key, stamp) or (stamp < held and kind ~= "t") or (stamp == held and id ~= install) then return end
     if kind == "c" then
         local counts, prices, objects, objectPins, npcs, gather, quests, proven, fish, locale, trainers, trainerPrices =
             Share.Parse(text)
@@ -1140,6 +1147,7 @@ end
 -- A holder offers a source: a new job, or one more holder for it
 function Share:Offer(key, stamp, t, target, who, install)
     if not ValidKey(key) then return end
+    if not Real(key, stamp) then return end
     Offered(key, who, install)
     if not Wanted(key, stamp, HeldStamp(key)) or Fetched(key, stamp) then return end
     local job = jobOf[key]
@@ -1700,6 +1708,8 @@ function Share:OnEnable()
     if not CS.data.install then
         CS.data.install = ("%08x"):format(math.random(0, 0x7fffffff))
     end
+    -- a date from a clock that was far ahead: others refuse it
+    if CS.IsFuture(CS.data.countsStamp or 0) then CS:News() end
     Share.Trim()
     CleanOldPeers()
     CS.PruneUnreachable()

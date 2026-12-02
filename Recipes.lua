@@ -123,7 +123,7 @@ function CS:Prove(recipeID)
     self.data.proven[recipeID] = true
     self:VisibilityChanged()
     if self:NeedsProof(recipeID) then
-        self.data.countsStamp = time()
+        self:News()
         self:CountsChanged(true)
         AceEvent:SendMessage("CRAFTSEEKER_FILTER") -- the recipe may be listed now
     end

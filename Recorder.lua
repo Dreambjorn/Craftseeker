@@ -97,7 +97,7 @@ local function Learn(npc, name, level, near, unit)
             if e.f ~= code then e.f, news = code, true end
         end
     end
-    if news then CS.data.countsStamp = time() end
+    if news then CS:News() end
     CS:ForgetSeenNpc(npc)
 end
 CS.LearnNpc = Learn
@@ -243,7 +243,7 @@ function Recorder:MERCHANT_SHOW()
     if npc and (sells or CS:IsSourceNpc(npc)) then Learn(npc, vendor, UnitLevel("npc"), true, "npc") end
     -- a new price is news for other Craftseeker users, like new loot, and redraws an open window
     if changed then
-        CS.data.countsStamp = time()
+        CS:News()
         CS:CountsChanged(true)
     end
 end
@@ -350,14 +350,14 @@ local function RecordObject(guid)
     if not id then return end
     if not CS.data.objectPins[id] then
         CS.data.objectPins[id] = PlayerPin()
-        if CS.data.objectPins[id] then CS.data.countsStamp = time() end
+        if CS.data.objectPins[id] then CS:News() end
     end
     local zone = Zone()
     if not zone then return end
     local zones = CS.data.objects[id] or {}
     CS.data.objects[id] = zones
-    if not zones[Zone()] then CS.data.countsStamp = time() end
-    zones[Zone()] = (zones[Zone()] or 0) + 1
+    if not zones[zone] then CS:News() end
+    zones[zone] = (zones[zone] or 0) + 1
 end
 
 function Recorder:LOOT_READY()
@@ -407,7 +407,7 @@ function Recorder:LOOT_READY()
         end
         if item then
             Gather("e", item, "Disenchanting", nil, items)
-            CS.data.countsStamp = time()
+            CS:News()
             CS:CountsChanged(true)
         end
         return
@@ -477,7 +477,7 @@ function Recorder:LOOT_READY()
         Met(NpcOf(guid), guid)
     end
     if next(opened) or next(gathered) or fished then
-        CS.data.countsStamp = time()
+        CS:News()
         CS:CountsChanged(true)
     end
 end
@@ -516,7 +516,7 @@ function Recorder:QuestRewards()
     for item in pairs(items) do
         if not q.i[item] then q.i[item], news = true, true end
     end
-    if news then CS.data.countsStamp = time() end
+    if news then CS:News() end
 end
 
 -- A trainer's services prove the recipes they name, within the profession most names belong to; a name two recipes
@@ -570,7 +570,7 @@ function Recorder:TRAINER_UPDATE()
     if news then
         CS.data.trainers[npc] = book
         CS.data.trainerPrices[npc] = next(prices) and prices or nil
-        CS.data.countsStamp = time()
+        CS:News()
         CS:CountsChanged(true)
     end
 end
