@@ -394,6 +394,11 @@ function Recorder:LOOT_READY()
         end
         return
     end
+    -- leather from a creature was skinned, even when its cast wasn't seen or comes later
+    for slot = 1, gathering and 0 or GetNumLootItems() do
+        local link, guid = GetLootSlotLink(slot), GetLootSourceInfo(slot)
+        if link and NpcOf(guid) and CS.SKINS[CS.ItemIDFromText(link)] then gathering = "Skinning" end
+    end
     local opened, gathered, placed, fished = {}, {}, {}, false
     for slot = 1, GetNumLootItems() do
         local link = GetLootSlotLink(slot)

@@ -132,9 +132,14 @@ local function SerializeSource(src, own, cap)
     local locale = own and GetLocale() or src.locale
     if locale then Add({ "l" .. locale }) end
     for npc, c in pairs(src.counts or {}) do
-        if (c.opened or 0) > 0 and (not own or c.items or CS:IsRelevantNpc(npc)) then
-            local fields = { npc, c.opened }
-            for item, n in pairs(c.items or {}) do fields[#fields + 1] = item .. ":" .. n end
+        -- ours go out without what was skinned; other players' as they came, for the readers to clean
+        local opened = c.opened or 0
+        if own then opened = CS.LootedCorpses(opened, c.items) end
+        if opened > 0 and (not own or c.items or CS:CountsEmpty(npc)) then
+            local fields = { npc, opened }
+            for item, n in pairs(c.items or {}) do
+                if not (own and CS.SKINS[item]) then fields[#fields + 1] = item .. ":" .. n end
+            end
             Add(fields)
         end
     end

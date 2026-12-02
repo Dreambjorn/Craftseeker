@@ -323,9 +323,11 @@ local function AddCounts(into, from, counts, own)
         if own then e.own = e.own + opened end
         e.name = e.name or c.name
         for item, drops in pairs(c.items or {}) do
-            e.items[item] = (e.items[item] or 0) + drops
-            from[item] = from[item] or {}
-            from[item][npc] = true
+            if not SKINS[item] then
+                e.items[item] = (e.items[item] or 0) + Weigh(drops, tries)
+                from[item] = from[item] or {}
+                from[item][npc] = true
+            end
         end
     end
 end
@@ -470,9 +472,11 @@ function CS:BuildTotals()
                 for bucket, m in pairs(o.b) do
                     t.kills, t.lootable, t.opened = t.kills + m[1], t.lootable + m[2], t.opened + m[3]
                     for item, drops in pairs(o.i[bucket] or {}) do
-                        t.items[item] = (t.items[item] or 0) + drops
-                        dtFrom[item] = dtFrom[item] or {}
-                        dtFrom[item][npc] = true
+                        if not SKINS[item] then
+                            t.items[item] = (t.items[item] or 0) + drops
+                            dtFrom[item] = dtFrom[item] or {}
+                            dtFrom[item][npc] = true
+                        end
                     end
                 end
             end
