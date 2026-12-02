@@ -980,7 +980,19 @@ local function Gone(t, target)
     return t == "WHISPER" and CS.IsUnreachable(target)
 end
 
+local pushWaits = false
 local function PushNext()
+    -- no new source starts in a lockdown: its pieces would only fill what is held back
+    if pushQueue[1] and not pushing and CS.MessagingBlocked() then
+        if not pushWaits then
+            pushWaits = true
+            C_Timer.After(5, function()
+                pushWaits = false
+                PushNext()
+            end)
+        end
+        return
+    end
     while not pushing and pushQueue[1] do
         local job = table.remove(pushQueue, 1)
         -- one already known gone is skipped: their pieces would be dropped unsent, and nothing would report back

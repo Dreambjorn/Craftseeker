@@ -9,6 +9,9 @@ local RESULT = Enum.SendAddonMessageResult or {}
 local CTL = ChatThrottleLib
 local THROTTLED = RESULT.AddonMessageThrottle or 3
 local TARGET_OFFLINE = RESULT.TargetOffline
+local LOCKED = RESULT.AddOnMessageLockdown
+local HELD_MAX = 1200  -- messages a boss fight may hold back: one source has up to 1000, and no new one starts then
+local LOCKED_TRIES = 5 -- times a message the game refused in lockdown is held again
 local held, flushing = {}, false
 local Transmit
 
@@ -155,7 +158,20 @@ local function Flush()
     for _, m in ipairs(list) do Transmit(m) end
 end
 
+local function Hold(m)
+    if #held < HELD_MAX then held[#held + 1] = m end
+    if not flushing then
+        flushing = true
+        C_Timer.After(5, Flush)
+    end
+end
+
 local function Sent(m, didSend, result)
+    -- queued before the lockdown, refused in it: without this piece its whole transfer would be lost
+    if not didSend and LOCKED and result == LOCKED and (m.locked or 0) < LOCKED_TRIES then
+        m.locked = (m.locked or 0) + 1
+        return Hold(m)
+    end
     if m.onSent then m.onSent(didSend) end
     if didSend and m.chatType == "WHISPER" then Remember(m) end
     -- the client may know they're gone before the server says so: no chat line then
@@ -171,14 +187,7 @@ end
 
 function Transmit(m)
     if m.chatType == "WHISPER" and CS.IsUnreachable(m.target) then return end
-    if CS.MessagingBlocked() then
-        if #held < 200 then held[#held + 1] = m end
-        if not flushing then
-            flushing = true
-            C_Timer.After(5, Flush)
-        end
-        return
-    end
+    if CS.MessagingBlocked() then return Hold(m) end
     if m.chatType == "BN" then
         CTL:BNSendGameData(m.prio, m.prefix, m.msg, "WHISPER", m.target, nil, Sent, m)
     else
