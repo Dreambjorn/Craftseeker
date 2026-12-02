@@ -95,6 +95,24 @@ end
 local GATHER_PROFS = { Skinning = true, Mining = true, Herbalism = true, Cultivation = true, Chest = true, Container = true,
     Disenchanting = true }
 
+-- Zone names travel with the game's area ids ("w,zone:id,..."), so each client shows them in its own language; ours are
+-- read from the game a few thousand a frame after login. Older versions skip the entry
+local AREA_IDS = 20000
+local areaOf = {}               -- [zone name in our language] = its lowest area id
+
+local function ScanAreas(from)
+    for id = from, math.min(from + 1999, AREA_IDS) do
+        local ok, name = pcall(C_Map.GetAreaInfo, id)
+        if ok and name and not CS.IsSecret(name) and name ~= "" and not areaOf[name] then areaOf[name] = id end
+    end
+    if from + 2000 <= AREA_IDS then C_Timer.After(0, function() ScanAreas(from + 2000) end) end
+end
+
+-- British and American English clients name everything alike
+local function Language(locale)
+    return locale == "enGB" and "enUS" or locale
+end
+
 -- Zone names can hold the separators, so ",", ";", ":" and "%" travel as %XX
 local function Escape(text)
     return (text:gsub("[%%,;:]", function(c) return ("%%%02X"):format(c:byte()) end))
@@ -251,17 +269,23 @@ local function SerializeSource(src, own, cap)
         end
     end
     -- object places as "o<object>,@map:x:y,zone:times,...", zone names escaped
-    for id, zones in pairs(src.objects or {}) do
+    for id, places in pairs(src.objects or {}) do
         local pin = src.objectPins and src.objectPins[id]
         local fields = { "o" .. id, pin and ("@%d:%d:%d"):format(pin[1], pin[2], pin[3]) or "@" }
-        for zone, n in pairs(zones) do fields[#fields + 1] = Escape(zone) .. ":" .. n end
+        for zone, n in pairs(places) do
+            zones[zone] = true
+            fields[#fields + 1] = Escape(zone) .. ":" .. n
+        end
         Add(fields)
     end
     -- fishing as "h<item>,zone:catches,...", zone names escaped (older versions skip it)
-    for item, zones in pairs(src.fish or {}) do
-        if next(zones) then
+    for item, places in pairs(src.fish or {}) do
+        if next(places) then
             local fields = { "h" .. item }
-            for zone, n in pairs(zones) do fields[#fields + 1] = Escape(zone) .. ":" .. n end
+            for zone, n in pairs(places) do
+                zones[zone] = true
+                fields[#fields + 1] = Escape(zone) .. ":" .. n
+            end
             Add(fields)
         end
     end
@@ -300,7 +324,37 @@ local function SerializeSource(src, own, cap)
         for zone in seen:gmatch(",([^,:@]+):%d+") do zones[Unescape(zone) or ""] = true end
         Add({ "n" .. npc, seen })
         -- rank and faction in an entry of their own ("f<npc>,rank,faction"), which 1.0.0 skips
-        if e.r or e.f then Add({ "f" .. npc, e.r or 0, e.f or 0 }) end
+        if ranked ~= "" then Add({ "f" .. npc, ranked }) end
+    end
+    -- the area id of each zone named, where the game knows it
+    local ids = {}
+    for zone in pairs(zones) do
+        if areaOf[zone] then ids[#ids + 1] = Escape(zone) .. ":" .. areaOf[zone] end
+    end
+    table.sort(ids)
+    for i = 1, #ids, 40 do Add({ "w", table.concat(ids, ",", i, math.min(i + 39, #ids)) }) end
+    -- tries that gave nothing counted as "z<kind>,<profession of corpses>,id:times,..." (older versions skip it). Last, so
+    -- a full text loses these first, and the most tried first: those change a rate most
+    local misses, missed = {}, src.misses or {}
+    for key in pairs(missed) do
+        if key:find("^[kgce]%d+:?%a*$") then misses[#misses + 1] = key end
+    end
+    table.sort(misses, function(a, b)
+        if missed[a] ~= missed[b] then return missed[a] > missed[b] end
+        return a < b
+    end)
+    for i = 1, math.min(#misses, MAX_MISSES), 40 do
+        local heads, byHead = {}, {}
+        for j = i, math.min(i + 39, #misses, MAX_MISSES) do
+            local kind, id, prof = misses[j]:match("^([kgce])(%d+):?(%a*)$")
+            local head = "z" .. kind .. "," .. prof
+            if not byHead[head] then
+                byHead[head] = { head }
+                heads[#heads + 1] = head
+            end
+            table.insert(byHead[head], id .. ":" .. missed[misses[j]])
+        end
+        for _, head in ipairs(heads) do Add(byHead[head]) end
     end
     return table.concat(parts, ";")
 end
@@ -327,6 +381,11 @@ function Share.Parse(text)
     for entry in text:gmatch("[^;]+") do
         local fields = { strsplit(",", entry) }
         locale = locale or fields[1]:match("^l(%a%a%a%a)$")
+        for i = 2, fields[1] == "w" and #fields or 0 do
+            local zone, id = fields[i]:match("^(.+):(%d+)$")
+            zone, id = zone and Unescape(zone), tonumber(id)
+            if zone and id and id > 0 and id <= AREA_IDS then areas[zone] = id end
+        end
         if fields[1] == "pr" then
             for i = 2, #fields do
                 local id = tonumber(fields[i])
@@ -452,15 +511,21 @@ function Share.Parse(text)
         next(misses) and misses or nil, next(areas) and areas or nil, next(costs) and costs or nil
 end
 
--- Names and zone names in another language than ours, or an unknown one, are dropped: counts stay, and rows fall back
--- to QuestieDB's or the built-in names. keep(text) says which text may stay; by default none
-local function KeepNames(peer, keep)
-    if peer.locale == GetLocale() then return peer end
-    keep = keep or function() return false end
+-- Zones sent with their area ids come in our language; other text in another or an unknown one is dropped, unless
+-- keep(text) allows it: counts stay, and rows fall back to QuestieDB's or the built-in names
+local function KeepNames(peer, keep, areas)
+    local same = Language(peer.locale) == Language(GetLocale())
+    if same and not areas then return peer end
+    keep = keep or function() return same end
     local function Zones(t)
-        for zone in pairs(t or {}) do
-            if not keep(zone) then t[zone] = nil end
+        local out = {}
+        for zone, n in pairs(t or {}) do
+            local id = areas and areas[zone]
+            local name = id and C_Map.GetAreaInfo(id)
+            if not name or CS.IsSecret(name) or name == "" then name = keep(zone) and zone or nil end
+            if name then out[name] = math.min((out[name] or 0) + n, MAX_SEEN) end
         end
+        return out
     end
     for _, book in pairs(peer.gather or {}) do
         for _, e in pairs(book) do
@@ -469,7 +534,7 @@ local function KeepNames(peer, keep)
     end
     for _, e in pairs(peer.npcs or {}) do
         if e.n and not keep(e.n) then e.n = nil end
-        Zones(e.z)
+        e.z = Zones(e.z)
     end
     for id, zones in pairs(peer.objects or {}) do peer.objects[id] = Zones(zones) end
     for item, zones in pairs(peer.fish or {}) do peer.fish[item] = Zones(zones) end
@@ -1820,6 +1885,7 @@ function Share:OnEnable()
     end
     CS.onReachable = function() self:PullNext() end
     addonVersion = C_AddOns.GetAddOnMetadata("Craftseeker", "Version")
+    C_Timer.After(10, function() ScanAreas(1) end)
     C_ChatInfo.RegisterAddonMessagePrefix(PREFIX)
     self:RegisterEvent("CHAT_MSG_ADDON")
     self:RegisterEvent("BN_CHAT_MSG_ADDON")

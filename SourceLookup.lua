@@ -73,6 +73,80 @@ function CS:NpcName(npcID)
     return self:HasQuestieDB() and NpcDB.Get(npcID, "name") or (self.BUILTIN_NAMES and self.BUILTIN_NAMES[npcID]) or nil
 end
 
+-- The game's own name for a creature, in the player's language, from a creature tooltip. One the client hasn't cached
+-- answers later with no event, so it is asked again after a redraw: three times at most, a few new ones a frame
+local gameNames, nameTries, nameFrame, nameBudget, nameRedraw = {}, {}, nil, 0, nil
+local NAME_TRIES, NAMES_PER_FRAME = 3, 20
+
+local function AskGame(npcID)
+    local data = C_TooltipInfo.GetHyperlink(("unit:Creature-0-0-0-0-%d-0000000000"):format(npcID))
+    local line = data and not CS.IsSecret(data) and data.lines and data.lines[1]
+    local name = line and line.leftText
+    if name and not CS.IsSecret(name) and name ~= "" then
+        gameNames[npcID] = name
+        return name
+    end
+end
+
+function CS:GameNpcName(npcID)
+    local name = npcID and gameNames[npcID]
+    if name or not npcID or (nameTries[npcID] or 0) >= NAME_TRIES or not C_TooltipInfo then return name end
+    if nameFrame ~= GetTime() then nameFrame, nameBudget = GetTime(), NAMES_PER_FRAME end
+    if nameBudget > 0 then
+        nameBudget, nameTries[npcID] = nameBudget - 1, (nameTries[npcID] or 0) + 1
+        name = AskGame(npcID)
+        if name then return name end
+    end
+    if not nameRedraw then
+        nameRedraw = C_Timer.NewTimer(2, function()
+            nameRedraw = nil
+            LibStub("AceEvent-3.0"):SendMessage("CRAFTSEEKER_NAMES")
+        end)
+    end
+    return nil
+end
+
+-- Creatures rows can show that no data names, asked of the game after login, five a second: the first ask makes the
+-- game fetch a name, the second reads it, so pages open named. The game keeps them between sessions
+local PREFETCH_GAP = 0.2
+function CS:PrefetchNames()
+    if not C_TooltipInfo then return end
+    local list, seen = {}, {}
+    local function Add(npc)
+        if seen[npc] then return end
+        seen[npc] = true
+        local own = self.data.npcs[npc]
+        if not self:NpcName(npc) and not (own and own.n) then list[#list + 1] = npc end
+    end
+    for _, r in pairs(self.BUILTIN_RATES or {}) do
+        for i = 1, #r, 4 do Add(r[i]) end
+    end
+    for _, gather in pairs(self.BUILTIN_GATHER or {}) do
+        for i = 1, #gather, 5 do
+            if gather[i] == 1 then Add(gather[i + 1]) end
+        end
+    end
+    for _, copy in ipairs(self:Installs()) do
+        for npc in pairs(copy.counts or {}) do Add(npc) end
+        for npc in pairs(copy.gather and copy.gather.k or {}) do Add(npc) end
+    end
+    for npc in pairs(self.data.counts) do Add(npc) end
+    for npc in pairs(self.data.bridges.dt) do Add(npc) end
+    for npc in pairs(self.data.bridges.dtSkins) do Add(npc) end
+    local i, pass = 0, 1
+    local ticker
+    ticker = C_Timer.NewTicker(PREFETCH_GAP, function()
+        i = i + 1
+        if i > #list then
+            LibStub("AceEvent-3.0"):SendMessage("CRAFTSEEKER_NAMES")
+            if pass == 2 then return ticker:Cancel() end
+            pass, i = 2, 1
+        end
+        local npc = list[i]
+        if npc and not gameNames[npc] then AskGame(npc) end
+    end)
+end
+
 -- The reputation a creature belongs to, as the game's FactionData, or nil: QuestieDB knows its faction template
 function CS:NpcReputation(npcID)
     local template = npcID and self:HasQuestieDB() and NpcDB.Get(npcID, "factionID")
@@ -130,6 +204,14 @@ function CS:ObjectInfo(objectID)
     if not o then return nil end
     local map = o[2] > 0 and C_Map.GetMapInfo(o[2])
     return o[1], { map and map.name or nil }, o[3] > 0 and { o[2], o[3] / 1000, o[4] / 1000 } or nil
+end
+
+-- ObjectInfo's name alone, without reading the spawns
+function CS:ObjectName(objectID)
+    local name = objectID and self:HasQuestieDB() and ObjectDB.Get(objectID, "name")
+    if name then return name end
+    local o = objectID and self.BUILTIN_OBJECTS and self.BUILTIN_OBJECTS[objectID]
+    return o and o[1] or nil
 end
 
 -- QuestieDB's zones for a creature (dungeon bosses have a main zone but often no spawns), or nil

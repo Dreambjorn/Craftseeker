@@ -175,6 +175,7 @@ function CS:SlashCommand(input)
         data.install, data.countsStamp = ("%08x"):format(math.random(0, 0x7fffffff)), nil
         self:GetModule("Share"):ForgetReplies() -- cached replies would still hold wiped data
         self:CountsChanged()
+        self:ForgetSeenNpc()
         self:KnownChanged()
         self:RebuildIndex()
         self:GetModule("Scanner"):ReadSpellbook()

@@ -62,6 +62,18 @@ function CS.LevelRange(level)
     return lo, tonumber(hi) or lo
 end
 
+-- A creature's level as a row shows it: the known range, widened by what we or two players saw outside it, or all
+-- players' levels where none is known. The answer stays with what was seen (SeenNpc), for the next redraw
+function CS.SeenLevel(level, seen)
+    if not level then return seen.level end
+    if seen.widened ~= level then
+        local lo, hi = CS.LevelRange(level)
+        local low, high = math.min(lo or 0, seen.sureLo or lo or 0), math.max(hi or 0, seen.sureHi or hi or 0)
+        seen.widened, seen.shown = level, lo and (low < lo or high > hi) and low .. "-" .. high or level
+    end
+    return seen.shown
+end
+
 -- A vendor price as a table shows it: "18s", "25c /5" for a stack of five
 function CS.PriceText(p)
     return CS.Money(p.copper) .. (p.stack > 1 and (GREY .. " /" .. p.stack .. "|r") or "")
@@ -87,7 +99,7 @@ function CS:IsChestRecord(text)
     if not nodeNames or nodeNamesFor ~= self.ownVersion then
         nodeNames, nodeNamesFor = {}, self.ownVersion
         for id in pairs(self.BUILTIN_NODES or {}) do
-            local name = self:ObjectInfo(id)
+            local name = self:ObjectName(id)
             if name then nodeNames[name] = true end
         end
         for _, e in pairs(self.data.gather.g or {}) do

@@ -904,20 +904,20 @@ local function Recorded(self)
     local key = (self.ownVersion or 0) .. ":" .. (self.sourceVersion and self.sourceVersion.shared or 0)
     if recorded and recordedFor == key then return recorded end
     recorded, recordedFor = {}, key
-    local function Add(npc, id, copper, npcs)
+    local function Add(npc, id, copper, e)
         local list = recorded[id] or {}
         recorded[id] = list
         for i = 1, #list, 5 do
             if list[i] == npc then return end
         end
-        local e = self.data.npcs[npc] or npcs and npcs[npc] or {}
         local f = e.f == 1 and 1 or e.f == 2 and 2 or 0
-        for _, v in ipairs({ npc, self:NpcName(npc) or e.n or ("NPC " .. npc), f, e.p and e.p[1] or 0, copper }) do
+        for _, v in ipairs({ npc, self:NpcName(npc) or e.n or self:GameNpcName(npc) or ("NPC " .. npc), f, e.p and e.p[1] or 0,
+            copper }) do
             list[#list + 1] = v
         end
     end
     for npc, book in pairs(self.data.trainers or {}) do
-        for id, copper in pairs(book) do Add(npc, id, copper) end
+        for id, copper in pairs(book) do Add(npc, id, copper, self.data.npcs[npc] or {}) end
     end
     for _, peer in pairs(self.data.shared) do
         for npc, book in pairs(peer.trainers or {}) do
@@ -1070,46 +1070,110 @@ end
 
 local SEEN_RANK = { "Elite", "Rare Elite", "Boss", "Rare" }
 
--- What we and other Craftseeker users saw of a creature: name, "lo-hi" level, zones (most seen first), pin.
--- Kept until counts change or we learn the creature again: a table can ask for hundreds of creatures per redraw.
-local seenCache, seenVersion = {}, nil
+-- Keeps the lowest number players gave and the lowest a different player gave, so one player alone can't set that one
+local function Note(t, n, who)
+    if who == t.who then
+        t.first = math.min(t.first, n)
+    elseif not t.first or n < t.first then
+        t.first, t.who, t.second = n, who, t.first
+    elseif not t.second or n < t.second then
+        t.second = n
+    end
+end
 
+-- What we and other Craftseeker users saw of a creature: name, "lo-hi" level, zones (most seen first), pin, and the
+-- lowest (sureLo) and highest (sureHi) level that we or two players saw.
+-- Kept until players' data changes or we learn the creature again: a table can ask for hundreds of creatures per redraw.
+-- An arrival forgets only the creatures whose texts it changed, by what was last read of each install
+local seenCache, seenVersion = {}, nil
+local seenNpcsOf, seenWho, seenLean = {}, {}, nil
+
+-- nil forgets every creature
 function CS:ForgetSeenNpc(npc)
-    seenCache[npc] = nil
+    if npc then seenCache[npc] = nil else wipe(seenCache) end
+end
+
+local NONE = {}
+local function Forget(old, new, all)
+    if not next(seenCache) then return end
+    old, new = old or NONE, new or NONE
+    for npc, text in pairs(old) do
+        if all or new[npc] ~= text then seenCache[npc] = nil end
+    end
+    for npc, text in pairs(new) do
+        if all or old[npc] ~= text then seenCache[npc] = nil end
+    end
+end
+
+-- Stored copies are replaced whole, never changed in place, so a new npcs table is the only sign of a change
+local function SeenChanged(self)
+    local peers = self.data.peers
+    for install in pairs(seenWho) do
+        if not peers[install] then
+            Forget(seenNpcsOf[install], nil)
+            seenNpcsOf[install], seenWho[install] = nil, nil
+        end
+    end
+    for install, peer in pairs(peers) do
+        local who = peer.from or install
+        if seenNpcsOf[install] ~= peer.npcs or seenWho[install] ~= who then
+            -- another sender changes which looks count as a second player's
+            Forget(seenNpcsOf[install], peer.npcs, seenWho[install] ~= nil and seenWho[install] ~= who)
+            seenNpcsOf[install], seenWho[install] = peer.npcs, who
+        end
+    end
+    local lean = self:GetModule("Share").LeanNpcs()
+    if lean ~= seenLean then
+        Forget(seenLean, lean)
+        seenLean = lean
+    end
 end
 
 function CS:SeenNpc(npc)
-    if seenVersion ~= self.countsVersion then
-        wipe(seenCache)
-        seenVersion = self.countsVersion
+    local version = self.sourceVersion and self.sourceVersion.shared or 0
+    if seenVersion ~= version then
+        SeenChanged(self)
+        seenVersion = version
     end
     local hit = seenCache[npc]
     if hit then return hit end
     local own = self.data.npcs[npc]
     local name, lo, hi, pin, times = own and own.n, own and own.lo, own and own.hi, own and own.p, {}
     local rank, faction = own and own.r, own and own.f
+    local sureLo, sureHi, lows, highs = lo, hi, {}, {}
     for zone, n in pairs(own and own.z or {}) do times[zone] = n end
-    for _, peer in pairs(self.data.shared) do
-        local e = peer.npcs and peer.npcs[npc]
+    local function Add(text, who)
+        local e = self.ReadNpc(text)
         if e then
             name, pin, rank, faction = name or e.n, pin or e.p, rank or e.r, faction or e.f
+            if e.lo then Note(lows, e.lo, who) end
+            if e.hi then Note(highs, -e.hi, who) end
             if e.lo and (not lo or e.lo < lo) then lo = e.lo end
             if e.hi and (not hi or e.hi > hi) then hi = e.hi end
             for zone, n in pairs(e.z or {}) do times[zone] = (times[zone] or 0) + n end
         end
     end
+    -- by sender like SharedProof, so one player's several installs count once
+    for install, peer in pairs(self.data.peers) do
+        local text = peer.npcs and peer.npcs[npc]
+        if text then Add(text, peer.from or install) end
+    end
+    for who, text in (self:GetModule("Share").LeanNpcs()[npc] or ""):gmatch("([^\n]*)\t([^\n]*)") do Add(text, who) end
+    if lows.second then sureLo = math.min(sureLo or lows.second, lows.second) end
+    if highs.second then sureHi = math.max(sureHi or -highs.second, -highs.second) end
     local zones = {}
     for zone in pairs(times) do zones[#zones + 1] = zone end
     table.sort(zones, function(a, b) return times[a] > times[b] end)
     local level = lo and (hi and hi > lo and (lo .. "-" .. hi) or tostring(lo)) or nil
     hit = { name = name, level = level, zones = zones, pin = pin and { pin[1], pin[2] / 1000, pin[3] / 1000 },
-        rank = SEEN_RANK[rank or 0], faction = faction }
+        rank = SEEN_RANK[rank or 0], faction = faction, sureLo = sureLo, sureHi = sureHi }
     seenCache[npc] = hit
     return hit
 end
 
+-- Players' name for a creature, else the game's
 function CS:SeenNpcName(npc)
-    return npc and self:SeenNpc(npc).name or nil
+    return npc and (self:SeenNpc(npc).name or self:GameNpcName(npc)) or nil
 end
 
 -- Quests that players saw offering an item as a reward, for this character's faction (the opposite faction's too with

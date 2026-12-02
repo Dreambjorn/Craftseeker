@@ -754,12 +754,13 @@ local function WithSeen(seen, zones)
     return #seen == 0 and zones or CS.JoinZones(seen, zones)
 end
 
--- Adds what we and other Craftseeker users saw: zones always, level, rank and map pin where the game data left blanks
+-- Adds what we and other Craftseeker users saw: zones and wider levels always, rank and map pin where the game data
+-- left blanks
 local function FillSeen(entry, npc)
     if not npc then return end
     local seen = CS:SeenNpc(npc)
     entry.zones = WithSeen(seen.zones, entry.zones)
-    if entry.npc and not entry.level then entry.level = seen.level end
+    if entry.npc then entry.level = CS.SeenLevel(entry.level, seen) end
     if entry.npc and not entry.rank then entry.rank = seen.rank end
     entry.pin = entry.pin or seen.pin
 end
@@ -936,7 +937,10 @@ local function AddGathering(itemID, rates, qs)
     -- a row's name, places and level; skinning lists hundreds of creatures, so only shown rows get them unless the
     -- switches or a sort read every row
     local function Complete(g)
-        if g.label then return end
+        -- for a corpse, a new table once anyone, or a look of ours, adds to what was seen
+        local seen = g.kind == "k" and CS:SeenNpc(g.id)
+        if g.label and (not seen or g.seen == seen) and g.label ~= "NPC " .. g.id then return end
+        g.seen = seen
         if g.kind == "k" then
             g.label = CS:NpcName(g.id) or CS:SeenNpcName(g.id) or ("NPC " .. g.id)
             local entry = { zones = CS:GetPlaces(g.id), npc = g.id, level = CS:NpcLevel(g.id) }
@@ -1299,8 +1303,10 @@ local function AddDrops(itemID, qs, heading, key, rates)
             local level, rank = CS:NpcLevel(e.npc)
             e.level, e.rank = level, e.rank or rank
         end
-        if e.seen ~= CS.countsVersion then
-            e.seen = CS.countsVersion
+        -- a new table once anyone, or a look of ours, adds to what was seen
+        local seen = CS:SeenNpc(e.npc)
+        if e.seen ~= seen then
+            e.seen = seen
             FillSeen(e, e.npc)
         end
     end
@@ -3289,6 +3295,11 @@ function Browser:ItemsChanged()
     if f and f:IsShown() and not compendium then Render(true) end
 end
 
+-- Creature names the game supplied late: the detail pane shows them
+function Browser:NamesArrived()
+    if f and f:IsShown() then ShowDetail(true) end
+end
+
 -- Drop and gathering counts show only in the detail pane, so the list stays as it is
 function Browser:CountsChanged()
     -- the compendium's rows change only with its index, which a later look rebuilds
@@ -3383,6 +3394,7 @@ function Browser:OnEnable()
     self:RegisterEvent("ZONE_CHANGED_NEW_AREA", "ZoneChanged")
     -- loot and shared counts come in bursts; one redraw every few seconds at most
     self:RegisterBucketMessage("CRAFTSEEKER_COUNTS", 3, "CountsChanged")
+    self:RegisterMessage("CRAFTSEEKER_NAMES", "NamesArrived")
     -- our requests answer with ITEM_DATA_LOAD_RESULT (Blizzard's ItemEventListener waits on it); other lookups with this
     self:RegisterEvent("GET_ITEM_INFO_RECEIVED", "ItemDataArrived")
     self:RegisterEvent("ITEM_DATA_LOAD_RESULT", "ItemDataArrived")
