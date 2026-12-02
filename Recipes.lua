@@ -875,9 +875,11 @@ end
 function CS:GetPlaces(npcID)
     local p = self.BUILTIN_PLACES and self.BUILTIN_PLACES[npcID]
     if type(p) == "string" then return { p } end
-    local out = {}
-    for _, uiMap in ipairs(p or {}) do out[#out + 1] = MapName(uiMap) end
-    return out
+    local out, continent = {}, nil
+    for _, uiMap in ipairs(p or {}) do
+        if WIDE[uiMap] then continent = MapName(uiMap) else out[#out + 1] = MapName(uiMap) end
+    end
+    return #out == 0 and continent and (self:NpcZones(npcID) or { continent }) or out
 end
 
 -- Quests that teach a recipe, this character's faction only: { quest, name, giver, zone, level }
