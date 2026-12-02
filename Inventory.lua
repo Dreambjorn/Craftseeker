@@ -6,6 +6,8 @@ local BAGS = { Enum.BagIndex.Backpack, Enum.BagIndex.ReagentBag }
 local BANK = { Enum.BagIndex.CharacterBankTab_1, Enum.BagIndex.CharacterBankTab_9 }
 local bankOpen = false
 local bankReadAt                 -- the bank was read from item counts this session
+local bankClosedAt               -- GetTime() the bank last closed
+local SETTLE = 5                 -- seconds after that in which the server may still confirm a move
 
 local function Mine()
     local key = CS.CharKey()
@@ -35,15 +37,29 @@ local function Scan(range)
 end
 
 -- The game knows the bank's contents without a visit: an item's count with the bank, less the one without it
+local function InBank(id)
+    local all, carried = C_Item.GetItemCount(id, true), C_Item.GetItemCount(id)
+    if not CS.IsSecret(all, carried) then return math.max(all - carried, 0) end
+end
+
 local function BankFromCounts()
     local out = {}
     for _, set in ipairs({ CS.usedIn, CS.recipeItems }) do
         for id in pairs(set) do
-            if not out[id] then
-                local all, carried = C_Item.GetItemCount(id, true), C_Item.GetItemCount(id)
-                if not CS.IsSecret(all, carried) and all > carried then out[id] = all - carried end
-            end
+            local n = not out[id] and InBank(id)
+            if n and n > 0 then out[id] = n end
         end
+    end
+    return out
+end
+
+-- What we last saw in the bank, with the given items counted again
+local function Recount(held, items)
+    local out = {}
+    for id, n in pairs(held or {}) do out[id] = n end
+    for id in pairs(items) do
+        local n = InBank(id)
+        if n then out[id] = n > 0 and n or nil end
     end
     return out
 end
@@ -69,10 +85,18 @@ function Inventory:Update()
     -- reagent, tens of ms) stand in only once, for a character whose bank Craftseeker hasn't seen open
     local bank
     if bankOpen then
-        bank, gear = Scan(BANK)
+        -- no slots: the bank hasn't loaded yet, and would read as empty
+        if (C_Container.GetContainerNumSlots(BANK[1]) or 0) > 0 then
+            bank, gear = Scan(BANK)
+            Diff(mine.bankGear or {}, gear, gearChanged)
+            mine.bankGear = gear
+            mine.bankSeen = true
+        end
+    elseif bankClosedAt and GetTime() - bankClosedAt < SETTLE then
+        -- a move made just before closing may be confirmed only now, when the bank's slots can't be read any more
+        bank, gear = Recount(mine.bank, changed), Recount(mine.bankGear, gearChanged)
         Diff(mine.bankGear or {}, gear, gearChanged)
         mine.bankGear = gear
-        mine.bankSeen = true
     elseif not bankReadAt and not mine.bankSeen then
         bankReadAt = GetTime()
         -- counts not loaded yet read as an empty bank; keep the last known contents then
@@ -98,8 +122,18 @@ function Inventory:BANKFRAME_OPENED()
     self:Update()
 end
 
+-- Fires twice a closing (Warcraft Wiki), and only the first is ours
 function Inventory:BANKFRAME_CLOSED()
-    bankOpen = false
+    if bankOpen then bankOpen, bankClosedAt = false, GetTime() end
+end
+
+-- With the bank open, at once: it could close before the bucket fires. Other bag changes wait for the bucket
+function Inventory:BAG_UPDATE_DELAYED()
+    if bankOpen then self:Update() end
+end
+
+function Inventory:BagsSettled()
+    if not bankOpen then self:Update() end
 end
 
 -- This character's count (bags and bank), the alts that have some ({ { name, count }, ... } most first), and its bank count
@@ -137,7 +171,8 @@ end
 function Inventory:OnEnable()
     self:RegisterEvent("BANKFRAME_OPENED")
     self:RegisterEvent("BANKFRAME_CLOSED")
-    self:RegisterBucketEvent("BAG_UPDATE_DELAYED", 1, "Update")
+    self:RegisterEvent("BAG_UPDATE_DELAYED")
+    self:RegisterBucketEvent("BAG_UPDATE_DELAYED", 1, "BagsSettled")
     self:Update()
     -- item counts can still be empty right after login; read the bank again shortly
     C_Timer.After(10, function() self:ReadBank() end)
