@@ -1840,11 +1840,13 @@ function AddReagents(rec)
             for _, a in ipairs(alts) do total = total + a[2] end
             label = label .. "\n" .. GREY .. ("Alts: %d on %d characters|r"):format(total, #alts)
         end
-        local slot = AddSlot(id, nil, label)
+        local slot = AddSlot(id, nil)
+        -- lines and width before the text: an unchanged width set after it never reflows it, and the alts line stays cut
         slot.Text:SetMaxLines(3)
+        slot.Text:SetWidth(REAGENT_COL - SLOT - 20)
+        slot.Text:SetText(label)
         local col = (i - 1) % 2
         slot:SetPoint("TOPLEFT", col * REAGENT_COL, cursor)
-        slot.Text:SetWidth(REAGENT_COL - SLOT - 20)
         if col == 1 or i == #rec.r then cursor = cursor - REAGENT_STEP end
     end
 end
