@@ -633,7 +633,7 @@ local function Passes(zones, level)
     if sourceFilter.zone then
         local here = false
         for _, z in ipairs(zones or {}) do
-            if z == sourceFilter.zone then here = true end
+            if CS.ZoneKey(z) == sourceFilter.zone then here = true end
         end
         if not here then return false end
     end
@@ -751,15 +751,7 @@ end
 -- Zones players saw first, most seen first, then the database's: QuestieDB and AllTheThings hold classic spawns,
 -- and Forever moved many. Never changes either list
 local function WithSeen(seen, zones)
-    if #seen == 0 then return zones or {} end
-    local out, has = {}, {}
-    for _, list in ipairs({ seen, zones or {} }) do
-        for _, z in ipairs(list) do
-            -- sources spell some zones differently: "Atal'Hakkar", "Atal'hakkar"
-            if not has[z:lower()] then out[#out + 1], has[z:lower()] = z, true end
-        end
-    end
-    return out
+    return #seen == 0 and zones or CS.JoinZones(seen, zones)
 end
 
 -- Adds what we and other Craftseeker users saw: zones always, level, rank and map pin where the game data left blanks
@@ -1871,7 +1863,7 @@ local function AddWhereToGet(itemID, makersShown)
     local zone = settings.zoneOnly and GetRealZoneText() or nil
     if zone == "" then zone = nil end
     local level = creatures and settings.nearLevel and UnitLevel("player") or nil
-    sourceFilter = (zone or level) and { zone = zone, level = level } or nil
+    sourceFilter = (zone or level) and { zone = zone and CS.ZoneKey(zone), level = level } or nil
     local any = false
     local makers = not makersShown and CS:GetMakers(itemID)
     if makers then
@@ -2695,7 +2687,7 @@ local function CompendiumView(zone)
         if f and f:IsShown() and currentQuery:match("^reagents:") then Render(true) end
     end)
     -- one zone under several spellings ("Atal'Hakkar", "Atal'hakkar") is shown under the one the index keeps
-    if zone and index then zone = index.lookup[zone:lower()] or zone end
+    if zone and index then zone = index.lookup[CS.ZoneKey(zone)] or zone end
     SetHeading("Interface\\Icons\\INV_Misc_Book_09", "Reagent compendium",
         zone and ("Reagents from %s"):format(zone) or "Every reagent your recipes use")
     local list = { { zoneMenu = true, zoneText = zone or "All zones" }, { spacer = true } }

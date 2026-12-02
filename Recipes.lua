@@ -835,7 +835,43 @@ function CS:GetPin(npcID)
     if p then return { p[1], p[2] / 1000, p[3] / 1000 } end
 end
 
--- Where a creature is, from the built-in data: zone names, or an instance name
+-- How zones are compared: sources differ in capitals and in a leading "The" ("Deadmines", "The Deadmines"), which no
+-- two places differ in
+function CS.ZoneKey(zone)
+    return (zone:lower():gsub("^the ", ""))
+end
+
+-- Azeroth and its continents, which the built-in data names where it knows no better
+local WIDE, wide = { [947] = true, [1414] = true, [1415] = true }, nil
+local function IsWide(zone)
+    if not wide then
+        wide = {}
+        for uiMap in pairs(WIDE) do wide[MapName(uiMap) or 0] = true end
+    end
+    return wide[zone]
+end
+
+-- Zone lists as one, each place once as first spelled, and a continent only when that is all there is. "?" is what
+-- earlier versions saved while the game had no zone
+function CS.JoinZones(...)
+    local out, has, zoned = {}, { ["?"] = true, [""] = true }, false
+    for i = 1, select("#", ...) do
+        for _, zone in ipairs((select(i, ...)) or {}) do
+            local key = CS.ZoneKey(zone)
+            if not has[key] then
+                out[#out + 1], has[key] = zone, true
+                zoned = zoned or not IsWide(zone)
+            end
+        end
+    end
+    for i = zoned and #out or 0, 1, -1 do
+        if IsWide(out[i]) then table.remove(out, i) end
+    end
+    return out
+end
+
+-- Where a creature is, from the built-in data: zone names, or an instance name; a continent only when neither it nor
+-- QuestieDB knows the zone
 function CS:GetPlaces(npcID)
     local p = self.BUILTIN_PLACES and self.BUILTIN_PLACES[npcID]
     if type(p) == "string" then return { p } end
@@ -1130,8 +1166,10 @@ function CS:FishZones(itemID)
         local zone = MapName(uiMap)
         if zone then times[zone] = 0 end
     end
-    for zone, n in pairs(own) do times[zone] = (times[zone] or 0) + n end
-    for _, peer in pairs(self.data.shared) do
+    for zone, n in pairs(own) do
+        if zone ~= "?" then times[zone] = (times[zone] or 0) + n end
+    end
+    for _, peer in pairs(self:Copies()) do
         for zone, n in pairs(peer.fish and peer.fish[itemID] or {}) do times[zone] = (times[zone] or 0) + n end
     end
     local out = {}

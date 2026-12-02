@@ -147,7 +147,7 @@ local REBUILD_AFTER = 300  -- seconds a finished index serves before new counts 
 
 local index, building, builtAt, stale = nil, nil, -REBUILD_AFTER, false
 
--- Sources spell some zones differently ("Atal'Hakkar", "Atal'hakkar"): the first spelling met stands for all
+-- Sources spell some zones differently (ZoneKey): the first spelling met stands for all
 local spelling = {}
 
 -- any: every way met, with a zone or not, so a source whose zone is unknown still counts
@@ -155,23 +155,13 @@ local function Note(ways, zones, how, any)
     any[how] = true
     for _, zone in ipairs(zones or {}) do
         if zone and zone ~= "" then
-            local key = zone:lower()
+            local key = CS.ZoneKey(zone)
             zone = spelling[key] or zone
             spelling[key] = zone
             ways[zone] = ways[zone] or {}
             ways[zone][how] = true
         end
     end
-end
-
-local function Merge(a, b)
-    local out, has = {}, {}
-    for _, list in ipairs({ a or {}, b or {} }) do
-        for _, z in ipairs(list) do
-            if not has[z] then out[#out + 1], has[z] = z, true end
-        end
-    end
-    return out
 end
 
 -- The index is built inside a coroutine that pauses whenever a frame's share of time is used, even mid-item
@@ -188,7 +178,7 @@ local function NpcZones(npc)
     if hit then return hit end
     local zones = CS:GetPlaces(npc)
     if #zones == 0 then zones = CS:NpcZones(npc) or {} end
-    hit = Merge(CS:SeenNpc(npc).zones, zones)
+    hit = CS.JoinZones(CS:SeenNpc(npc).zones, zones)
     npcZones[npc] = hit
     return hit
 end
@@ -197,7 +187,7 @@ local function NodeZones(id)
     local hit = nodeZones[id]
     if hit then return hit end
     local _, qzones = CS:ObjectInfo(id)
-    hit = Merge(CS:SeenObjectZones(id), Merge(CS:NodeZones(id), qzones))
+    hit = CS.JoinZones(CS:SeenObjectZones(id), CS:NodeZones(id), qzones)
     nodeZones[id] = hit
     return hit
 end
@@ -305,7 +295,7 @@ function CS:ReagentIndex(done)
                 if not byZone[zone] then
                     byZone[zone] = {}
                     zones[#zones + 1] = zone
-                    lookup[zone:lower()] = zone
+                    lookup[CS.ZoneKey(zone)] = zone
                 end
                 byZone[zone][itemID] = how
             end
