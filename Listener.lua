@@ -535,14 +535,9 @@ local function FDStore(origin, rec)
     local lists = CS.data.bridges.fdLists
     local peer, new = lists[origin], false
     if not peer then
-        local count, oldest, oldestAt = 0, nil, math.huge
-        for o, p in pairs(peers) do
-            count = count + 1
-            if (p.at or 0) < oldestAt then oldest, oldestAt = o, p.at or 0 end
-        end
-        if count >= FD_ORIGINS then peers[oldest] = nil end
-        peer = { rev = 0, npcs = {} }
-        peers[origin] = peer
+        -- it starts from the built-in copy, which counts already: only what is newer was asked for
+        peer, new = CS:BakedPlayer(origin) or { rev = 0, creatures = {}, gathered = {} }, true
+        lists[origin] = peer
     end
     local stored
     if rec.gather then
@@ -718,11 +713,16 @@ function Listener.Compact()
             end
         end
     end
-    if not peers[origin] then
-        local count, oldest, oldestAt = 0, nil, math.huge
-        for o, p in pairs(peers) do
-            count = count + 1
-            if (p.at or 0) < oldestAt then oldest, oldestAt = o, p.at or 0 end
+    wipe(b.fd)
+    for origin, baked in pairs(CS.BUILTIN_PLAYERS or {}) do
+        local peer = lists[origin]
+        if peer and peer.rev < baked[1] then
+            local newer = CS:BakedPlayer(origin)
+            CountAll(peer, -1)
+            peer.creatures = Newer(peer.creatures, newer.creatures, "creatures")
+            peer.gathered = Newer(peer.gathered, newer.gathered, "gathered")
+            peer.rev = baked[1]
+            CountAll(peer, 1)
         end
     end
 end

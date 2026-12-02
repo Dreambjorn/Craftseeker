@@ -253,7 +253,8 @@ function CS:IsCountedItem(itemID)
     return self.usedIn[itemID] ~= nil or self.recipeItems[itemID] ~= nil
 end
 
--- Creatures worth asking about: the built-in rates or installs list them, or our own loot of them held a counted item
+-- Creatures worth asking about: the built-in rates, installs or players list them, or our own loot of them held a
+-- counted item
 function CS:IsRelevantNpc(npc)
     if not self.relevantNpcs then
         self.relevantNpcs = {}
@@ -265,6 +266,7 @@ function CS:IsRelevantNpc(npc)
                 if next(c.items) then self.relevantNpcs[id] = true end
             end
         end
+        for id in (self.BUILTIN_PLAYER_SOURCES or { "" })[1]:gmatch("%d+") do self.relevantNpcs[tonumber(id)] = true end
     end
     local own = self.data.counts[npc]
     return self.relevantNpcs[npc] or (own and own.items ~= nil) or false
