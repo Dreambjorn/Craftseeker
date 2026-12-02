@@ -179,8 +179,7 @@ function Recorder:UNIT_SPELLCAST_SENT(_, unit, target, _, spellID)
     -- the whole payload can be secret, and comparing a secret value errors
     if CS.IsSecret(unit) or CS.IsSecret(target) or CS.IsSecret(spellID) or unit ~= "player" then return end
     lastCast = target and target ~= "" and { target = target, t = GetTime() } or nil
-    local spell = spellID and C_Spell.GetSpellName(spellID)
-    if spell and not CS.IsSecret(spell) and spell == "Disenchant" and target and target ~= "" then
+    if spellID == DISENCHANT and target and target ~= "" then
         local id = BagItemNamed(target)
         disenchanting = id and { id = id, at = GetTime() } or nil
     end
@@ -270,10 +269,18 @@ local function RecordSource(itemID, guid, gathering)
     end
 end
 
--- Profession casts that open a loot window: skinning, mining or herb gathering a corpse, or a node. Forever's DB2
--- names the herb cast (2366) "Herbalism", and the tauren Cultivation (1312650) opens herbs only it can pick
+-- Profession casts that open a loot window: skinning, mining or herb gathering a corpse, or a node, and the tauren
+-- Cultivation, for herbs only it can pick. Told by ID in every language (SpellEffect in build 71139: skinning, and
+-- opening herb and ore locks); the English names are for any the list lacks
+local GATHER_IDS = {}
+for prof, ids in pairs({ Skinning = { 8613, 8617, 8618, 10768 },
+    Mining = { 2575, 2576, 2577, 2578, 2579, 3564, 10248, 1235230, 1264639 },
+    Herbalism = { 2366, 2368, 2369, 2371, 3570, 11993, 1235236 }, Cultivation = { 1312650 },
+    Disenchanting = { DISENCHANT } }) do
+    for _, id in ipairs(ids) do GATHER_IDS[id] = prof end
+end
 local GATHER_SPELLS = { Skinning = "Skinning", Mining = "Mining", Herbalism = "Herbalism", ["Herb Gathering"] = "Herbalism",
-    Cultivation = "Cultivation", Disenchant = "Disenchanting" }
+    Cultivation = "Cultivation" }
 local GATHER_WINDOW = 1.5   -- seconds from the cast finishing to its loot window
 local LOOTED_TTL = 600      -- a corpse or node reopened within this (full bags) counts once
 local lastGather            -- { prof, at } of the last gathering cast
@@ -281,8 +288,11 @@ local looted = {}           -- ["d"/"g" .. guid] = GetTime() it was counted
 
 function Recorder:UNIT_SPELLCAST_SUCCEEDED(_, unit, _, spellID)
     if CS.IsSecret(unit, spellID) or unit ~= "player" or not spellID then return end
-    local name = C_Spell.GetSpellName(spellID)
-    local prof = name and not CS.IsSecret(name) and GATHER_SPELLS[name]
+    local prof = GATHER_IDS[spellID]
+    if not prof then
+        local name = C_Spell.GetSpellName(spellID)
+        prof = name and not CS.IsSecret(name) and GATHER_SPELLS[name]
+    end
     if prof then lastGather = { prof = prof, at = GetTime() } end
 end
 
@@ -366,13 +376,12 @@ function Recorder:LOOT_READY()
     local fishing = IsFishingLoot()
     local gathering = lastGather and now - lastGather.at < GATHER_WINDOW and lastGather.prof or nil
     lastGather = nil
-    -- the cast's success can come after its loot window; loot from a weapon or armour piece is a disenchant all the same
-    if gathering ~= "Disenchanting" then
-        local guid = GetNumLootItems() > 0 and GetLootSourceInfo(1)
-        local gear = guid and not CS.IsSecret(guid) and guid:match("^Item") and ContainerID(guid)
-        if gear and CS.IsGear(gear) then
-            gathering, disenchanting = "Disenchanting", { id = gear, at = now }
-        end
+    -- loot from a weapon or armour piece is a disenchant of it, even when the cast named no item or its success comes
+    -- after the window
+    local source = GetNumLootItems() > 0 and GetLootSourceInfo(1)
+    local gear = source and not CS.IsSecret(source) and source:match("^Item") and ContainerID(source)
+    if gear and CS.IsGear(gear) then
+        gathering, disenchanting = "Disenchanting", { id = gear, at = now }
     end
     -- a disenchant counts once per item, whatever source the loot names; the item is gone by now
     if gathering == "Disenchanting" then
