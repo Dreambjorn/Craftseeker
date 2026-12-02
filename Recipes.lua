@@ -226,17 +226,37 @@ function CS:BakedInstalls()
     return baked
 end
 
--- Every other Craftseeker install once: the copy it shared with us, or the baked one when that is newer or we never
--- heard from it. Ours is counted apart, live. So a player's counts never count twice and none are dropped
+-- Every other Craftseeker player's copy, whole or loot-only, by install; a loot-only one with its details only
+local copies, copiesFor
+function CS:Copies()
+    local lean = self:GetModule("Share").LeanDetails()
+    if not next(lean) then return self.data.peers end
+    local version = self.sourceVersion and self.sourceVersion.shared or 0
+    if copies and copiesFor == version then return copies end
+    copies, copiesFor = {}, version
+    for install, peer in pairs(self.data.peers) do copies[install] = peer end
+    for install, l in pairs(lean) do copies[install] = copies[install] or l end
+    return copies
+end
+
+-- A compact copy's text for a creature, the first player's, or nil
+function CS:LeanNpc(npc)
+    return (self:GetModule("Share").LeanNpcs()[npc] or ""):match("^[^\n]*\t([^\n]*)")
+end
+
+-- Every other Craftseeker install once, so none count twice: its copy, whole or loot-only, or the baked one when that is
+-- newer or we never heard from it. Ours is counted apart, live
 function CS:Installs()
-    local out, shared, me = {}, self.data.shared, self.data.install
+    local out, held, me = {}, {}, self.data.install
+    for install, peer in pairs(self.data.peers) do held[install] = peer end
+    for install, l in pairs(self:GetModule("Share").LeanCopies()) do held[install] = held[install] or l end
     local bakedNow = self:BakedInstalls()
-    for install, peer in pairs(shared) do
+    for install, peer in pairs(held) do
         local b = bakedNow[install]
         out[#out + 1] = b and (peer.stamp or 0) < b.stamp and b or peer
     end
     for install, b in pairs(bakedNow) do
-        if install ~= me and not shared[install] then out[#out + 1] = b end
+        if install ~= me and not held[install] then out[#out + 1] = b end
     end
     return out
 end
@@ -919,9 +939,10 @@ local function Recorded(self)
     for npc, book in pairs(self.data.trainers or {}) do
         for id, copper in pairs(book) do Add(npc, id, copper, self.data.npcs[npc] or {}) end
     end
-    for _, peer in pairs(self.data.shared) do
+    for _, peer in pairs(self:Copies()) do
         for npc, book in pairs(peer.trainers or {}) do
-            for id, copper in pairs(book) do Add(npc, id, copper, peer.npcs) end
+            local e = self.data.npcs[npc] or self.ReadNpc(peer.npcs and peer.npcs[npc] or self:LeanNpc(npc)) or {}
+            for id, copper in pairs(book) do Add(npc, id, copper, e) end
         end
     end
     return recorded
@@ -1202,7 +1223,7 @@ end
 function CS:SeenObjectPin(objectID)
     local p = self.data.objectPins[objectID]
     if not p then
-        for _, peer in pairs(self.data.shared) do
+        for _, peer in pairs(self:Copies()) do
             p = peer.objectPins and peer.objectPins[objectID]
             if p then break end
         end
@@ -1214,7 +1235,7 @@ end
 function CS:SeenObjectZones(objectID)
     local times = {}
     for zone, n in pairs(self.data.objects[objectID] or {}) do times[zone] = n end
-    for _, peer in pairs(self.data.shared) do
+    for _, peer in pairs(self:Copies()) do
         for zone, n in pairs(peer.objects and peer.objects[objectID] or {}) do times[zone] = (times[zone] or 0) + n end
     end
     local out = {}
@@ -1298,7 +1319,10 @@ function CS:VendorPrices(itemID)
     local honored = self.BUILTIN_HONORED and self.BUILTIN_HONORED[itemID] or {}
     for i = 1, #honored, 2 do Add(honored[i], honored[i + 1], stacks[honored[i]] or 1, 6, 0) end
     AddSeen(self.data.prices[itemID])
-    for _, peer in pairs(self.data.shared) do AddSeen(peer.prices and peer.prices[itemID]) end
+    for _, peer in pairs(self:Copies()) do
+        local text = peer.prices and peer.prices[itemID]
+        if text then AddSeen(self.ReadPrices(text)) end
+    end
     for _, e in ipairs(old) do
         if not out[e[1]] then Add(e[1], e[2][1], e[2][2]) end
     end
@@ -1313,7 +1337,7 @@ function CS:TrainerPrices(recipeID)
     local honored = self.BUILTIN_TRAINERS_HONORED and self.BUILTIN_TRAINERS_HONORED[recipeID] or {}
     for i = 1, #honored, 2 do Add(honored[i], honored[i + 1], 1, 6, 0) end
     local sources = { self.data }
-    for _, peer in pairs(self.data.shared) do sources[#sources + 1] = peer end
+    for _, peer in pairs(self:Copies()) do sources[#sources + 1] = peer end
     for _, src in ipairs(sources) do
         for npc, book in pairs(src.trainerPrices or {}) do
             local p = book[recipeID]

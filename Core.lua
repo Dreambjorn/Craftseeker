@@ -142,7 +142,10 @@ function CS:SlashCommand(input)
         for _ in pairs(self.usedIn) do reagents = reagents + 1 end
         for _ in pairs(data.sources) do srcs = srcs + 1 end
         local peers = 0
-        for _ in pairs(data.shared) do peers = peers + 1 end
+        for _ in pairs(data.peers) do peers = peers + 1 end
+        for install in pairs(data.lean) do
+            if not data.peers[install] then peers = peers + 1 end
+        end
         local dt, fd = self:GetModule("Listener"):Stats()
         -- labels gold with a colon, commands gold, numbers white, one label per line like /cs status; each recipe book
         -- is a comma list, so twenty of them never push the rest out of the chat frame

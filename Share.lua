@@ -14,8 +14,16 @@ local MAX_FRIENDS = 10
 local CHANNEL = "CraftseekerShare"
 local REPLIES = 6          -- data replies per REPLY_WINDOW seconds, however many ask
 local REPLY_WINDOW = 600
-local MAX_PEERS = 100      -- installs whose counts we keep, the most recently heard first
-local PEERS_BUDGET = 4 * 1024 * 1024 -- and the text they came as, all together: about 15 MB once read into tables
+local PEERS_MAX = 8 * 1024 * 1024 -- bytes of memory all installs we keep may take: a few hundred players
+local PEER_MAX = 3 * 1024 * 1024  -- and one of them: the longest text a real one sends takes less
+local PEER_ROOM = 128 * 1024      -- bytes that must be free before a new one is asked for: nearly all take less
+local PEER_SILENT = 7 * 86400     -- one that sent nothing new for this long may make room for a new one
+-- Players without room for a whole copy are kept compact: the same data, as compressed text, about 3 KB each, so some
+-- 7,000 fit. Updated daily as Drop Tables refreshes well-known mobs, or 15 s per copy held, so updates stay near 200 B/s
+local LEAN_MAX = 20 * 1024 * 1024 -- bytes all compact copies may take
+local LEAN_ROOM = 16 * 1024       -- bytes that must be free before a new one is asked for
+local LEAN_EVERY, LEAN_PER_COPY = 86400, 15
+local leanCount = 0               -- compact copies held, at the last trim
 local NEW_PER_SENDER = 3   -- installs a day one sender may bring that we've never seen
 local incoming = {}        -- [install] = { stamp, n, parts = {}, at }
 local INCOMING_TTL, INCOMING_MAX = 120, 20  -- unfinished transfers are dropped after this, and never more than this many
@@ -590,45 +598,206 @@ function Share.Compact()
     wipe(shared)
 end
 
--- An install's size as the text it came in; saved before sizes were kept, it is worked out from its entries
-local function PeerSize(peer)
-    if peer.size then return peer.size end
-    local n = 0
-    for _, key in ipairs({ "counts", "prices", "objects", "npcs", "quests", "proven", "fish" }) do
-        for _ in pairs(peer[key] or {}) do n = n + 1 end
-    end
-    for _, book in pairs(peer.gather or {}) do
-        for _ in pairs(book) do n = n + 1 end
-    end
-    peer.size = n * 30
-    return peer.size
+-- Loot-only copies: CS.data.lean[install] = { stamp, at, text, from or relayed }, never one we hold whole
+local leanVersion, leanUsed, leanSpare, leanAt = 0, nil, nil, nil
+local function LeanChanged()
+    leanVersion, leanAt = leanVersion + 1, nil
+    CS:CountsChanged(false, "shared")
 end
 
--- Keeps the most recently heard installs within MAX_PEERS and PEERS_BUDGET, and drops those not heard from in a month:
--- relaying could otherwise fill the saved data, and with it every login and logout
-function Share.Trim()
-    local shared, now, list = CS.data.shared, time(), {}
-    for install, peer in pairs(shared) do
-        peer.at = peer.at or now
-        if now - peer.at > CS.PEER_MAX_AGE then
-            shared[install] = nil
-        else
-            list[#list + 1] = install
+local function LeanFits(size, freeOnly)
+    if not leanAt or GetTime() - leanAt > 60 then
+        leanAt, leanUsed, leanSpare = GetTime(), 0, 0
+        for install, l in pairs(CS.data.lean) do
+            leanUsed = leanUsed + #l.packed
+            if time() - (l.at or 0) > PEER_SILENT or CS.data.solo["l:" .. install] then leanSpare = leanSpare + #l.packed end
         end
     end
-    -- sources only one player vouched for go first
-    local solo = CS.data.solo
-    table.sort(list, function(a, b)
-        local sa, sb = solo["c:" .. a] ~= nil, solo["c:" .. b] ~= nil
-        if sa ~= sb then return sb end
-        return shared[a].at > shared[b].at
-    end)
-    local total = 0
-    for i, install in ipairs(list) do
-        total = total + PeerSize(shared[install])
-        if i > MAX_PEERS or (i > 1 and total > PEERS_BUDGET) then shared[install] = nil end
+    return leanUsed - (freeOnly and 0 or leanSpare) + size <= LEAN_MAX
+end
+
+-- Loot-only copies read as whole ones are: { [install] = copy }. Read, they take nearly a whole copy's memory, so they go
+-- after LEAN_HELD seconds unused; read a few a frame, a millisecond each, the last read standing meanwhile
+local LEAN_HELD, LEAN_PER_FRAME = 300, 20
+local leanFull, leanFullFor, leanUsedAt, leanReading, leanShort, leanLight, leanNpcs, leanLightFor
+
+local function Release()
+    local idle = GetTime() - leanUsedAt
+    if idle < LEAN_HELD then return C_Timer.After(LEAN_HELD - idle + 1, Release) end
+    leanFull, leanFullFor = nil, nil
+end
+
+local function ReadLean()
+    if leanReading == leanVersion then return end
+    local version, list, out, i = leanVersion, {}, {}, 0
+    leanReading = version
+    for install in pairs(CS.data.lean) do list[#list + 1] = install end
+    local function Step()
+        if leanReading ~= version then return end
+        for _ = 1, LEAN_PER_FRAME do
+            i = i + 1
+            local install = list[i]
+            if not install then
+                local first = not leanFull
+                leanFull, leanFullFor, leanReading = out, version, nil
+                if first then C_Timer.After(LEAN_HELD, Release) end
+                -- only when something was built without this read
+                if leanShort then
+                    leanShort = false
+                    CS:CountsChanged(false, "shared")
+                end
+                return
+            end
+            local l = CS.data.lean[install]
+            if l and not CS.data.peers[install] then
+                local text = Unpack(l.packed)
+                local ok, copy = pcall(ReadPeer, text or "", { stamp = l.stamp, at = l.at, from = l.from, relayed = l.relayed })
+                if ok and text then out[install] = copy end
+            end
+        end
+        C_Timer.After(0, Step)
     end
+    Step()
+end
+
+function Share.LeanCopies()
+    leanUsedAt = GetTime()
+    if not next(CS.data.lean) then return {} end
+    if leanFullFor ~= leanVersion then ReadLean() end
+    if leanFullFor ~= leanVersion then leanShort = true end
+    return leanFull or {}
+end
+
+-- All but their counts and gathering, by install, kept until they change; their creatures as one text each,
+-- "who<tab>text" a line per player: a thousand players' texts apart would take megabytes
+function Share.LeanDetails()
+    local read = Share.LeanCopies()
+    if (leanLightFor ~= leanVersion or not leanLight) and (leanFullFor == leanVersion or not next(CS.data.lean)) then
+        local copies, lines = {}, {}
+        for install, copy in pairs(read) do
+            copies[install] = { stamp = copy.stamp, from = copy.from, objects = copy.objects, objectPins = copy.objectPins,
+                fish = copy.fish, prices = copy.prices, trainers = copy.trainers, trainerPrices = copy.trainerPrices,
+                quests = copy.quests, proven = copy.proven, costs = copy.costs }
+            local who = copy.from or install
+            for npc, text in pairs(copy.npcs or {}) do
+                lines[npc] = lines[npc] or {}
+                table.insert(lines[npc], who .. "\t" .. text)
+            end
+        end
+        leanNpcs = {}
+        for npc, list in pairs(lines) do leanNpcs[npc] = table.concat(list, "\n") end
+        leanLight, leanLightFor = copies, leanVersion
+    end
+    return leanLight or {}
+end
+
+function Share.LeanNpcs()
+    Share.LeanDetails()
+    return leanNpcs or {}
+end
+
+-- What all installs take, and how much of it a new one may push out: those silent for PEER_SILENT, and those only one
+-- player vouched for. Digests ask for every source they name, so it is worked out once a minute and after each change
+local usedAt, used, spare
+local function Fits(size, freeOnly)
+    if not usedAt or GetTime() - usedAt > 60 then
+        usedAt, used, spare = GetTime(), 0, 0
+        for install, peer in pairs(CS.data.peers) do
+            peer.size = peer.size or Bytes(peer)
+            used = used + peer.size
+            if time() - (peer.at or 0) > PEER_SILENT or CS.data.solo["c:" .. install] then spare = spare + peer.size end
+        end
+    end
+    return used - (freeOnly and 0 or spare) + size <= PEERS_MAX
+end
+
+-- Over PEERS_MAX, makes compact those only one player vouched for and those silent the longest, but never keep, the one
+-- just stored: relaying could otherwise slow every login and logout. However long silent, none goes before that
+function Share.Trim(keep)
+    local peers, now, list, total, converted = CS.data.peers, time(), {}, 0, false
+    for install, peer in pairs(peers) do
+        peer.at, peer.size = peer.at or now, peer.size or Bytes(peer)
+        list[#list + 1], total = install, total + peer.size
+    end
+    if total > PEERS_MAX then
+        local solo = CS.data.solo
+        table.sort(list, function(a, b)
+            local sa, sb = solo["c:" .. a] ~= nil, solo["c:" .. b] ~= nil
+            if sa ~= sb then return sa end
+            return peers[a].at < peers[b].at
+        end)
+        for _, install in ipairs(list) do
+            if total <= PEERS_MAX then break end
+            if install ~= keep then
+                -- kept compact, so nothing of it goes
+                local peer = peers[install]
+                local ok, packed = pcall(Share.Compacted, peer)
+                if ok and packed then
+                    CS.data.lean[install] = { stamp = peer.stamp, at = peer.at, packed = packed, from = peer.from,
+                        relayed = peer.relayed }
+                end
+                total, peers[install] = total - peer.size, nil
+                converted = true
+            end
+        end
+    end
+    usedAt = nil
+    if converted then Share.TrimLean() end
     CS:CountsChanged(false, "shared")
+end
+
+-- Stores an install's copy. A new one needs room: free, or also what a new one may push out unless freeOnly. One too
+-- large to be real is left out
+local function StorePeer(install, peer, freeOnly)
+    usedAt = nil
+    if peer.size > PEER_MAX or not CS.data.peers[install] and not Fits(peer.size, freeOnly) then return false end
+    CS.data.peers[install] = peer
+    CS:LoadGathered(peer.gather)
+    if CS.data.lean[install] then
+        CS.data.lean[install] = nil
+        LeanChanged()
+    end
+    Share.Trim(install)
+    return true
+end
+
+-- Drops compact copies of those we hold whole, then over LEAN_MAX those only one player vouched for and those silent
+-- the longest, but never keep: however long silent, none goes before the room is full
+function Share.TrimLean(keep)
+    local lean, peers, list, total = CS.data.lean, CS.data.peers, {}, 0
+    for install, l in pairs(lean) do
+        if peers[install] or type(l.packed) ~= "string" then
+            lean[install] = nil
+        else
+            list[#list + 1], total = install, total + #l.packed
+        end
+    end
+    if total > LEAN_MAX then
+        local solo = CS.data.solo
+        table.sort(list, function(a, b)
+            local sa, sb = solo["l:" .. a] ~= nil, solo["l:" .. b] ~= nil
+            if sa ~= sb then return sa end
+            return lean[a].at < lean[b].at
+        end)
+        for _, install in ipairs(list) do
+            if total <= LEAN_MAX then break end
+            if install ~= keep then total, lean[install] = total - #lean[install].packed, nil end
+        end
+    end
+    leanCount = 0
+    for _ in pairs(lean) do leanCount = leanCount + 1 end
+    LeanChanged()
+end
+
+-- Stores a compact copy of what we read in free room, or also in what a new one may push out unless freeOnly
+local function StoreLean(install, read, copy, freeOnly)
+    copy.packed = Share.Compacted(read)
+    if CS.data.peers[install] or not copy.packed or #copy.packed > PEER_ROOM then return false end
+    if not CS.data.lean[install] and not LeanFits(#copy.packed, freeOnly) then return false end
+    CS.data.lean[install] = copy
+    CS:LoadGathered(read.gather)
+    Share.TrimLean(install)
+    return true
 end
 
 -- Peers who log in later announce themselves and get ours back, so a repeat is only needed after new loot
@@ -794,7 +963,8 @@ end
 local ADVERT_EVERY, ADVERTS, ADVERTS_CHANNEL = 600, 4, 2
 local SOLO_MAX = 20             -- sources no second player offered that one sender may place with us
 local RELAY_CHUNK = 195         -- 255 less the longest header: a 10-digit stamp, a 22-character key, 1000 pieces
-local relayAnswered = {}        -- [who .. key] = GetTime() of our last reply
+local relayAnswered, relayAnswers = {}, 0 -- [who .. key] = GetTime() of our last reply, and how many are kept
+local leanSenders = {}          -- [who] = true once they named a loot-only copy: they send those
 local advertNext = 1            -- rotation through what we hold, so every source gets named in turn
 
 local function DTKills(e)
@@ -857,9 +1027,16 @@ end
 
 local function HeldStamp(key)
     local kind, id = key:sub(1, 1), key:sub(3)
-    if key == "c:" .. CS.data.install then return CS.data.countsStamp or 0 end
-    if kind == "c" then return CS.data.shared[id] and CS.data.shared[id].stamp or 0 end
-    if kind == "f" then return CS.data.bridges.fd[id] and CS.data.bridges.fd[id].rev or 0 end
+    if id == CS.data.install and (kind == "c" or kind == "l") then return CS.data.countsStamp or 0 end
+    if kind == "c" or kind == "l" then
+        -- one dated in the future was taken before such dates were refused: any real one replaces it. A whole copy
+        -- holds all a loot-only one does
+        local held = CS.data.peers[id] or kind == "l" and CS.data.lean[id]
+        local stamp = held and held.stamp or 0
+        return Real(key, stamp) and stamp or 0
+    end
+    -- the copy built into the release is as good as one we hold
+    if kind == "f" then return CS.data.bridges.fdLists[id] and CS.data.bridges.fdLists[id].rev or CS:BakedRev(id) end
     return DTStamp(id)
 end
 
@@ -885,9 +1062,12 @@ end
 -- Every source we could relay, by key, in a fixed order
 local function Sources()
     local keys, dt = {}, {}
-    for install in pairs(CS.data.shared) do keys[#keys + 1] = "c:" .. install end
+    for install in pairs(CS.data.peers) do keys[#keys + 1] = "c:" .. install end
+    for install in pairs(CS.data.lean) do
+        if not CS.data.peers[install] then keys[#keys + 1] = "l:" .. install end
+    end
     if CS.data.settings.fd then
-        for origin in pairs(CS.data.bridges.fd) do keys[#keys + 1] = "f:" .. origin end
+        for origin in pairs(CS.data.bridges.fdLists) do keys[#keys + 1] = "f:" .. origin end
     end
     if CS.data.settings.dt then
         for _, book in ipairs({ CS.data.bridges.dt, CS.data.bridges.dtSkins }) do
@@ -903,8 +1083,8 @@ end
 
 -- A key names a source we may take: well formed, not us, and from an addon we listen to
 local function ValidKey(key)
-    local kind, id = key:match("^([cft]):(%w+)$")
-    if kind == "c" then return #id <= 16 and id:match("^%x+$") ~= nil and id ~= CS.data.install end
+    local kind, id = key:match("^([cftl]):(%w+)$")
+    if kind == "c" or kind == "l" then return #id <= 16 and id:match("^%x+$") ~= nil and id ~= CS.data.install end
     if kind == "f" then return #id <= 20 and CS.data.settings.fd and true or false end
     if kind == "t" then
         return #id == 16 and id:match("^%x+$") ~= nil and id ~= CS.data.dtInstall and CS.data.settings.dt and true or false
@@ -957,12 +1137,11 @@ local function SoloCounts()
     return by
 end
 
--- Room for one more source of this kind without pushing out one we hold
-local function Room(kind, size)
-    if kind ~= "c" then return CS:GetModule("Listener").HasRoom(kind) end
-    local n, total = 0, size
-    for _, peer in pairs(CS.data.shared) do n, total = n + 1, total + PeerSize(peer) end
-    return n < MAX_PEERS and total <= PEERS_BUDGET
+-- Room for one more source of this kind that only one player vouches for: it pushes out none we hold
+local function Room(kind)
+    if kind == "c" then return Fits(PEER_ROOM, true) end
+    if kind == "l" then return LeanFits(LEAN_ROOM, true) end
+    return CS:GetModule("Listener").HasRoom(kind)
 end
 
 -- A few of the sources we hold, in turn, to guild, group and channel; whoever lacks one asks for it
@@ -1072,7 +1251,12 @@ end
 local function RelayText(key)
     local kind, id = key:sub(1, 1), key:sub(3)
     if key == "c:" .. CS.data.install then return Share:Serialize(RELAY_MAX_TEXT) end
-    if kind == "c" then return CS.data.shared[id] and SerializeSource(CS.data.shared[id], false, RELAY_MAX_TEXT) end
+    if kind == "c" then return CS.data.peers[id] and SerializeSource(CS.data.peers[id], false, RELAY_MAX_TEXT) end
+    if kind == "l" then
+        if id == CS.data.install then return Share:Serialize(RELAY_MAX_TEXT) end
+        if CS.data.peers[id] then return SerializeSource(CS.data.peers[id], false, RELAY_MAX_TEXT) end
+        return CS.data.lean[id] and Unpack(CS.data.lean[id].packed)
+    end
     if kind == "t" then return SerializeDT(id) end
     local peer = CS.data.bridges.fdLists[id] or CS:BakedPlayer(id)
     if not peer then return nil end
@@ -1162,21 +1346,20 @@ local function Push(t, target, key)
 end
 
 -- A relayed source arrived whole: stored like its owner's own transfer, and only when newer than what we hold
-function Share:StoreRelay(key, stamp, text, sender, install)
+function Share:StoreRelay(key, stamp, text, sender, install, solo)
     local kind, id = key:sub(1, 1), key:sub(3)
     -- an install's own uncut data may replace the cut copy its older-style reply left at the same stamp; a smaller
     -- Drop Tables copy may still hold mobs we lack
     local held = HeldStamp(key)
     if not Real(key, stamp) or (stamp < held and kind ~= "t") or (stamp == held and id ~= install) then return end
     if kind == "c" then
-        local counts, prices, objects, objectPins, npcs, gather, quests, proven, fish, locale, trainers, trainerPrices =
-            Share.Parse(text)
         -- no "from": the data is the install's own, so two relays of it never pass for two players
-        CS.data.shared[id] = KeepNames({ stamp = stamp, relayed = sender, at = time(), size = #text, counts = counts,
-            prices = prices, objects = objects, objectPins = objectPins, npcs = npcs, gather = gather, quests = quests, proven = proven,
-            fish = fish, locale = locale, trainers = trainers,
-            trainerPrices = trainerPrices })
-        Share.Trim()
+        StorePeer(id, ReadPeer(text, { stamp = stamp, relayed = sender, at = time() }), solo)
+    elseif kind == "l" then
+        -- read as we keep a whole copy, so its names are in our language
+        if CS.data.peers[id] then return end
+        StoreLean(id, ReadPeer(text, { stamp = stamp, relayed = sender, at = time() }),
+            { stamp = stamp, at = time(), relayed = sender }, solo)
     elseif kind == "f" then
         local counts, _, _, _, _, gather = Share.Parse(text)
         CS:GetModule("Listener").StoreFD(id, stamp, counts, gather)
@@ -1190,6 +1373,7 @@ end
 -- "A": someone holds a source; they become one of its holders, asked in turn with the rest
 function Share:RelayOffered(key, stamp, faction, install, chatType, sender, bnAccount)
     if not ValidKey(key) or (faction ~= "" and faction ~= MyFaction()) then return end
+    if key:sub(1, 1) == "l" then leanSenders[sender or ("bn:" .. tostring(bnAccount))] = true end
     local t, target = ReplyTarget(chatType, sender, bnAccount)
     self:Offer(key, stamp, t, target, sender or ("bn:" .. tostring(bnAccount)), install)
     self:PullNext()
@@ -1198,7 +1382,8 @@ end
 -- "W": sources go out one at a time through the queue, which paces them; the same source to the same player once
 -- per five minutes
 function Share:RelayAsked(key, have, chatType, sender, bnAccount)
-    if (not ValidKey(key) and key ~= "c:" .. CS.data.install) or not Wanted(key, HeldStamp(key), have) then return end
+    local ours = key == "c:" .. CS.data.install or key == "l:" .. CS.data.install
+    if (not ValidKey(key) and not ours) or not Wanted(key, HeldStamp(key), have) then return end
     local now = GetTime()
     local who = (sender or ("bn:" .. tostring(bnAccount))) .. key
     if now - (relayAnswered[who] or -999) < 300 then return end
@@ -1228,11 +1413,14 @@ local digestsSent = {}          -- GetTime() of recent digests
 
 -- Every source we hold, ours first, by key: { key = stamp }, and the keys newest first
 local function Holdings()
-    local stamps, at = { ["c:" .. CS.data.install] = CS.data.countsStamp or 0 }, { ["c:" .. CS.data.install] = math.huge }
+    local mine = CS.data.countsStamp or 0
+    local stamps = { ["c:" .. CS.data.install] = mine, ["l:" .. CS.data.install] = mine }
+    local at = { ["c:" .. CS.data.install] = math.huge, ["l:" .. CS.data.install] = math.huge }
     for _, key in ipairs(Sources()) do
         local kind, id = key:sub(1, 1), key:sub(3)
         stamps[key] = HeldStamp(key)
-        at[key] = kind == "c" and CS.data.shared[id].at or kind == "f" and CS.data.bridges.fd[id].at or 0
+        at[key] = kind == "c" and CS.data.peers[id].at or kind == "l" and CS.data.lean[id].at
+            or kind == "f" and CS.data.bridges.fdLists[id].at or 0
     end
     local keys = {}
     for key, stamp in pairs(stamps) do
@@ -1292,12 +1480,27 @@ local function RemoveJob(job)
     end
 end
 
+-- A player we don't hold and have no room for: fetching one would only push another out, to be fetched again later
+local function NoRoom(key)
+    local kind, id = key:sub(1, 1), key:sub(3)
+    if kind == "c" then return not CS.data.peers[id] and not Fits(PEER_ROOM) end
+    if kind == "l" then return not CS.data.lean[id] and not LeanFits(LEAN_ROOM) end
+    if kind == "t" then return not CS:GetModule("Listener").HoldsDT(id) and not Room("t") end
+    return kind == "f" and not CS.data.bridges.fdLists[id] and not Room("f")
+end
+
 -- A holder offers a source: a new job, or one more holder for it
 function Share:Offer(key, stamp, t, target, who, install)
     if not ValidKey(key) then return end
     if not Real(key, stamp) then return end
     Offered(key, who, install)
-    if not Wanted(key, stamp, HeldStamp(key)) or Fetched(key, stamp) then return end
+    local kind, id = key:sub(1, 1), key:sub(3)
+    if kind == "c" and not CS.data.peers[id] and NoRoom(key) then
+        if not leanSenders[who] then return end
+        kind, key = "l", "l:" .. id
+    end
+    if kind == "l" and CS.data.peers[id] then return end
+    if not Wanted(key, stamp, HeldStamp(key)) or not Due(key) or Fetched(key, stamp) or NoRoom(key) then return end
     local job = jobOf[key]
     if not job then
         if #jobs >= PULLS then return end
@@ -1356,7 +1559,7 @@ function Share:PullNext()
                         if not ok and Free(h) then
                             local kind = job.key:sub(1, 1)
                             solo = solo or SoloCounts()
-                            if room[kind] == nil then room[kind] = Room(kind, 0) end
+                            if room[kind] == nil then room[kind] = Room(kind) end
                             ok = (solo[h.who] or 0) < SOLO_MAX and room[kind]
                         end
                         if ok and Free(h) then
@@ -1462,7 +1665,8 @@ function Share:DigestReceived(text, install, chatType, sender, bnAccount)
     local who = sender or ("bn:" .. tostring(bnAccount))
     holderInstall[who] = install
     dtBatch = true
-    for key, stamp in text:gmatch("([cft]:%w+):(%d+)") do self:Offer(key, tonumber(stamp), t, target, who, install) end
+    if text:find("l:", 1, true) then leanSenders[who] = true end
+    for key, stamp in text:gmatch("([cftl]:%w+):(%d+)") do self:Offer(key, tonumber(stamp), t, target, who, install) end
     Tally(heard.digests, "received")
     self:SendDigest(t, target, install)
     dtBatch = nil
@@ -1647,18 +1851,16 @@ function Share:OnMessage(msg, chatType, sender, bnAccount)
         end
         -- a source only this sender vouches for: within their share, and only into free room
         local solo = HeldStamp(key) == 0 and not Corroborated(key) and key ~= "c:" .. install
-        if solo and not (text and (SoloCounts()[who] or 0) < SOLO_MAX and Room(key:sub(1, 1), #text)) then
+        if solo and not ((SoloCounts()[who] or 0) < SOLO_MAX and Room(key:sub(1, 1))) then
             if jobOf[key] and jobOf[key].active and jobOf[key].active.who == who then self:PullEnd(who, TRIES) end
             self:PullNext()
             return
         end
         relayFetched[key] = relayFetched[key] or {}
         relayFetched[key][stamp] = true
-        if text then
-            self:StoreRelay(key, stamp, text, sender, install)
-            if solo and HeldStamp(key) > 0 then CS.data.solo[key] = who end
-            if key:sub(1, 2) == "c:" then requested[key:sub(3)] = nil end
-        end
+        self:StoreRelay(key, stamp, text, sender, install, solo)
+        if solo and HeldStamp(key) > 0 then CS.data.solo[key] = who end
+        if key:sub(1, 2) == "c:" then requested[key:sub(3)] = nil end
         self:PullDone(key)
     elseif kind == "S" then
         local i, n, chunk = rest:match("^(%d+),(%d+),(.*)$")
@@ -1765,13 +1967,14 @@ function Share:Status()
     local direct, via = Sum(heard.data), Sum(heard.relayed)
     local sent = heard.replies + heard.broadcasts + heard.relays
     local wait = BROADCAST_EVERY - (GetTime() - lastBroadcast)
-    local peers = Count(CS.data.shared)
+    local peers, lean = Count(CS.data.peers), Count(CS.data.lean)
     local lines = {
         L("Sharing") .. state .. ", " .. (MyFaction() == "H" and "Horde" or "Alliance"),
         L("Players") .. N(Count(heard.installs)) .. " heard"
             .. (opposite > 0 and (", %s on opposite faction"):format(N(opposite)) or "")
             .. (elsewhere > 0 and (", %s on another ruleset"):format(N(elsewhere)) or ""),
-        L("Saved") .. N(peers) .. (peers == 1 and " player's data" or " players' data"),
+        L("Saved") .. N(peers) .. (peers == 1 and " player's data" or " players' data")
+            .. (lean > 0 and ", " .. N(lean) .. " more kept compact" or ""),
         L("Session") .. N(direct + via) .. " received, " .. N(sent) .. " sent"
             .. (heard.lastAt and ", last " .. Ago(heard.lastAt) or "")
             .. (wait > 0 and heard.broadcasts > 0 and (", next broadcast in %s min"):format(N(math.ceil(wait / 60))) or ""),
@@ -1869,7 +2072,7 @@ function Share:OnEnable()
     -- a date from a clock that was far ahead: others refuse it
     if CS.IsFuture(CS.data.countsStamp or 0) then CS:News() end
     Share.Trim()
-    CleanOldPeers()
+    Share.TrimLean()
     CS.PruneUnreachable()
     for key in pairs(CS.data.solo) do
         if HeldStamp(key) == 0 then CS.data.solo[key] = nil end
