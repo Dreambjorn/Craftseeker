@@ -994,6 +994,9 @@ local ADVERT_EVERY, ADVERTS, ADVERTS_CHANNEL = 600, 4, 2
 local SOLO_MAX = 20             -- sources no second player offered that one sender may place with us
 local RELAY_CHUNK = 195         -- 255 less the longest header: a 10-digit stamp, a 22-character key, 1000 pieces
 local relayAnswered, relayAnswers = {}, 0 -- [who .. key] = GetTime() of our last reply, and how many are kept
+local CHANNEL_RELAY_GAP = 60    -- seconds between two sources we send on the channel for other rulesets
+local lastChannelRelay = -CHANNEL_RELAY_GAP
+local channelWaiting = { max = 10 } -- asked inside the gap, sent in turn; one local, the file nears Lua's 200
 local leanSenders = {}          -- [who] = true once they named a loot-only copy: they send those
 local advertNext = 1            -- rotation through what we hold, so every source gets named in turn
 
@@ -1321,6 +1324,15 @@ local function Gone(t, target)
     return t == "WHISPER" and CS.IsUnreachable(target)
 end
 
+-- A holder on another ruleset is asked over the channel, naming their install, and answers there for everyone
+local function ViaChannel(h)
+    return h.t == "WHISPER" and channelOk and h.install ~= nil and CS.IsElsewhere(h.target)
+end
+
+local function Reachable(h)
+    return not Gone(h.t, h.target) or ViaChannel(h)
+end
+
 local pushWaits = false
 local function PushNext()
     -- no new source starts in a lockdown: its pieces would only fill what is held back
@@ -1409,13 +1421,38 @@ function Share:RelayOffered(key, stamp, faction, install, chatType, sender, bnAc
     self:PullNext()
 end
 
+-- Channel answers go a gap apart; one asked for sooner waits its turn, its asker still waiting for it
+function channelWaiting.Send(key)
+    local q = channelWaiting
+    if key then q[#q + 1] = key end
+    if q.waits or not q[1] then return end
+    if not channelOk then
+        for i = #q, 1, -1 do q[i] = nil end
+        return
+    end
+    local wait = lastChannelRelay + CHANNEL_RELAY_GAP - GetTime()
+    if wait > 0 then
+        q.waits = true
+        return C_Timer.After(wait, function()
+            q.waits = false
+            q.Send()
+        end)
+    end
+    lastChannelRelay = GetTime()
+    Push("CHANNEL", channelId, table.remove(q, 1))
+    q.Send()
+end
+
 -- "W": sources go out one at a time through the queue, which paces them; the same source to the same player once
 -- per five minutes
 function Share:RelayAsked(key, have, chatType, sender, bnAccount)
     local ours = key == "c:" .. CS.data.install or key == "l:" .. CS.data.install
     if (not ValidKey(key) and not ours) or not Wanted(key, HeldStamp(key), have) then return end
     local now = GetTime()
-    local who = (sender or ("bn:" .. tostring(bnAccount))) .. key
+    local channel = chatType == "CHANNEL"
+    -- one answer on the channel reaches everyone in it, so it goes once per five minutes per source, a minute apart
+    if channel and (not channelOk or #channelWaiting >= channelWaiting.max) then return end
+    local who = (channel and "CHANNEL" or sender or ("bn:" .. tostring(bnAccount))) .. key
     if now - (relayAnswered[who] or -999) < 300 then return end
     -- one per source asked for, all evening: the ones past their five minutes go now and then
     if not relayAnswered[who] then
@@ -1429,6 +1466,7 @@ function Share:RelayAsked(key, have, chatType, sender, bnAccount)
     end
     relayAnswered[who] = now
     heard.relays = heard.relays + 1
+    if channel then return channelWaiting.Send(key) end
     local t, target = ReplyTarget(chatType, sender, bnAccount)
     Push(t, target, key)
 end
@@ -1539,20 +1577,27 @@ function Share:Offer(key, stamp, t, target, who, install)
     end
     for _, h in ipairs(job.holders) do
         if h.who == who then
-            h.stamp, h.t, h.target = stamp, t, target
+            h.stamp, h.t, h.target, h.install = stamp, t, target, install
             return
         end
     end
     if #job.holders < HOLDERS then
-        job.holders[#job.holders + 1] = { who = who, t = t, target = target, stamp = stamp, tries = 0 }
+        job.holders[#job.holders + 1] = { who = who, t = t, target = target, stamp = stamp, tries = 0, install = install }
     end
 end
 
 function Share:Ask(job, h)
     h.askedAt = GetTime()
     job.active = h
-    active[h.who] = { job = job, h = h, at = h.askedAt }
-    Send(h.t, h.target, ("W%s,%s,%d,%s"):format(VERSION, CS.data.install, HeldStamp(job.key), job.key))
+    local channel = Gone(h.t, h.target)
+    active[h.who] = { job = job, h = h, at = h.askedAt, channel = channel }
+    local ask = ("W%s,%s,%d,%s"):format(VERSION, CS.data.install, HeldStamp(job.key), job.key)
+    -- older versions read "key,install" as no key they hold, and stay silent
+    if channel then
+        Send("CHANNEL", channelId, ask .. "," .. h.install)
+    else
+        Send(h.t, h.target, ask)
+    end
     Tally(heard.asked, "relay")
 end
 
@@ -1560,47 +1605,65 @@ end
 -- the rest; each free holder takes the first it holds. A source only one player vouches for must fit their SOLO_MAX
 -- and free room.
 function Share:PullNext()
-    local now, busy, solo, room, emptied = GetTime(), 0, nil, {}, false
-    for _ in pairs(active) do busy = busy + 1 end
+    local now, busy, solo, room, emptied, onChannel = GetTime(), 0, nil, {}, false, false
+    for _, a in pairs(active) do
+        busy = busy + 1
+        onChannel = onChannel or a.channel
+    end
+    -- everyone on the channel hears each piece, so only one source is asked for there at a time
+    local last, skipped = false, false
     local function Free(h)
-        return not active[h.who] and not Gone(h.t, h.target) and (not h.askedAt or now - h.askedAt >= REASK)
+        if h.silent and not last and Gone(h.t, h.target) then
+            skipped = true
+            return false
+        end
+        return not active[h.who] and Reachable(h) and not (onChannel and Gone(h.t, h.target))
+            and (not h.askedAt or now - h.askedAt >= REASK)
     end
     dtBatch = true
-    for count = 1, HOLDERS do
-        for _, job in ipairs(jobs) do
-            if busy >= PULLING then break end
-            if not job.active and #job.holders == count then
-                local free = false
-                for _, h in ipairs(job.holders) do free = free or Free(h) end
-                -- held stamps are looked up only for sources someone can be asked for now: Drop Tables sums are costly
-                if free then
-                    local held = HeldStamp(job.key)
-                    for n = #job.holders, 1, -1 do
-                        local h = job.holders[n]
-                        if not Wanted(job.key, h.stamp, held) or not Due(job.key) or Fetched(job.key, h.stamp)
-                            or NoRoom(job.key) then
-                            table.remove(job.holders, n)
+    -- a second pass only when the channel stays free and silent holders were passed over
+    for pass = 1, 2 do
+        if pass == 2 then
+            if onChannel or not skipped then break end
+            last = true
+        end
+        for count = 1, HOLDERS do
+            for _, job in ipairs(jobs) do
+                if busy >= PULLING then break end
+                if not job.active and #job.holders == count then
+                    local free = false
+                    for _, h in ipairs(job.holders) do free = free or Free(h) end
+                    -- held stamps are looked up only for sources someone can be asked for now: Drop Tables sums are costly
+                    if free then
+                        local held = HeldStamp(job.key)
+                        for n = #job.holders, 1, -1 do
+                            local h = job.holders[n]
+                            if not Wanted(job.key, h.stamp, held) or not Due(job.key) or Fetched(job.key, h.stamp)
+                                or NoRoom(job.key) then
+                                table.remove(job.holders, n)
+                            end
                         end
-                    end
-                    emptied = emptied or not job.holders[1]
-                    local trusted = held > 0 or Corroborated(job.key)
-                    for _, h in ipairs(job.holders) do
-                        local ok = trusted
-                        if not ok and Free(h) then
-                            local kind = job.key:sub(1, 1)
-                            solo = solo or SoloCounts()
-                            if room[kind] == nil then room[kind] = Room(kind) end
-                            ok = (solo[h.who] or 0) < SOLO_MAX and room[kind]
-                        end
-                        if ok and Free(h) then
-                            self:Ask(job, h)
-                            busy = busy + 1
-                            break
+                        emptied = emptied or not job.holders[1]
+                        local trusted = held > 0 or Corroborated(job.key)
+                        for _, h in ipairs(job.holders) do
+                            local ok = trusted
+                            if not ok and Free(h) then
+                                local kind = job.key:sub(1, 1)
+                                solo = solo or SoloCounts()
+                                if room[kind] == nil then room[kind] = Room(kind) end
+                                ok = (solo[h.who] or 0) < SOLO_MAX and room[kind]
+                            end
+                            if ok and Free(h) then
+                                self:Ask(job, h)
+                                busy = busy + 1
+                                onChannel = onChannel or active[h.who].channel
+                                break
+                            end
                         end
                     end
                 end
+                emptied = emptied or not job.holders[1]
             end
-            emptied = emptied or not job.holders[1]
         end
     end
     -- sources no holder is left for, in one pass
@@ -1655,7 +1718,11 @@ function Share:PullEnd(who, tries)
     if not a then return end
     active[who], a.job.active = nil, nil
     a.h.tries = a.h.tries + tries
-    if a.h.tries >= TRIES then
+    if a.h.tries >= TRIES and a.channel and not a.got then
+        -- our channel asks may not reach them: they stay, asked when no other channel ask can go
+        a.h.tries, a.h.silent = 0, true
+        CS:Debug("%s didn't send %s; asked again when the channel is free", CS:DebugSender(who), SourceText(a.job.key))
+    elseif a.h.tries >= TRIES then
         for i, h in ipairs(a.job.holders) do
             if h == a.h then
                 table.remove(a.job.holders, i)
@@ -1678,8 +1745,9 @@ end
 -- Holders who became unreachable: their asks end with no try counted, their sources wait for them or go to other
 -- holders, and their digest is taken again once they are back
 function Share:HoldersGone()
+    -- a whispered ask to someone now known to play another ruleset ends too; the channel asks them next
     for who, a in pairs(active) do
-        if Gone(a.h.t, a.h.target) then self:PullEnd(who, 0) end
+        if not Reachable(a.h) or Gone(a.h.t, a.h.target) and not a.channel then self:PullEnd(who, 0) end
     end
     for who, install in pairs(holderInstall) do
         if CS.IsUnreachable(who) then digested[install] = nil end
@@ -1871,7 +1939,11 @@ function Share:OnMessage(msg, chatType, sender, bnAccount)
         local key, faction = rest:match("^([^,]+),?(%a*)$")
         if key and key ~= "c:" .. install then self:RelayOffered(key, stamp, faction, install, chatType, sender, bnAccount) end
     elseif kind == "W" then
-        if rest ~= "" then self:RelayAsked(rest, stamp, chatType, sender, bnAccount) end
+        -- on the channel only the holder it names answers
+        local key, holder = rest:match("^([^,]+),?(%x*)$")
+        if key and (chatType ~= "CHANNEL" or holder == CS.data.install) then
+            self:RelayAsked(key, stamp, chatType, sender, bnAccount)
+        end
     elseif kind == "Y" then
         local key, i, n, chunk = rest:match("^([^,]+),(%d+),(%d+),(.*)$")
         i, n = tonumber(i), tonumber(n)
@@ -2026,7 +2098,7 @@ function Share:Status()
     local away = 0
     for _, job in ipairs(jobs) do
         local near = false
-        for _, h in ipairs(job.holders) do near = near or not Gone(h.t, h.target) end
+        for _, h in ipairs(job.holders) do near = near or Reachable(h) end
         if not near then away = away + 1 end
     end
     if #jobs > 0 then

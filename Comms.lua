@@ -60,6 +60,11 @@ function CS.IsUnreachable(name)
     return elsewhere[name] == true or Unreachable(name)
 end
 
+-- They said they play another ruleset this session: the channel still reaches them
+function CS.IsElsewhere(name)
+    return elsewhere[name] == true
+end
+
 -- This character's ruleset, or nil where the game names none
 function CS.Ruleset()
     local id = C_GameRules and C_GameRules.GetCurrentGameModeRecordID and C_GameRules.GetCurrentGameModeRecordID()
