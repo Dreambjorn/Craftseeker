@@ -111,18 +111,8 @@ With [QuestieDB](https://github.com/Questie/QuestieDB) installed, Craftseeker al
 
 ---
 
-## Credits
+## Data and licensing
 
-- Drop rates and skinning: Forever Drop Tables contributors, https://github.com/valcheffnet/DropTables (CC BY-SA 4.0), and the Polestar authors' Recorder sessions, https://github.com/fitzforge/polestar (CC BY 4.0). The rate, gathering and creature-place tables are shared under CC BY-SA 4.0.
-- Drop Tables' database also carries data from Blackthornes Farmer, https://github.com/Blackthornes/Blackthornes_Farmer (MIT), and Everloot, https://everloot.app (CC BY-SA 4.0).
-- Recipe sources: WhatsTraining, https://github.com/fusionpit/WhatsTraining (MIT).
-- Which profession opens each herb and ore node: GatherLite, https://github.com/Wuild/GatherLite (MIT).
-- Trainers, vendors and creature names: Data from Efficient Games (https://efficient.games), licensed under CC BY 4.0.
-- Creature places, quest names and givers, fishing zones: AllTheThings, https://github.com/ATTWoWAddon/AllTheThings (MIT).
-- Libraries: Ace3, CallbackHandler, LibStub, LibDataBroker, LibDBIcon, ChatThrottleLib and LibDeflate, each under its own licence in its `Libs` folder or file header; LibDataBroker states none.
-- Full notices: `DATA-NOTICES.md`.
-
-## License
-The code is MIT (`LICENSE`); data licences are in `DATA-NOTICES.md`.
+The code is MIT (`LICENSE`). The data comes from Forever Drop Tables, Polestar's Recorder sessions, AllTheThings, EG Link by Efficient Games, WhatsTraining, GatherLite, the game client and the players who share with Craftseeker. `DATA-NOTICES.md` lists every source, its licence and what Craftseeker changed. Each library keeps its own licence in `Libs`.
 
 Made for WoW: Forever.

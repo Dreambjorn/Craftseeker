@@ -8,6 +8,7 @@ generated from the sources below. Tables are named as `Data.lua` defines them. E
 | Table | What it holds | Sources | Licence of the table |
 | --- | --- | --- | --- |
 | `BUILTIN_RATES` | Drop rates of recipe items, with creature names | Drop Tables, Polestar Recorder sessions, EG Link | CC BY-SA 4.0 |
+| `BUILTIN_DT`, `BUILTIN_DT_HEARD`, `BUILTIN_DT_ITEMS`, `BUILTIN_DT_IDS` | Drop Tables' loot counts behind `BUILTIN_RATES`, per creature and per install, the installs Craftseeker users heard in game since, and which items they list in full | Drop Tables, Craftseeker users | CC BY-SA 4.0 |
 | `BUILTIN_GATHER` | Gathering rates of reagents: skinned creatures, mining and herb nodes, chests | Drop Tables (skinning), Polestar Recorder sessions (objects) | CC BY-SA 4.0 |
 | `BUILTIN_INSTALLS` | Loot and gathering counts, kept apart per Craftseeker install as it last shared them, so the addon counts each install once | Craftseeker users | MIT |
 | `BUILTIN_PLACES` | Where each creature is | Drop Tables, AllTheThings, Craftseeker users | CC BY-SA 4.0 |
@@ -28,7 +29,7 @@ generated from the sources below. Tables are named as `Data.lua` defines them. E
 | `BUILTIN_DEVICES` | Reagents made by using an item: the Salt Shaker, essences turned lesser or greater | Game client | Game data |
 | `BUILTIN_UNCONFIRMED` | Recipes no player has seen on WoW: Forever yet | Worked out from the sources above | MIT |
 
-`BUILTIN_RATES`, `BUILTIN_GATHER`, `BUILTIN_PLACES`, `BUILTIN_NAMES` and `BUILTIN_LEVELS` hold data adapted from CC BY-SA 4.0 sources, so they are shared under CC BY-SA 4.0
+`BUILTIN_RATES`, the `BUILTIN_DT` tables, `BUILTIN_GATHER`, `BUILTIN_PLACES`, `BUILTIN_NAMES` and `BUILTIN_LEVELS` hold data adapted from CC BY-SA 4.0 sources, so they are shared under CC BY-SA 4.0
 (https://creativecommons.org/licenses/by-sa/4.0/); anything made from them must be too. Craftseeker's own
 changes to the other tables are under the MIT License, while the data they come from keeps the licence
 named for it. "Craftseeker users" is what players' Craftseeker addons recorded in game and shared: game ids, names
@@ -38,10 +39,13 @@ and numbers only, never player names, and another player's record only once two 
 
 Forever Drop Tables contributors, https://github.com/valcheffnet/DropTables, licensed under CC BY-SA 4.0.
 
-- Used in: `BUILTIN_RATES` (loot counts), `BUILTIN_GATHER` (skinning counts), `BUILTIN_PLACES` (the maps players killed each creature on), and `BUILTIN_NAMES`
+- Used in: `BUILTIN_RATES` (loot counts), `BUILTIN_DT`, `BUILTIN_DT_HEARD`, `BUILTIN_DT_ITEMS` and `BUILTIN_DT_IDS`
+  (loot counts per creature and per install, so players' newer counts add to them), `BUILTIN_GATHER` (skinning counts), `BUILTIN_PLACES` (the maps players killed each creature on), and `BUILTIN_NAMES`
   and `BUILTIN_LEVELS` (creature names and levels).
 - Changed by Craftseeker: loot counts reduced to recipe items and skinning counts to reagents, every creature with
-  a count kept, chances worked out with Drop Tables' formula and rounded to hundredths of a percent.
+  a count kept, chances worked out with Drop Tables' formula and rounded to hundredths of a percent. In the
+  `BUILTIN_DT` tables, loot counts reduced to recipe items, install ids numbered, and the installs Craftseeker users
+  heard in game kept where they hold more kills than the database.
 
 Drop Tables' shared database carries data from three other sources, whose notices stay with it:
 
