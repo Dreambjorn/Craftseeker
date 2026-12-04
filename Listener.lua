@@ -36,6 +36,7 @@ local dtWaiting = {}        -- mobs waiting for the gap, newest last
 local dtAsked = {}          -- [npc] = { at, step, answers, origins = {}, calledOff }
 local dtKnown = {}          -- installs we hold counts of, filled at login and as answers arrive
 local dtRoomAt, dtRoom = -math.huge, false -- HasRoom's answer: a digest asks it once per install it names
+local dtSenders = {}        -- [install] = the player who answered for it this session, for debug lines
 
 local function DTEnabled()
     return CS.data.settings.dt
@@ -320,14 +321,15 @@ function Listener:OnDT(msg, chatType, sender)
         if question.calledOff and not question.from[origin] then return end
     end
     if not dtKnown[origin] and not (Listener.HasRoom("t") and CS.AllowNewPeer("dt:" .. sender, 3)) then return end
+    dtSenders[origin] = sender
     -- skinning comes after the same install's loot, so it never counts as a new answer
     if skinned then
         DTSkinStore(origin, npc, skinned, recs)
-        CS:Debug("Skinning counts for creature %d received from %s", npc, sender)
+        CS:Debug("Skinning counts for %s received from %s", CS:DebugCreature(npc), sender)
         return
     end
     DTStore(origin, npc, recs)
-    CS:Debug("Loot counts for creature %d received from %s", npc, sender)
+    CS:Debug("Loot counts for %s received from %s", CS:DebugCreature(npc), sender)
     if not question or question.from[origin] then return end
     question.from[origin] = true
     question.answers = question.answers + 1
@@ -754,6 +756,11 @@ end
 -- Whether we hold counts of a Drop Tables install
 function Listener.HoldsDT(origin)
     return dtKnown[origin] == true
+end
+
+-- The player who answered for a Drop Tables install this session, or nil
+function Listener.DTSender(origin)
+    return dtSenders[origin]
 end
 
 -- After a reset: whom we asked, and who had nothing for what we held then

@@ -1635,6 +1635,20 @@ function Share:PullTick()
     self:PullNext()
 end
 
+-- A source for debug lines: whose data it is, by name where we know it
+local function SourceText(key)
+    local kind, id = key:sub(1, 1), key:sub(3)
+    if kind == "c" or kind == "l" then
+        local copy = CS.data.peers[id] or CS.data.lean[id]
+        return copy and copy.from and copy.from .. "'s data" or "a Craftseeker user's data"
+    end
+    if kind == "t" then
+        local name = CS:GetModule("Listener").DTSender(id)
+        return name and name .. "'s counts" or "a player's counts"
+    end
+    return "another loot addon user's counts"
+end
+
 -- An ask ended without the source: after TRIES they are no holder of it any more
 function Share:PullEnd(who, tries)
     local a = active[who]
@@ -1648,7 +1662,7 @@ function Share:PullEnd(who, tries)
                 break
             end
         end
-        CS:Debug("%s didn't send %s; its other holders are asked", who, a.job.key)
+        CS:Debug("%s didn't send %s; its other holders are asked", CS:DebugSender(who), SourceText(a.job.key))
     end
 end
 
@@ -1845,7 +1859,7 @@ function Share:OnMessage(msg, chatType, sender, bnAccount)
             replies[#replies + 1] = now
             local t, target = ReplyTarget(chatType, sender, bnAccount)
             heard.replies = heard.replies + 1
-            CS:Debug("sending our counts to %s (%s)", tostring(sender or bnAccount), chatType)
+            CS:Debug("sending our counts to %s (%s)", CS:DebugSender(who), chatType)
             -- ",d": they read relays, so ours goes uncut as one; older versions get the cut reply
             if rest:find(",d", 1, true) then
                 Push(t, target, "c:" .. CS.data.install)
@@ -1916,7 +1930,7 @@ function Share:OnMessage(msg, chatType, sender, bnAccount)
             end
             Tally(heard.data, chatType)
             heard.lastAt = GetTime()
-            CS:Debug("counts received from %s (%s, install %s)", tostring(sender or bnAccount), chatType, install)
+            CS:Debug("counts received from %s (%s)", CS:DebugSender(who), chatType)
             CS.data.solo["c:" .. install], requested[install] = nil, nil  -- its owner sent it: vouched for
             StorePeer(install, ReadPeer(text, { stamp = stamp, from = sender, at = time() }))
         end

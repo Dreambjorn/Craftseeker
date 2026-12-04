@@ -47,6 +47,23 @@ function CS:Debug(text, ...)
     self:Print("|cff9d9d9d" .. (select("#", ...) > 0 and text:format(...) or text) .. "|r")
 end
 
+-- A creature for debug lines, named where anything names it; looked up only with debug lines on
+function CS:DebugCreature(npc)
+    if not (self.data and self.data.settings.debug) then return "" end
+    local name = self:NpcName(npc) or self:SeenNpcName(npc)
+    return name and ("%s (%d)"):format(name, npc) or ("creature %d"):format(npc)
+end
+
+-- Who a message came from, for debug lines: a Battle.net friend ("bn:<game account>") by their character's name
+function CS:DebugSender(who)
+    if not (self.data and self.data.settings.debug) then return "" end
+    local id = type(who) == "string" and tonumber(who:match("^bn:(%d+)$"))
+    if not id then return tostring(who) end
+    local g = C_BattleNet.GetGameAccountInfoByID(id)
+    local name = g and not CS.IsSecret(g.characterName) and g.characterName
+    return name and name ~= "" and name or "a Battle.net friend"
+end
+
 -- Safe guard for secret values (combat-restricted data)
 function CS.IsSecret(...)
     if not issecretvalue then return false end
