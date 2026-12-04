@@ -10,6 +10,8 @@ local CTL = ChatThrottleLib
 local THROTTLED = RESULT.AddonMessageThrottle or 3
 local TARGET_OFFLINE = RESULT.TargetOffline
 local LOCKED = RESULT.AddOnMessageLockdown
+local CHANNEL_FULL = RESULT.ChannelThrottle -- ChatThrottleLib retries only the prefix throttle
+local channelFullAt = -60
 local HELD_MAX = 1200  -- messages a boss fight may hold back: one source has up to 1000, and no new one starts then
 local LOCKED_TRIES = 5 -- times a message the game refused in lockdown is held again
 local held, flushing = {}, false
@@ -168,7 +170,12 @@ end
 
 local function Sent(m, didSend, result)
     -- queued before the lockdown, refused in it: without this piece its whole transfer would be lost
-    if not didSend and LOCKED and result == LOCKED and (m.locked or 0) < LOCKED_TRIES then
+    if not didSend and (LOCKED and result == LOCKED or CHANNEL_FULL and result == CHANNEL_FULL)
+        and (m.locked or 0) < LOCKED_TRIES then
+        if result == CHANNEL_FULL and GetTime() - channelFullAt >= 60 then
+            channelFullAt = GetTime()
+            CS:Debug("sharing channel %s is busy; its messages are sent again", select(2, GetChannelName(m.target)) or m.target)
+        end
         m.locked = (m.locked or 0) + 1
         return Hold(m)
     end
