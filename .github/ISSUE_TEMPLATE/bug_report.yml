@@ -2,20 +2,11 @@ name: Bug report
 description: Something in Craftseeker is broken or acting strange.
 labels: [bug]
 body:
-  - type: input
-    id: version
-    attributes:
-      label: Craftseeker version
-      description: Shown in the WowUp or CurseForge app, or on the `## Version:` line of Craftseeker.toc.
-      placeholder: "1.6.0"
-    validations:
-      required: true
-
   - type: textarea
     id: what
     attributes:
       label: What happened?
-      description: What went wrong, and what you expected instead. Screenshots help. For a sharing problem, add a screenshot of what `/cs status` prints in chat.
+      description: What went wrong, and what you expected instead. Screenshots help.
     validations:
       required: true
 
@@ -30,6 +21,15 @@ body:
         3. See ...
 
   - type: textarea
+    id: report
+    attributes:
+      label: Craftseeker report
+      description: Type `/cs report` in game, press Ctrl+C and paste it here. For a sharing problem, tick "Show debug messages" in `/cs options` and make it happen again first. Debug lines name the players you shared with; remove them if you like. If `/cs report` does nothing, write the Craftseeker version from the WowUp or CurseForge app instead.
+      render: text
+    validations:
+      required: true
+
+  - type: textarea
     id: errors
     attributes:
       label: Lua errors
@@ -37,7 +37,8 @@ body:
       render: text
 
   - type: textarea
-    id: addons
+    id: profiler
     attributes:
-      label: Other addons
-      description: Other addons you have on, if any. It helps to know whether the problem still happens with only Craftseeker on.
+      label: Profiler report
+      description: Only for lag or stutter. Type `/cs profiler`, press Start, play a few minutes, press Stop, then Report. Press Ctrl+C and paste it here.
+      render: text
