@@ -1,0 +1,43 @@
+name: Bug report
+description: Something in Craftseeker is broken or acting strange.
+labels: [bug]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Craftseeker version
+      description: Shown in the WowUp or CurseForge app, or on the `## Version:` line of Craftseeker.toc.
+      placeholder: "1.6.0"
+    validations:
+      required: true
+
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What went wrong, and what you expected instead. Screenshots help. For a sharing problem, add a screenshot of what `/cs status` prints in chat.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: How do we make it happen?
+      description: The steps that lead to the problem, if you know them.
+      placeholder: |
+        1. Open ...
+        2. Click ...
+        3. See ...
+
+  - type: textarea
+    id: errors
+    attributes:
+      label: Lua errors
+      description: The full error text from BugSack, or from the game's error window after `/console scriptErrors 1`. Leave it empty if there were none.
+      render: text
+
+  - type: textarea
+    id: addons
+    attributes:
+      label: Other addons
+      description: Other addons you have on, if any. It helps to know whether the problem still happens with only Craftseeker on.
