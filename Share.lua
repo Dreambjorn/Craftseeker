@@ -2071,7 +2071,8 @@ end
 
 -- /cs status: whether sharing works and what it brought. Like other sync addons' status, a label and a short
 -- fragment per line, no sentences: a wrapped line loses the indent in a chat frame. Zero counts stay out.
-function Share:Status()
+-- full adds the debug lines without the setting, for /cs report
+function Share:Status(full)
     -- a command in gold, as /cs help shows commands
     local state = not Enabled() and "Off, " .. GOLD .. "/cs share|r turns it on"
         or channelOk == false and "On, but the channel carries no addon data this session; guild, group and friends still share"
@@ -2107,7 +2108,7 @@ function Share:Status()
             or N(#jobs) .. ", " .. N(away) .. " with players out of reach")
     end
     if #pushQueue > 0 then lines[#lines + 1] = L("Sending") .. N(#pushQueue) end
-    if CS.data.settings.debug then
+    if full or CS.data.settings.debug then
         local asks, asking = {}, 0
         for _ in pairs(active) do asking = asking + 1 end
         local own = (heard.asked.whisper or 0) + (heard.asked["Battle.net"] or 0)

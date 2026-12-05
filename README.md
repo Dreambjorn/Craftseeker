@@ -73,6 +73,7 @@ With [QuestieDB](https://github.com/Questie/QuestieDB) installed, Craftseeker al
 - ` /cs minimap ` — Show / hide the minimap button
 - ` /cs share ` — Turn sharing on / off
 - ` /cs status ` — Check whether sharing works
+- ` /cs report ` — Details for a bug report, as text to copy
 - ` /cs stats ` — What's been learned so far
 - ` /cs profiler ` — Open the profiler
 - ` /cs reset ` — Wipe learned data; keeps favorites and settings

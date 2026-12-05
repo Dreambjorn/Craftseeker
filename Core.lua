@@ -42,9 +42,15 @@ local defaults = {
 }
 
 -- Chat lines for troubleshooting, only with "Show debug messages" ticked in the settings
+local DEBUG_KEEP = 50
+CS.debugLines = {} -- the last DEBUG_KEEP of them, for /cs report; chat lines can't be copied
 function CS:Debug(text, ...)
     if not (self.data and self.data.settings.debug) then return end
-    self:Print("|cff9d9d9d" .. (select("#", ...) > 0 and text:format(...) or text) .. "|r")
+    local line = select("#", ...) > 0 and text:format(...) or text
+    self:Print("|cff9d9d9d" .. line .. "|r")
+    local kept = self.debugLines
+    kept[#kept + 1] = date("%H:%M:%S ") .. line
+    if #kept > DEBUG_KEEP then table.remove(kept, 1) end
 end
 
 -- A creature for debug lines, named where anything names it; looked up only with debug lines on
@@ -136,6 +142,7 @@ function CS:SlashCommand(input)
             { "/cs minimap", "show or hide the minimap button" },
             { "/cs stats", "what's been learned so far" },
             { "/cs status", "whether sharing reaches other players this session" },
+            { "/cs report", "details for a bug report, as text to copy" },
             { "/cs reset", "wipe learned data; keeps favorites, settings and your characters' item counts and skill ranks" },
             { "/cs profiler", "open the profiler: how much time and memory Craftseeker uses" },
         }) do
@@ -152,6 +159,8 @@ function CS:SlashCommand(input)
         self:SetMinimapButton(data.minimap.hide)
     elseif cmd == "profiler" then
         self.Profiler:Open()
+    elseif cmd == "report" then
+        self.Report:Open()
     elseif cmd == "status" then
         -- is sharing reaching anyone: the channel's self-test and what came and went this session
         for _, line in ipairs(self:GetModule("Share"):Status()) do print("  " .. line) end

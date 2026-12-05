@@ -13,6 +13,7 @@ Libs\embeds.xml
 
 Core.lua
 Profiler.lua
+Report.lua
 Recipes.lua
 SourceLookup.lua
 Data.lua
