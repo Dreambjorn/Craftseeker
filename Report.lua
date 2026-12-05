@@ -118,9 +118,23 @@ local function Build()
             self:HighlightText()
         end
     end)
+    -- a click would leave one spot selected; copying wants all of it
+    box:SetScript("OnMouseUp", function(self) self:HighlightText() end)
     scroll:SetScrollChild(box)
     ScrollUtil.InitScrollFrameWithScrollBar(scroll, bar)
     win.Box = box
+    -- the box's height from the text as wrapped, so the scroll ends where it does; invisible, not hidden, to be laid out
+    local measure = box:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    measure:SetWidth(CONTENT_W)
+    measure:SetPoint("TOPLEFT")
+    measure:SetAlpha(0)
+    win.Measure = measure
+    -- the text is only for copying: nothing of it stays once closed
+    win:SetScript("OnHide", function()
+        box.report = nil
+        box:SetText("")
+        measure:SetText("")
+    end)
 end
 
 -- Built fresh on each open, so it holds the debug lines up to now
@@ -129,7 +143,8 @@ function Report:Open()
     local lines = self:Lines()
     win.Box.report = table.concat(lines, "\n")
     win.Box:SetText(win.Box.report)
-    win.Box:SetHeight(#lines * 30 + 20) -- long lines wrap, so room for two each
+    win.Measure:SetText(win.Box.report)
+    win.Box:SetHeight(win.Measure:GetStringHeight() + 20)
     win:Show()
     win.Box:SetFocus()
     win.Box:HighlightText()
