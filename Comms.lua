@@ -123,7 +123,7 @@ local function MarkUnreachable(name)
     local list = CS.data and CS.data.unreachable
     if not list then return end
     local fresh = not Unreachable(name)
-    if fresh then CS:Debug("%s can't be whispered: offline, opposite faction or another ruleset. Skipped for 3 hours.", name) end
+    if fresh then CS:Debug("%s can't be whispered: offline, opposite faction or another ruleset. Skipped for 3 hours.", CS:DebugPlayer(name)) end
     local now = time()
     for _, key in ipairs({ name, (name:gsub(" ", "-")), (name:gsub("-", " ")) }) do list[key] = now end
     for key in pairs(recent) do

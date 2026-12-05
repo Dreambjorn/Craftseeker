@@ -46,11 +46,17 @@ function Report:Lines()
     if n == 0 then
         lines[#lines + 1] = "No debug messages yet since the last /reload"
     else
-        lines[#lines + 1] = ("Last %d debug messages"):format(n)
+        -- players' names out, each still told apart, since the report gets posted
+        local names, count = {}, 0
+        local function Hide(name)
+            if not names[name] then count = count + 1; names[name] = "player " .. count end
+            return names[name]
+        end
+        lines[#lines + 1] = ("Last %d debug messages, players' names hidden"):format(n)
         -- oldest first: the ring's oldest slot follows the newest, or is the first while it fills
         for k = 0, n - 1 do
             local i = (CS.debugAt + k) % n + 1
-            lines[#lines + 1] = date("%H:%M:%S ", CS.debugTimes[i]) .. Plain(kept[i])
+            lines[#lines + 1] = date("%H:%M:%S ", CS.debugTimes[i]) .. Plain((kept[i]:gsub("\1(.-)\2", Hide)))
         end
     end
     return lines

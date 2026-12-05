@@ -1703,11 +1703,11 @@ local function SourceText(key)
     local kind, id = key:sub(1, 1), key:sub(3)
     if kind == "c" or kind == "l" then
         local copy = CS.data.peers[id] or CS.data.lean[id]
-        return copy and copy.from and copy.from .. "'s data" or "a Craftseeker user's data"
+        return copy and copy.from and CS:DebugPlayer(copy.from) .. "'s data" or "a Craftseeker user's data"
     end
     if kind == "t" then
         local name = CS:GetModule("Listener").DTSender(id)
-        return name and name .. "'s counts" or "a player's counts"
+        return name and CS:DebugPlayer(name) .. "'s counts" or "a player's counts"
     end
     return "another loot addon user's counts"
 end

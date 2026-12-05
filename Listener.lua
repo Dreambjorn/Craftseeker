@@ -325,11 +325,11 @@ function Listener:OnDT(msg, chatType, sender)
     -- skinning comes after the same install's loot, so it never counts as a new answer
     if skinned then
         DTSkinStore(origin, npc, skinned, recs)
-        CS:Debug("Skinning counts for %s received from %s", CS:DebugCreature(npc), sender)
+        CS:Debug("Skinning counts for %s received from %s", CS:DebugCreature(npc), CS:DebugPlayer(sender))
         return
     end
     DTStore(origin, npc, recs)
-    CS:Debug("Loot counts for %s received from %s", CS:DebugCreature(npc), sender)
+    CS:Debug("Loot counts for %s received from %s", CS:DebugCreature(npc), CS:DebugPlayer(sender))
     if not question or question.from[origin] then return end
     question.from[origin] = true
     question.answers = question.answers + 1
@@ -819,7 +819,7 @@ local fdKinds = {
             fdNothing[origin] = math.max(rev, fdNothing[origin] or 0)
         end
         TrimFD(origin)
-        CS:Debug("Loot counts received from %s", sender)
+        CS:Debug("Loot counts received from %s", CS:DebugPlayer(sender))
     end,
 }
 fdKinds.A = fdKinds.H

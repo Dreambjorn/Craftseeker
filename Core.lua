@@ -50,7 +50,7 @@ CS.debugLines, CS.debugTimes, CS.debugAt = {}, {}, 0
 function CS:Debug(text, ...)
     if not self.data then return end
     local line = select("#", ...) > 0 and text:format(...) or text
-    if self.data.settings.debug then self:Print("|cff9d9d9d" .. line .. "|r") end
+    if self.data.settings.debug then self:Print("|cff9d9d9d" .. line:gsub("[\1\2]", "") .. "|r") end
     local at = self.debugAt % DEBUG_KEEP + 1
     self.debugLines[at], self.debugTimes[at], self.debugAt = line, time(), at
 end
@@ -62,15 +62,20 @@ function CS:DebugCreature(npc)
     return name and ("%s (%d)"):format(name, npc) or ("creature %d"):format(npc)
 end
 
+-- A player's name in a debug line, marked so /cs report can hide it
+function CS:DebugPlayer(name)
+    return "\1" .. tostring(name) .. "\2"
+end
+
 -- Who a message came from, for debug lines: a Battle.net friend ("bn:<game account>") by their character's name,
 -- looked up only with debug lines on
 function CS:DebugSender(who)
     local id = type(who) == "string" and tonumber(who:match("^bn:(%d+)$"))
-    if not id then return tostring(who) end
+    if not id then return self:DebugPlayer(who) end
     if not (self.data and self.data.settings.debug) then return "a Battle.net friend" end
     local g = C_BattleNet.GetGameAccountInfoByID(id)
     local name = g and not CS.IsSecret(g.characterName) and g.characterName
-    return name and name ~= "" and name or "a Battle.net friend"
+    return name and name ~= "" and self:DebugPlayer(name) or "a Battle.net friend"
 end
 
 -- Safe guard for secret values (combat-restricted data)
