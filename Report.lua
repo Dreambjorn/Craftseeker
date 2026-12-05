@@ -42,13 +42,16 @@ function Report:Lines()
     }
     for _, line in ipairs(CS:GetModule("Share"):Status(true)) do lines[#lines + 1] = "- " .. Plain(line) end
     lines[#lines + 1] = ""
-    if not data.settings.debug then
-        lines[#lines + 1] = 'Debug messages are off: tick "Show debug messages" in /cs options, make the problem happen again, then run /cs report.'
-    elseif #CS.debugLines == 0 then
+    local kept, n = CS.debugLines, #CS.debugLines
+    if n == 0 then
         lines[#lines + 1] = "No debug messages yet since the last /reload"
     else
-        lines[#lines + 1] = ("Last %d debug messages"):format(#CS.debugLines)
-        for _, line in ipairs(CS.debugLines) do lines[#lines + 1] = Plain(line) end
+        lines[#lines + 1] = ("Last %d debug messages"):format(n)
+        -- oldest first: the ring's oldest slot follows the newest, or is the first while it fills
+        for k = 0, n - 1 do
+            local i = (CS.debugAt + k) % n + 1
+            lines[#lines + 1] = date("%H:%M:%S ", CS.debugTimes[i]) .. Plain(kept[i])
+        end
     end
     return lines
 end

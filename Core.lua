@@ -41,30 +41,33 @@ local defaults = {
     },
 }
 
--- Chat lines for troubleshooting, only with "Show debug messages" ticked in the settings
+-- Lines for troubleshooting: always kept for /cs report, in chat only with "Show debug messages" ticked. They come
+-- from sharing's messages only, so keeping them costs little
 local DEBUG_KEEP = 50
-CS.debugLines = {} -- the last DEBUG_KEEP of them, for /cs report; chat lines can't be copied
+-- A ring of the last DEBUG_KEEP, debugAt the newest's slot; chat lines can't be copied. Times stay numbers until
+-- /cs report: date() would cost most of a line
+CS.debugLines, CS.debugTimes, CS.debugAt = {}, {}, 0
 function CS:Debug(text, ...)
-    if not (self.data and self.data.settings.debug) then return end
+    if not self.data then return end
     local line = select("#", ...) > 0 and text:format(...) or text
-    self:Print("|cff9d9d9d" .. line .. "|r")
-    local kept = self.debugLines
-    kept[#kept + 1] = date("%H:%M:%S ") .. line
-    if #kept > DEBUG_KEEP then table.remove(kept, 1) end
+    if self.data.settings.debug then self:Print("|cff9d9d9d" .. line .. "|r") end
+    local at = self.debugAt % DEBUG_KEEP + 1
+    self.debugLines[at], self.debugTimes[at], self.debugAt = line, time(), at
 end
 
 -- A creature for debug lines, named where anything names it; looked up only with debug lines on
 function CS:DebugCreature(npc)
-    if not (self.data and self.data.settings.debug) then return "" end
+    if not (self.data and self.data.settings.debug) then return ("creature %d"):format(npc) end
     local name = self:NpcName(npc) or self:SeenNpcName(npc)
     return name and ("%s (%d)"):format(name, npc) or ("creature %d"):format(npc)
 end
 
--- Who a message came from, for debug lines: a Battle.net friend ("bn:<game account>") by their character's name
+-- Who a message came from, for debug lines: a Battle.net friend ("bn:<game account>") by their character's name,
+-- looked up only with debug lines on
 function CS:DebugSender(who)
-    if not (self.data and self.data.settings.debug) then return "" end
     local id = type(who) == "string" and tonumber(who:match("^bn:(%d+)$"))
     if not id then return tostring(who) end
+    if not (self.data and self.data.settings.debug) then return "a Battle.net friend" end
     local g = C_BattleNet.GetGameAccountInfoByID(id)
     local name = g and not CS.IsSecret(g.characterName) and g.characterName
     return name and name ~= "" and name or "a Battle.net friend"
