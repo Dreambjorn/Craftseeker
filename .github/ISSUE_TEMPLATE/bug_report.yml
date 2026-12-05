@@ -24,7 +24,7 @@ body:
     id: report
     attributes:
       label: Craftseeker report
-      description: Type `/cs report` in game, press Ctrl+C and paste it here. For a sharing problem, tick "Show debug messages" in `/cs options` and make it happen again first. Debug lines name the players you shared with; remove them if you like. If `/cs report` does nothing, write the Craftseeker version from the WowUp or CurseForge app instead.
+      description: Type `/cs report` in game, press Ctrl+C and paste here. If it doesn't open, write the Craftseeker version.
       render: text
     validations:
       required: true
@@ -33,12 +33,12 @@ body:
     id: errors
     attributes:
       label: Lua errors
-      description: The full error text from BugSack, or from the game's error window after `/console scriptErrors 1`. Leave it empty if there were none.
+      description: The full error text from BugSack or the game's error window, if any.
       render: text
 
   - type: textarea
     id: profiler
     attributes:
       label: Profiler report
-      description: Only for lag or stutter. Type `/cs profiler`, press Start, play a few minutes, press Stop, then Report. Press Ctrl+C and paste it here.
+      description: Only for lag. Type `/cs profiler`, press Start, play a few minutes, then Stop and Report. Copy and paste here.
       render: text
