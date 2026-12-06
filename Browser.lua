@@ -3562,7 +3562,8 @@ function Browser:OnEnable()
     self:RegisterEvent("PLAYER_LOGOUT", "SaveLastPage")
     -- Alt+Click any item (bags, bank, loot...) to look it up; Shift+Click drops it into a focused search box
     -- the profession window's reagent slots answer Shift alone (Blizzard_ProfessionsRecipeSchematicForm, forever
-    -- branch): Alt+Click looks a reagent up here too. Its output icon goes through HandleModifiedItemClick below
+    -- branch): Alt+Click looks a reagent up here too. Its output icon goes through HandleModifiedItemClick below.
+    -- PostClick: each Init sets a new OnClick, which drops hooks on it
     local hookedSlots = {}
     local function HookSlots(form)
         for _, slots in pairs(form.reagentSlots or {}) do
@@ -3570,11 +3571,14 @@ function Browser:OnEnable()
                 local button = slot.Button
                 if button and not hookedSlots[button] then
                     hookedSlots[button] = true
-                    button:HookScript("OnClick", function()
+                    button:HookScript("PostClick", function()
                         if not (IsAltKeyDown() and not IsShiftKeyDown() and not IsControlKeyDown()) then return end
                         local schematic = slot.GetReagentSlotSchematic and slot:GetReagentSlotSchematic()
                         local reagent = schematic and schematic.reagents and schematic.reagents[1]
-                        if reagent and reagent.itemID then self:Show("item:" .. reagent.itemID) end
+                        if reagent and reagent.itemID then
+                            GameTooltip:Hide()
+                            self:Show("item:" .. reagent.itemID)
+                        end
                     end)
                 end
             end
