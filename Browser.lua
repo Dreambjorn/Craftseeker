@@ -3385,6 +3385,11 @@ function Browser:ItemsChanged()
     if f and f:IsShown() and not compendium then Render(true) end
 end
 
+-- A profession window scan adds, drops or marks recipes; a hidden window redraws when it opens
+function Browser:RecipesChanged()
+    if f and f:IsShown() then Render(true) end
+end
+
 -- Creature names the game supplied late: the detail pane shows them
 function Browser:NamesArrived()
     if f and f:IsShown() then ShowDetail(true) end
@@ -3488,6 +3493,7 @@ function Browser:OnEnable()
     -- loot and shared counts come in bursts; one redraw every few seconds at most
     self:RegisterBucketMessage("CRAFTSEEKER_COUNTS", 3, "CountsChanged")
     self:RegisterMessage("CRAFTSEEKER_NAMES", "NamesArrived")
+    self:RegisterMessage("CRAFTSEEKER_RECIPES", "RecipesChanged")
     -- our requests answer with ITEM_DATA_LOAD_RESULT (Blizzard's ItemEventListener waits on it); other lookups with this
     self:RegisterEvent("GET_ITEM_INFO_RECEIVED", "ItemDataArrived")
     self:RegisterEvent("ITEM_DATA_LOAD_RESULT", "ItemDataArrived")
