@@ -256,6 +256,9 @@ function Recorder:MERCHANT_UPDATE()
             CS:ProveItem(itemID)
             local ok, info = pcall(C_MerchantFrame.GetItemInfo, i)
             local copper, stack = ok and info and info.price, ok and info and math.max(info.stackCount or 1, 1) or 1
+            -- stock that sells out and restocks; -1 is none
+            local stock = ok and info and info.numAvailable
+            local limited = type(stock) == "number" and not CS.IsSecret(stock) and stock >= 0 or nil
             if CS.usedIn[itemID] then
                 Bucket(itemID, "vendor")[key] = copper and math.floor(copper / stack + 0.5) or 0
                 Bucket(itemID, "vendorAt")[key] = at
@@ -274,7 +277,8 @@ function Recorder:MERCHANT_UPDATE()
                 else
                     changed = changed or not old or old[1] ~= copper or old[2] ~= stack
                 end
-                prices[npc] = { copper, stack, vendor, s = next(s) and s or nil }
+                changed = changed or (old and old.l) ~= limited
+                prices[npc] = { copper, stack, vendor, s = next(s) and s or nil, l = limited }
             end
             -- the latest tokens or currency asked; a vendor now asking money only loses its record
             if npc and ok and info then

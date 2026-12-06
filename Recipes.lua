@@ -1855,6 +1855,20 @@ function CS:SeenPrices(itemID)
     return out, own
 end
 
+-- Whether the built-in data, we or another player saw a vendor's stock of an item limited
+function CS:VendorLimited(itemID, npc)
+    for _, id in ipairs(self.BUILTIN_LIMITED and self.BUILTIN_LIMITED[itemID] or NONE) do
+        if id == npc then return true end
+    end
+    local own = self.data.prices[itemID]
+    if own and own[npc] and own[npc].l then return true end
+    for _, peer in pairs(self:Copies()) do
+        local p = CopyPrices(self, peer, itemID)
+        if p and p[npc] and p[npc].l then return true end
+    end
+    return false
+end
+
 -- What vendors ask for an item besides money, [npc] = { kind, id, count, ..., stack = }, ours over others' over the
 -- built-in ones; and ours
 function CS:VendorCosts(itemID)

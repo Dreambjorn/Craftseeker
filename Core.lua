@@ -22,7 +22,7 @@ local defaults = {
         trainers = {},             -- [npcID] = { [recipeID] = copper }: what trainers we spoke to teach
         trainerPrices = {},        -- [npcID] = { [recipeID] = { [standing] = copper } }: their prices by our standing
         favorites = {},            -- [recipeID] = true: the browser's Favorites section, every character
-        prices = {},               -- [itemID] = { [npc] = { copper per stack, stack, vendor name, s = { [standing * 10 + Bartering rank] = copper } } }: our vendor visits
+        prices = {},               -- [itemID] = { [npc] = { copper per stack, stack, vendor name, s = { [standing * 10 + Bartering rank] = copper }, l = true when stock sells out } }: our vendor visits
         costs = {},                -- [itemID] = { [npc] = { kind, id, count, ..., stack =, name = vendor } }: what they asked besides money, kind "i" item or "c" currency
         skills = {},               -- [character] = { [profession] = rank }
         items = {},                -- [character] = { bags = { [itemID] = n }, bank = { [itemID] = n } }

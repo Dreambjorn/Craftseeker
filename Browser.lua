@@ -1398,6 +1398,7 @@ local function PriceTip(tip, v)
     if v.cost then
         tip[#tip + 1] = { "|cffcccccc" .. (lines[1] and "Also costs" or "Costs") .. "|r", CS.CostText(v.cost, true) }
     end
+    if v.limited then tip[#tip + 1] = "Limited stock: can sell out, restocks over time" end
 end
 
 -- Vendors of an item, this faction only: what players saw (with price) joined with QuestieDB's list; heading takes the count
@@ -1435,7 +1436,7 @@ local function AddVendors(itemID, qs, heading)
     local prices = CS:VendorPrices(itemID)
     for npc, entry in pairs(byNpc) do
         local p, cost = CS:PickPrice(prices[npc], npc), costs[npc]
-        entry.id, entry.prices, entry.cost = npc, prices[npc], cost
+        entry.id, entry.prices, entry.cost, entry.limited = npc, prices[npc], cost, CS:VendorLimited(itemID, npc)
         entry.price = p and cost and (CS.Money(p.copper) .. " " .. CS.CostText(cost)) or p and CS.PriceText(p)
             or cost and CS.CostText(cost) or ""
         -- one asking tokens sorts after those asking money alone

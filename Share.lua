@@ -161,7 +161,8 @@ end
 
 -- A player's creatures and prices are kept as texts: as tables they took five times the memory
 --   npcs[npc] = "name,lo,hi,@map:x:y,zone:times,...;rank,faction", as they travel; no ";" when neither is known
---   prices[itemID] = "npc:copper:stack:at:copper:...,npc:...", at = standing * 10 + Bartering rank
+--   prices[itemID] = "npc:copper:stack:at:copper:...,npc:...", at = standing * 10 + Bartering rank; "L" ends one
+--   whose stock sells out
 local function NpcText(e)
     local fields = { Escape(e.n or ""), e.lo or 0, e.hi or 0,
         e.p and ("@%d:%d:%d"):format(e.p[1], e.p[2], e.p[3]) or "@" }
@@ -178,7 +179,7 @@ local function PriceListText(vendors)
             fields[#fields + 1] = at
             fields[#fields + 1] = copper
         end
-        list[#list + 1] = table.concat(fields, ":")
+        list[#list + 1] = table.concat(fields, ":") .. (p.l and "L" or "")
     end
     return table.concat(list, ",")
 end
@@ -211,7 +212,8 @@ do
     end
 end
 
--- A price text as { [npc] = { copper per stack, stack, s = { [at] = copper } } }, empty for none
+-- A price text as { [npc] = { copper per stack, stack, s = { [at] = copper }, l = stock sells out } }, empty for none.
+-- Read entry by entry from a position: a pattern iterator is a new closure each time
 function CS.ReadPrices(text)
     local out, at = {}, 1
     text = text or ""
@@ -224,6 +226,7 @@ function CS.ReadPrices(text)
                     p.s = p.s or {}
                     p.s[tonumber(when)] = tonumber(paid)
                 end
+                if rest:sub(-1) == "L" then p.l = true end
             end
             out[tonumber(npc)] = p
             at = last + 1
@@ -283,8 +286,9 @@ local function SerializeSource(src, own, cap)
         end
     end
     -- vendor prices as "v<npc>,item:copper:stack,...": older versions skip an entry that doesn't start with a number
-    -- and what each depends on as "s<npc>,item:standing * 10 + Bartering rank:copper,..." (older versions skip it)
-    local byNpc, standings = {}, {}
+    -- and what each depends on as "s<npc>,item:standing * 10 + Bartering rank:copper,..." (older versions skip it),
+    -- and wares whose stock sells out as "u<npc>,item,..." (older versions skip it)
+    local byNpc, standings, limited = {}, {}, {}
     for item, vendors in pairs(src.prices or {}) do
         for npc, p in pairs(own and vendors or CS.ReadPrices(vendors)) do
             byNpc[npc] = byNpc[npc] or { "v" .. npc }
@@ -293,10 +297,15 @@ local function SerializeSource(src, own, cap)
                 standings[npc] = standings[npc] or { "s" .. npc }
                 table.insert(standings[npc], item .. ":" .. at .. ":" .. copper)
             end
+            if p.l then
+                limited[npc] = limited[npc] or { "u" .. npc }
+                table.insert(limited[npc], item)
+            end
         end
     end
     for _, fields in pairs(byNpc) do Add(fields) end
     for _, fields in pairs(standings) do Add(fields) end
+    for _, fields in pairs(limited) do Add(fields) end
     -- what vendors ask besides money as "x<npc>,item:stack:i<item>:count:c<currency>:count,..." (older versions skip)
     local asks = {}
     for item, vendors in pairs(src.costs or {}) do
@@ -428,7 +437,7 @@ function Share.Parse(text)
     local counts, prices, objects, objectPins, npcs, gather, quests = {}, {}, {}, {}, {}, { k = {}, g = {}, c = {}, e = {} }, {}
     local proven, nProven, fish, locale, trainers = {}, 0, {}, nil, {}
     local standings, taught, trainerPrices = {}, {}, {}
-    local misses, nMisses, areas, costs = {}, 0, {}, {}
+    local misses, nMisses, areas, costs, limits = {}, 0, {}, {}, {}
     for entry in text:gmatch("[^;]+") do
         local fields = { strsplit(",", entry) }
         locale = locale or fields[1]:match("^l(%a%a%a%a)$")
@@ -551,6 +560,11 @@ function Share.Parse(text)
             item, at, copper = tonumber(item), tonumber(at), tonumber(copper)
             if item and copper > 0 and copper < 1e8 then standings[#standings + 1] = { item, seller, at, copper } end
         end
+        local stocked = tonumber(fields[1]:match("^u(%d+)$"))
+        for i = 2, stocked and #fields or 0 do
+            local item = tonumber(fields[i])
+            if item then limits[#limits + 1] = { item, stocked } end
+        end
         local npc, opened = tonumber(fields[1]), tonumber(fields[2])
         if npc and opened and opened > 0 and opened <= MAX_TIMES and opened == math.floor(opened) then
             local c = { opened = opened, items = {} }
@@ -568,6 +582,10 @@ function Share.Parse(text)
             p.s = p.s or {}
             p.s[e[3]] = e[4]
         end
+    end
+    for _, e in ipairs(limits) do
+        local p = prices[e[1]] and prices[e[1]][e[2]]
+        if p then p.l = true end
     end
     for _, e in ipairs(taught) do
         local npc, id = e[1], e[2]
