@@ -6,6 +6,7 @@
 ## Version: 1.7.0
 ## X-License: MIT (code); data licences in DATA-NOTICES.md
 ## SavedVariables: CraftseekerDB
+## SavedVariablesPerCharacter: CraftseekerGuard
 ## OptionalDeps: QuestieDB
 ## IconTexture: Interface\Icons\INV_Misc_Bag_Hearthstone
 

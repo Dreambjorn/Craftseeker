@@ -97,7 +97,32 @@ function CS.Money(copper)
     return C_CurrencyInfo.GetCoinTextureString(copper)
 end
 
+-- The next logout or reload moves the unread file to .bak, and the one after replaces that: two sessions to copy it
+local UNREAD_SESSIONS = 2
+
+-- Whether this session saves nothing: the saved data failed to load (a damaged file, or too many values for the game
+-- to read), as none came back although this character's own file says some was saved, and it may still be on disk
+function CS.SaveUnread(db, guard)
+    if db ~= nil or not guard.at then return false end
+    guard.unread = (guard.unread or 0) + 1
+    return guard.unread <= UNREAD_SESSIONS
+end
+
+function CS:WarnUnread()
+    self:Print("|cffff4040couldn't read its saved data. Before you log out or reload, copy Craftseeker.lua and"
+        .. " Craftseeker.lua.bak from WTF\\Account\\<account>\\SavedVariables to a safe place, then report it."
+        .. " Nothing is saved this session.|r")
+end
+
 function CS:OnInitialize()
+    local guard = type(CraftseekerGuard) == "table" and CraftseekerGuard or {}
+    CraftseekerGuard, self.unread = guard, CS.SaveUnread(CraftseekerDB, guard)
+    -- while unread, nothing of this session is saved, so the next login warns again
+    local logout = CreateFrame("Frame")
+    logout:RegisterEvent("PLAYER_LOGOUT")
+    logout:SetScript("OnEvent", function()
+        if self.unread then CraftseekerDB = nil end
+    end)
     -- Data saved before the switch to AceDB sat at the top level
     local old = CraftseekerDB
     if type(old) == "table" and old.recipes and not old.global then
@@ -108,6 +133,11 @@ function CS:OnInitialize()
     self.data = self.db.global
     self.data.settings.sources = nil -- source tracking is always on now; the old switch is dropped
     self.data.settings.dt, self.data.settings.fd = true, true -- other loot addons are always read; the switch is gone
+    if self.unread then
+        self.data.settings.share = false -- nothing of this session is kept, so nothing is offered
+    else
+        guard.at, guard.unread = time(), nil
+    end
     self:GetModule("Listener").Compact()
     self:GetModule("Share").Compact()
     self:DropBuiltinCopies()
@@ -129,6 +159,7 @@ function CS:OnEnable()
     loading:SetScript("OnEvent", function(frame)
         frame:UnregisterAllEvents()
         C_Timer.After(5, function() self:WarmUp() end)
+        if self.unread then C_Timer.After(3, function() self:WarnUnread() end) end
     end)
     C_Timer.After(30, function() self:WarmUp() end)
 end
