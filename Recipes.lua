@@ -1709,6 +1709,25 @@ local function PriceBook()
     end
 end
 
+-- One item's price texts as read, by the copy's prices table: stored copies are replaced whole, never changed, and an
+-- item page asks for each four times a draw. Read-only: they are handed out as they are
+local pricesItem, pricesRead = nil, setmetatable({}, { __mode = "k" })
+local function CopyPrices(self, peer, itemID)
+    local texts = peer.prices
+    local text = texts and texts[itemID]
+    if not text then return nil end
+    if pricesItem ~= itemID then
+        pricesItem = itemID
+        wipe(pricesRead)
+    end
+    local hit = pricesRead[texts]
+    if not hit then
+        hit = self.ReadPrices(text)
+        pricesRead[texts] = hit
+    end
+    return hit
+end
+
 -- Every price seen for an item: [npc] = { { copper, stack, tier, bartering }, ... }, built-in ones over ours over
 -- other users'. One saved before standings were kept has no tier, and counts only where no other price is known
 function CS:VendorPrices(itemID)
@@ -1731,8 +1750,7 @@ function CS:VendorPrices(itemID)
     for i = 1, #honored, 2 do Add(honored[i], honored[i + 1], stacks[honored[i]] or 1, 6, 0) end
     AddSeen(self.data.prices[itemID])
     for _, peer in pairs(self:Copies()) do
-        local text = peer.prices and peer.prices[itemID]
-        if text then AddSeen(self.ReadPrices(text)) end
+        AddSeen(CopyPrices(self, peer, itemID))
     end
     for _, e in ipairs(old) do
         if not out[e[1]] then Add(e[1], e[2][1], e[2][2]) end
@@ -1832,10 +1850,7 @@ function CS:SeenPrices(itemID)
     local out = {}
     for npc, p in pairs(own) do out[npc] = p end
     for _, peer in pairs(self:Copies()) do
-        local text = peer.prices and peer.prices[itemID]
-        if text then
-            for npc, p in pairs(self.ReadPrices(text)) do out[npc] = out[npc] or p end
-        end
+        for npc, p in pairs(CopyPrices(self, peer, itemID) or NONE) do out[npc] = out[npc] or p end
     end
     return out, own
 end
