@@ -2409,6 +2409,36 @@ function CS.SkillStep(rank, learn, yellow, green, grey)
     return "orange"
 end
 
+-- Skill to gather a node, then where it turns yellow, green and grey when published
+function CS:NodeSkill(objectID)
+    local s = self.BUILTIN_NODE_SKILL and self.BUILTIN_NODE_SKILL[objectID]
+    if s then return s[1], s[2], s[3], s[4] end
+end
+
+-- A fishing zone's skill by the zone's name: { base, areaID, base, ... } with the areas in it that differ
+local fishByName
+function CS:FishSkill(zone)
+    if not fishByName then
+        fishByName = {}
+        for uiMap, t in pairs(self.BUILTIN_FISH_SKILL or {}) do
+            local info = C_Map.GetMapInfo(uiMap)
+            if info and info.name then fishByName[info.name] = t end
+        end
+    end
+    return fishByName[zone]
+end
+
+-- Skill where fish start biting (1 at least) and where they stop getting away (cmangos-classic GameObject.cpp)
+function CS.FishCatch(base)
+    return math.max(base, 1), base + 95
+end
+
+-- The same for a corpse of a level; skill-ups count from 0 under level 10 (cmangos-classic Spell.cpp, Player.cpp)
+function CS.CorpseSkill(level)
+    local red = level < 10 and 0 or level < 20 and (level - 10) * 10 or level * 5
+    return math.max(red, 1), red + 25, red + 50, red + 100
+end
+
 -- A search hit's recipes that pass the Filter menu, and whether this character has the profession of one
 local function Kept(self, list, filtered, me)
     if not list then return nil end

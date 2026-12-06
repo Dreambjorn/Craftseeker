@@ -971,7 +971,16 @@ local function AddGathering(itemID, rates, qs)
             g.pin = qpin or CS:SeenObjectPin(g.id)
         end
     end
-    local columns = { { function(g) return Lower(g.label) end }, { function(g) return g.p end },
+    -- a node's skill levels, or a corpse's at its lowest level after its highest level when it has a range
+    local function Levels(g)
+        if g.p == "Cultivation" then return nil end
+        if g.kind == "g" then return nil, CS:NodeSkill(g.id) end
+        local lo, hi = CS.LevelRange(g.level)
+        if g.kind ~= "k" or not lo then return nil end
+        return hi ~= lo and hi or nil, CS.CorpseSkill(lo)
+    end
+    local columns = { { function(g) return Lower(g.label) end },
+        { function(g) return ("%s%04d"):format(g.p or "", select(2, Levels(g)) or 0) end },
         { function(g) return Lower(g.zones[1]) end }, { function(g) return CS.RateFloor(g.chance and g.chance / 100, g.k) end, true },
         { function(g) return g.k end, true }, default = 4 }
     local sortBy = SortChoice("gathering", columns)
@@ -984,6 +993,16 @@ local function AddGathering(itemID, rates, qs)
         if #list == 0 then return false end
         ApplySort(list, "gathering", columns)
     end
+    local c, ranks = CS.DIFFICULTY_COLOR, CS.data.skills[CS.CharKey()] or {}
+    -- the skill needed, coloured by where this character stands; plain without the profession
+    local function Need(rank, learn, ...)
+        local color = rank and c[CS.SkillStep(rank, learn, ...) or ""]
+        return color and (color .. learn .. "|r") or tostring(learn)
+    end
+    local function SkillLine(learn, yellow, green, grey)
+        if not yellow then return ("Skill  %s%d|r"):format(c.orange, learn) end
+        return ("Skill  %s%d|r  %s%d|r  %s%d|r  %s%d|r"):format(c.orange, learn, c.yellow, yellow, c.green, green, c.grey, grey)
+    end
     local rows = {}
     for i = 1, math.min(#list, TableLimit("gathering")) do
         local g = list[i]
@@ -991,13 +1010,34 @@ local function AddGathering(itemID, rates, qs)
         local label, zones, pin = g.label, g.zones, g.pin
         local tip = { label .. (g.p and (" - " .. g.p) or "") }
         if g.p == "Cultivation" then tip[2] = "Grows where a tauren casts Cultivation on a herb" end
+        local how = g.p and (GREY .. g.p .. "|r") or ""
+        local hi, learn, yellow, green, grey = Levels(g)
+        if learn then
+            local rank = ranks[g.p]
+            how = how .. " " .. Need(rank, learn, yellow, green, grey)
+            local hiLearn = learn
+            if hi then
+                hiLearn = CS.CorpseSkill(hi)
+                how = how .. "-" .. Need(rank, CS.CorpseSkill(hi))
+                tip[#tip + 1] = ("Level %d:  %s"):format(CS.LevelRange(g.level), SkillLine(learn, yellow, green, grey))
+                tip[#tip + 1] = ("Level %d:  %s"):format(hi, SkillLine(CS.CorpseSkill(hi)))
+            else
+                tip[#tip + 1] = SkillLine(learn, yellow, green, grey)
+            end
+            if rank and rank < learn then
+                tip[#tip + 1] = ("You: %sneeds %d more skill|r (%s %d)"):format(RED, learn - rank, g.p, rank)
+            elseif rank then
+                tip[#tip + 1] = ("You: %s%s|r (%s %d)"):format(c[CS.SkillStep(rank, learn, yellow, green, grey) or ""] or "",
+                    rank >= hiLearn and "can gather it now" or "can gather the lower levels now", g.p, rank)
+            end
+        end
         ZoneTip(tip, zones)
         tip[#tip + 1] = g.chance and ("%.2f%% over %d times gathered"):format(g.chance, g.k) or "Nobody gathered it yet"
         if g.chance then
             tip[#tip + 1] = g.own > 0 and ("%d of those are your own"):format(g.own) or "All counted by other players"
         end
         -- the profession sits in the level column, so names keep their room
-        rows[#rows + 1] = { cells = { label, g.p and (GREY .. g.p .. "|r") or "", ZoneCell(zones),
+        rows[#rows + 1] = { cells = { label, how, ZoneCell(zones),
             g.chance and ("%s%.2f%%|r"):format(GOLD, g.chance) or (GREY .. "no data|r"),
             g.chance and ("%s(%d)|r"):format(GREY, g.k) or "" }, tip = tip, pin = pin }
     end
@@ -1245,19 +1285,38 @@ end
 local function AddFishing(itemID)
     local list = Keep(CS:FishZones(itemID), function(z) return Passes({ z.zone }) end)
     if #list == 0 then return false end
-    local columns = { { function(z) return Lower(z.zone) end }, nil, nil, { function(z) return z.n end, true } }
+    local columns = { { function(z) return Lower(z.zone) end },
+        { function(z) local s = CS:FishSkill(z.zone) return s and s[1] or 999 end }, nil, { function(z) return z.n end, true } }
     ApplySort(list, "fishing", columns)
+    local c, rank = CS.DIFFICULTY_COLOR, (CS.data.skills[CS.CharKey()] or {}).Fishing
     local rows = {}
     for i = 1, math.min(#list, TableLimit("fishing")) do
         local z = list[i]
         local tip = { z.zone, z.n > 0 and ("Caught here %d time%s"):format(z.n, z.n == 1 and "" or "s")
             or "Known fishing zone, no catches counted yet" }
         if z.n > 0 then tip[3] = z.own > 0 and ("%d of those are your own"):format(z.own) or "All counted by other players" end
-        rows[#rows + 1] = { cells = { ZoneCell({ z.zone }), "", "", z.n > 0 and tostring(z.n) or (GREY .. "none yet|r"), "" },
+        -- red while nothing bites, yellow while some fish get away
+        local skill, how = CS:FishSkill(z.zone), ""
+        if skill then
+            local catch, clean = CS.FishCatch(skill[1])
+            local color = rank and (rank < catch and c.learn or rank < clean and c.yellow or c.green)
+            how = ("%sFishing|r %s%d%s"):format(GREY, color or "", catch, color and "|r" or "")
+            tip[#tip + 1] = ("Fish bite from %d, none get away from %d"):format(catch, clean)
+            for j = 2, #skill, 2 do
+                local area = C_Map.GetAreaInfo(skill[j])
+                local from, to = CS.FishCatch(skill[j + 1])
+                if area then tip[#tip + 1] = ("%s: from %d, none get away from %d"):format(area, from, to) end
+            end
+            if rank then
+                tip[#tip + 1] = ("You: %s|r (Fishing %d)"):format(rank < catch and (c.learn .. "needs " .. (catch - rank) .. " more skill")
+                    or rank < clean and (c.yellow .. "some fish get away") or (c.green .. "no fish get away"), rank)
+            end
+        end
+        rows[#rows + 1] = { cells = { ZoneCell({ z.zone }), how, "", z.n > 0 and tostring(z.n) or (GREY .. "none yet|r"), "" },
             tip = tip }
     end
     AddHeading(("Fished in %d zone%s"):format(#list, #list == 1 and "" or "s"), "fishing")
-    AddTable({ "Zone", "", "", "Caught", "" }, rows, SOURCE_COLUMNS, "fishing", "sources", #list, columns)
+    AddTable({ "Zone", "Skill", "", "Caught", "" }, rows, SOURCE_COLUMNS, "fishing", "sources", #list, columns)
     return true
 end
 
