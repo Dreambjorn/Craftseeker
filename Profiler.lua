@@ -240,7 +240,7 @@ local function GoldLine(parent)
     return line
 end
 
-local function Text(x, width, text, font, justify)
+local function Text(x, width, text, font, justify, oneLine)
     used.text = used.text + 1
     local fs = pool.text[used.text]
     if not fs then
@@ -252,7 +252,8 @@ local function Text(x, width, text, font, justify)
     fs:SetPoint("TOPLEFT", x, cursor)
     fs:SetWidth(width)
     fs:SetJustifyH(justify or "LEFT")
-    fs:SetWordWrap(true)
+    -- set before the text: a string first wrapped keeps two lines' height and sits half a line low
+    fs:SetWordWrap(not oneLine)
     fs:SetText(text)
     fs:Show()
     return fs
@@ -285,8 +286,7 @@ local COLUMNS = { { 0, 300, "LEFT" }, { 300, 80, "RIGHT" }, { 380, 95, "RIGHT" }
 
 local function Row(cells, font, columns)
     for i, c in ipairs(columns or COLUMNS) do
-        local fs = Text(c[1], c[2], cells[i] or "", font, c[3])
-        fs:SetWordWrap(false)
+        Text(c[1], c[2], cells[i] or "", font, c[3], true)
     end
     cursor = cursor - 20
 end
