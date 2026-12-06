@@ -1975,12 +1975,16 @@ local function Baked(self, itemID)
     return self.BUILTIN_ITEMS and self.BUILTIN_ITEMS[itemID] or self.BUILTIN_SOURCE_ITEMS and self.BUILTIN_SOURCE_ITEMS[itemID]
 end
 
--- A cached item's name never changes in a session; searches and list sorts ask for thousands
-local nameCache = {}
+-- A cached item's name never changes in a session; searches and list sorts ask for thousands. nameEpoch moves with
+-- each name learned, and named[epoch] is that item, so a search's kept matches look again at those alone
+local nameCache, nameEpoch, named = {}, 0, {}
 function CS:ItemName(itemID, quiet)
-    local name = nameCache[itemID] or C_Item.GetItemNameByID(itemID)
+    local name = nameCache[itemID]
+    if name then return name end
+    name = C_Item.GetItemNameByID(itemID)
     if name then
-        nameCache[itemID] = name
+        nameCache[itemID], nameEpoch = name, nameEpoch + 1
+        named[nameEpoch] = itemID
         return name
     end
     if not quiet then self.missingNames[itemID] = true end
@@ -2047,9 +2051,11 @@ end
 local shownCache = {}
 
 -- True when the kept visibility answers still hold: ours and the shared proofs' versions are unchanged. Two numbers,
--- not a string, so the check makes no garbage on every call
+-- not a string, so the check makes no garbage on every call; the shared proofs are read again only once they moved
 local function StillVisible(self, cache)
-    local vis, shared = self.visVersion or 0, self:ProofVersion()
+    local sv = self.sourceVersion
+    local vis = self.visVersion or 0
+    local shared = sharedProof and sharedProofFor == (sv and sv.shared or 0) and proofVersion or self:ProofVersion()
     if cache.vis == vis and cache.shared == shared then return true end
     cache.vis, cache.shared = vis, shared
     return false
@@ -2116,12 +2122,20 @@ end
 CS.SOURCE_FILTERS = { { "t", "Trainer" }, { "v", "Vendor" }, { "d", "Drop" }, { "q", "Quest" }, { "w", "World object" },
     { "c", "Crafted by another profession" }, { "a", "Learned with the profession" } }
 
+-- Kept: built-in data only, and the Sources filter asks for every listed recipe on each redraw
+local sourcesOf = {}
 function CS:LearnSources(recipeID)
-    if self.BUILTIN_CLASS and self.BUILTIN_CLASS[recipeID] then return "t" end
-    local row = self:LearnRow(recipeID)
-    -- a recipe learned with another (Goblin Mortar) files under Trainer, where that one is learned
-    local how = row and row[2]:gsub("l", "t") or ""
-    if not how:find("t") and self.BUILTIN_TRAINERS and self.BUILTIN_TRAINERS[recipeID] then how = how .. "t" end
+    local how = sourcesOf[recipeID]
+    if how then return how end
+    if self.BUILTIN_CLASS and self.BUILTIN_CLASS[recipeID] then
+        how = "t"
+    else
+        local row = self:LearnRow(recipeID)
+        -- a recipe learned with another (Goblin Mortar) files under Trainer, where that one is learned
+        how = row and row[2]:gsub("l", "t") or ""
+        if not how:find("t") and self.BUILTIN_TRAINERS and self.BUILTIN_TRAINERS[recipeID] then how = how .. "t" end
+    end
+    sourcesOf[recipeID] = how
     return how
 end
 
@@ -2163,8 +2177,8 @@ function CS:PassesFilters(recipeID)
     if hidden and next(hidden) then
         -- a recipe without learn data stays: hiding it would hide it for a gap in the data
         local how, any = self:LearnSources(recipeID), false
-        for letter in how:gmatch(".") do
-            if not hidden[letter] then any = true end
+        for i = 1, #how do
+            if not hidden[how:sub(i, i)] then any = true end
         end
         if how ~= "" and not any then return false end
     end
@@ -2172,12 +2186,14 @@ function CS:PassesFilters(recipeID)
     return true
 end
 
--- True when bags and bank hold every required reagent; optional reagents never block a craft
+-- True when bags and bank hold every required reagent; optional reagents never block a craft. Reads this character's
+-- counts as ItemCounts does, without its alts list: every listed recipe asks on each redraw
 function CS:HasMaterials(recipeID)
     local rec = self.recipes[recipeID]
     if not rec or not rec.r then return false end
+    local mine = self.data.items[self.CharKey()]
     for _, r in ipairs(rec.r) do
-        if not r[3] and self:ItemCounts(r[1]) < r[2] then return false end
+        if not r[3] and (mine and (mine.bags[r[1]] or 0) + (mine.bank[r[1]] or 0) or 0) < r[2] then return false end
     end
     return true
 end
@@ -2276,16 +2292,63 @@ function CS.ItemIDFromText(text)
     return nil
 end
 
+-- Each search's name matches, kept for its text until the recipes change; a name learned since rechecks only its own
+-- entries (keysOf[item], else the item). Typing on narrows the last matches, as a longer text matches fewer names
+local one, NO_KEYS = {}, {}
+local function Matches(self, memo, text, pool, Has, keysOf)
+    local vis = self.visVersion or 0
+    if memo.vis ~= vis then memo.text = nil end
+    if memo.text and memo.epoch ~= nameEpoch then
+        local set, changed = memo.set, false
+        for i = memo.epoch + 1, nameEpoch do
+            local item = named[i]
+            one[1] = pool[item] ~= nil and item or nil
+            for _, id in ipairs(keysOf and (keysOf[item] or NO_KEYS) or one) do
+                local has = pool[id] ~= nil and Has(id, memo.text) and true or nil
+                if has ~= set[id] then set[id], changed = has, true end
+            end
+        end
+        if changed then
+            local ids = {}
+            for id in pairs(set) do ids[#ids + 1] = id end
+            memo.ids = ids
+        end
+        memo.epoch = nameEpoch
+    end
+    if memo.text == text then return memo.ids end
+    local ids, set = {}, {}
+    if memo.text and text:find(memo.text, 1, true) then
+        for _, id in ipairs(memo.ids) do
+            if Has(id, text) then ids[#ids + 1], set[id] = id, true end
+        end
+    else
+        for id in pairs(pool) do
+            if Has(id, text) then ids[#ids + 1], set[id] = id, true end
+        end
+    end
+    memo.text, memo.ids, memo.set, memo.epoch, memo.vis = text, ids, set, nameEpoch, vis
+    return ids
+end
+
+-- An item's lower-case name holds text; the kept name first, as thousands are read a search
+local function ItemHas(self, itemID, text)
+    local l = Lower(itemID, nameCache[itemID] or self:ItemName(itemID, true))
+    return l ~= nil and l:find(text, 1, true) ~= nil
+end
+
 -- Recipes whose name or crafted item matches, as the reagent search does for reagents
+local recipeMemo = {}
 function CS:SearchRecipesByName(text)
     text = text:lower()
-    local hits = {}
-    for recipeID, rec in pairs(self.recipes) do
+    local recipes = self.recipes
+    local ids = Matches(self, recipeMemo, text, recipes, function(recipeID, t)
+        local rec = recipes[recipeID]
         local name = Lower(-recipeID, rec.n)
-        local made = rec.o and Lower(rec.o, self:ItemName(rec.o, true))
-        if ((name and name:find(text, 1, true)) or (made and made:find(text, 1, true))) and self:Shown(recipeID) then
-            hits[#hits + 1] = recipeID
-        end
+        return (name and name:find(t, 1, true)) or (rec.o and ItemHas(self, rec.o, t))
+    end, self.madeBy)
+    local hits = {}
+    for _, recipeID in ipairs(ids) do
+        if self:Shown(recipeID) then hits[#hits + 1] = recipeID end
     end
     -- unsorted: the list sorts its sections itself
     return hits
@@ -2308,18 +2371,28 @@ function CS:SkillOf(char, prof)
     return s and s[prof]
 end
 
--- "learn" (skill too low), "orange", "yellow", "green" or "grey", and the rank; nil without the profession
+-- "learn" (skill too low), "orange", "yellow", "green" or "grey", and the rank; nil without the profession. Kept with the
+-- rank it was read for, which alone moves it: the Has skill up filter asks for every listed recipe on each redraw
+local stepOf, stepAt = {}, {}
 function CS:Difficulty(recipeID, char)
     local rec = self.recipes[recipeID]
     local rank = rec and self:SkillOf(char or self.CharKey(), rec.p)
     if not rank then return nil end
-    local learn, yellow, green, grey = self:SkillRange(recipeID)
-    if rank < learn then return "learn", rank end
-    if not yellow then return nil, rank end
-    if rank >= grey then return "grey", rank end
-    if rank >= green then return "green", rank end
-    if rank >= yellow then return "yellow", rank end
-    return "orange", rank
+    if stepAt[recipeID] ~= rank then
+        stepOf[recipeID], stepAt[recipeID] = self.SkillStep(rank, self:SkillRange(recipeID)), rank
+    end
+    return stepOf[recipeID], rank
+end
+
+-- Where a rank stands against skill levels: "learn" below the first, then orange to grey; nil when only the first
+-- is known
+function CS.SkillStep(rank, learn, yellow, green, grey)
+    if rank < learn then return "learn" end
+    if not yellow then return nil end
+    if rank >= grey then return "grey" end
+    if rank >= green then return "green" end
+    if rank >= yellow then return "yellow" end
+    return "orange"
 end
 
 -- A search hit's recipes that pass the Filter menu, and whether this character has the profession of one
@@ -2344,18 +2417,17 @@ local function SortHits(hits, names, mine)
 end
 
 -- Reagent itemIDs whose name contains the search text and that this character can use
+local reagentMemo = {}
 function CS:SearchReagentsByName(text)
     text = text:lower()
     local hits, names, uses, mine = {}, {}, {}, {}
     local filtered, me = self:AnyFilter(), self.CharKey()
-    for itemID in pairs(self.usedIn) do
-        local name = self:ItemName(itemID, true)
-        if name and Lower(itemID, name):find(text, 1, true) then
-            local list, ours = Kept(self, self:GetUses(itemID), filtered, me)
-            if list then
-                hits[#hits + 1] = itemID
-                names[itemID], uses[itemID], mine[itemID] = name, #list, ours
-            end
+    local ids = Matches(self, reagentMemo, text, self.usedIn, function(itemID, t) return ItemHas(self, itemID, t) end)
+    for _, itemID in ipairs(ids) do
+        local list, ours = Kept(self, self:GetUses(itemID), filtered, me)
+        if list then
+            hits[#hits + 1] = itemID
+            names[itemID], uses[itemID], mine[itemID] = nameCache[itemID] or self:ItemName(itemID, true), #list, ours
         end
     end
     SortHits(hits, names, mine)
@@ -2364,18 +2436,18 @@ end
 
 -- Recipe items (patterns, plans, schematics...) whose name contains the search text: itemIDs, and the profession each
 -- teaches for
+local recipeItemMemo = {}
 function CS:SearchRecipeItemsByName(text)
     text = text:lower()
     local hits, names, profs, mine = {}, {}, {}, {}
     local filtered, me = self:AnyFilter(), self.CharKey()
-    for itemID in pairs(self.recipeItems) do
-        local name = self:ItemName(itemID, true)
-        if name and Lower(itemID, name):find(text, 1, true) then
-            local taught, ours = Kept(self, self:GetTaught(itemID), filtered, me)
-            if taught and not self:TrainerInstead(itemID) then
-                hits[#hits + 1] = itemID
-                names[itemID], profs[itemID], mine[itemID] = name, self.recipes[taught[1]].p, ours
-            end
+    local ids = Matches(self, recipeItemMemo, text, self.recipeItems, function(itemID, t) return ItemHas(self, itemID, t) end)
+    for _, itemID in ipairs(ids) do
+        local taught, ours = Kept(self, self:GetTaught(itemID), filtered, me)
+        if taught and not self:TrainerInstead(itemID) then
+            hits[#hits + 1] = itemID
+            names[itemID], profs[itemID], mine[itemID] = nameCache[itemID] or self:ItemName(itemID, true),
+                self.recipes[taught[1]].p, ours
         end
     end
     SortHits(hits, names, mine)
