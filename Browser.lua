@@ -3597,8 +3597,11 @@ function Browser:OnEnable()
     hooksecurefunc("HandleModifiedItemClick", function(link)
         if not link or CS.IsSecret(link) or not link:find("item:") then return end
         if IsAltKeyDown() and not IsShiftKeyDown() and not IsControlKeyDown() then
-            -- cleared even if the page errors, or crafted gear would keep opening on its disenchant page
-            self.altClicked = true
+            -- the profession window's output icon opens on the recipe; elsewhere crafted gear opens on what it
+            -- disenchants into. Cleared even if the page errors, or it would keep opening there
+            local form = ProfessionsFrame and ProfessionsFrame.CraftingPage and ProfessionsFrame.CraftingPage.SchematicForm
+            local output = form and form.OutputIcon
+            self.altClicked = not (output and output:IsVisible() and output:IsMouseOver())
             local ok, err = pcall(self.Show, self, link)
             self.altClicked = false
             if not ok then geterrorhandler()(err) end
