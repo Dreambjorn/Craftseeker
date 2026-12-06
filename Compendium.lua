@@ -60,15 +60,30 @@ for quality = 2, 4 do
     end
 end
 
+-- Built-in quality and item level of gear the client hasn't cached: asking the server for each disenchanted item at
+-- once, after a relog, fired hundreds of item events that many other addons handle too
+local function BakedGear(self, itemID)
+    local text = self.BUILTIN_GEAR and self.BUILTIN_GEAR[math.floor(itemID / 1000)]
+    local at = text and text:find("," .. itemID .. ":", 1, true)
+    if not at then return nil end
+    local quality, level = text:match("^(%d)(%d+)", at + #tostring(itemID) + 2)
+    return tonumber(quality), tonumber(level)
+end
+
 -- The tier an item disenchants by, and whether it is a weapon (2) or armor (4); nil for anything else, and until the
 -- client has the item. Kept once known (false for none): a gear page's redraw asked it of every disenchanted item
 local tierOf, tierClass, poolsFor = {}, {}, nil
 function CS:DisenchantTier(itemID)
     local known = tierOf[itemID]
     if known ~= nil then return known or nil, tierClass[itemID] end
-    local _, _, quality, level = C_Item.GetItemInfo(itemID)
-    if not level then return nil end
-    local class, tier = select(6, C_Item.GetItemInfoInstant(itemID)), false
+    local class, tier, quality, level = select(6, C_Item.GetItemInfoInstant(itemID)), false, nil, nil
+    if (class == 2 or class == 4) and not C_Item.IsItemDataCachedByID(itemID) then
+        quality, level = BakedGear(self, itemID)
+    end
+    if not level then
+        quality, level = select(3, C_Item.GetItemInfo(itemID))
+        if not level then return nil end
+    end
     if class == 2 or class == 4 then
         for _, t in ipairs(self.DISENCHANT_TIERS) do
             if t[1] == quality and level >= t[2] and level <= t[3] then
