@@ -1573,7 +1573,9 @@ local function AddTrainers(recipeID, likely)
     -- likely trainers show no price: none was seen for this recipe
     local prices = likely and {} or CS:TrainerPrices(recipeID)
     for _, t in ipairs(list) do
-        local seen = { zones = t.zone and { t.zone } or {}, pin = t.pin }
+        -- a trainer listed without a map (players' records) still has its built-in or QuestieDB place
+        local seen = { zones = t.zone and { t.zone } or CS:GetPlaces(t.npc), pin = t.pin }
+        if #seen.zones == 0 then seen.zones = CS:NpcZones(t.npc) or {} end
         FillSeen(seen, t.npc)
         t.zone, t.pin = seen.zones[1], seen.pin
         local p = CS:PickPrice(prices[t.npc], t.npc)
