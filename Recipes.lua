@@ -1394,21 +1394,36 @@ local function Counted(items)
     end
 end
 
+-- each copy's finds stay with it: copies are replaced whole, so a change reads only the copies it brought
+local findsOf, findsVis = setmetatable({}, { __mode = "k" }), nil
+local function CopyFinds(peer)
+    local f = findsOf[peer]
+    if f then return f end
+    local npcs, nodes, gather = {}, {}, peer.gather or {}
+    for id, c in pairs(peer.counts or {}) do
+        if Counted(c.items) then npcs[#npcs + 1] = id end
+    end
+    for id, e in pairs(gather.k or {}) do
+        if Counted(e.i) then npcs[#npcs + 1] = id end
+    end
+    for id, e in pairs(gather.g or {}) do
+        if Counted(e.i) then nodes[#nodes + 1] = id end
+    end
+    f = { npcs = npcs, nodes = nodes }
+    findsOf[peer] = f
+    return f
+end
+
 local function ReadPeerFinds(self)
     local version = self.sourceVersion and self.sourceVersion.shared or 0
     if peerFinds and peerFindsFor == version then return end
+    -- the counted items follow the recipes
+    if findsVis ~= self.visVersion then findsOf, findsVis = setmetatable({}, { __mode = "k" }), self.visVersion end
     peerFinds, peerNodes, peerFindsFor = {}, {}, version
     for _, peer in ipairs(self:Installs()) do
-        local gather = peer.gather or {}
-        for id, c in pairs(peer.counts or {}) do
-            if not peerFinds[id] and Counted(c.items) then peerFinds[id] = true end
-        end
-        for id, e in pairs(gather.k or {}) do
-            if not peerFinds[id] and Counted(e.i) then peerFinds[id] = true end
-        end
-        for id, e in pairs(gather.g or {}) do
-            if not peerNodes[id] and Counted(e.i) then peerNodes[id] = true end
-        end
+        local f = CopyFinds(peer)
+        for _, id in ipairs(f.npcs) do peerFinds[id] = true end
+        for _, id in ipairs(f.nodes) do peerNodes[id] = true end
     end
 end
 
