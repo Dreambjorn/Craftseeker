@@ -300,6 +300,7 @@ end
 -- a record at a time, so a source rebuilds at most every REBUILD_GAP seconds, and a redraw follows the last change.
 local REBUILD_GAP = 10
 local builtAt, redrawPending = {}, false
+local Refresh -- rebuilds a sum already built in the background, with the warm-up below
 
 local function Stale(self, built, source)
     local v = self.sourceVersion and self.sourceVersion[source] or 0
@@ -557,9 +558,15 @@ function CS:BuildTotals()
         ownTotals, ownFrom = {}, {}
         AddCounts(ownTotals, ownFrom, self.data.counts, true)
     end
-    if Stale(self, totalsFor, "shared") then sharedTotals, sharedFrom = SumShared(self) end
+    if Stale(self, totalsFor, "shared") then
+        local function Keep(t, f) sharedTotals, sharedFrom = t, f end
+        if sharedTotals then Refresh(self, "totals shared", "shared", SumShared, Keep) else Keep(SumShared(self)) end
+    end
     -- other loot addon players are added up once; from then on CountFD keeps them
-    if Stale(self, totalsFor, "fd") then fdTotals, fdFrom = SumFD(self) end
+    if Stale(self, totalsFor, "fd") then
+        local function Keep(t, f) fdTotals, fdFrom = t, f end
+        if fdTotals then Refresh(self, "totals fd", "fd", SumFD, Keep) else Keep(SumFD(self)) end
+    end
     if Stale(self, totalsFor, "dt") then
         dtTotals, dtFrom, dtGrowth, dtCopies = {}, {}, {}, DTCopies(self)
         for npc, origins in pairs(dtCopies) do
@@ -853,8 +860,15 @@ local function BuildGather(self)
     -- built-in counts never change: indexed once
     if not builtinGather then builtinGather, builtinSkins = SumBuiltinGather(self) end
     if Stale(self, gatherFor, "shared") then
-        gatherStamp, disenchantStamp = gatherStamp + 1, disenchantStamp + 1
-        sharedGather, sharedTries = SumSharedGather(self)
+        local function Keep(index, tries)
+            gatherStamp, disenchantStamp = gatherStamp + 1, disenchantStamp + 1
+            sharedGather, sharedTries = index, tries
+        end
+        if sharedGather then
+            Refresh(self, "gather shared", "shared", SumSharedGather, Keep)
+        else
+            Keep(SumSharedGather(self))
+        end
     end
     -- Drop Tables users' live skinning replaces a creature's built-in figure once it holds more skins, never adds:
     -- the database holds the same installs
@@ -874,8 +888,11 @@ local function BuildGather(self)
         end
     end
     if Stale(self, gatherFor, "fd") then
-        gatherStamp = gatherStamp + 1
-        fdGather, fdTries = SumFDGather(self)
+        local function Keep(index, tries)
+            gatherStamp = gatherStamp + 1
+            fdGather, fdTries = index, tries
+        end
+        if fdGather then Refresh(self, "gather fd", "fd", SumFDGather, Keep) else Keep(SumFDGather(self)) end
     end
 end
 
@@ -977,6 +994,52 @@ local function Warm(self, built, source, sum, keep)
             return
         end
     end
+end
+
+-- Rebuilds of sums already built, one at a time and WARM_MS of each frame, while the old sums answer: in one go,
+-- other players' new counts stalled a frame up to 45 ms. key names the sum; source "fd" also restarts on CountFD
+local refreshing, queue, refresher = {}, {}, nil
+function Refresh(self, key, source, sum, keep)
+    if refreshing[key] then
+        refreshing[key] = "again"
+        return
+    end
+    refreshing[key] = true
+    queue[#queue + 1] = function()
+        for _ = 1, WARM_TRIES do
+            local changes = fdChanges
+            local function Gone() return refreshing[key] == "again" or source == "fd" and fdChanges ~= changes end
+            refreshing[key] = true
+            local a, b, same = sum(self, Hold(Gone))
+            if a and not Gone() and (not same or same()) then
+                keep(a, b)
+                refreshing[key] = nil
+                return
+            end
+        end
+        keep(sum(self)) -- changing all along: in one go, as before
+        refreshing[key] = nil
+    end
+    if refresher then return end
+    local work = coroutine.create(function()
+        while queue[1] do table.remove(queue, 1)() end
+        -- kept drop lists follow countsVersion
+        self.countsVersion = (self.countsVersion or 0) + 1
+        AceEvent:SendMessage("CRAFTSEEKER_COUNTS")
+    end)
+    refresher = C_Timer.NewTicker(0, CS.Profile("Refresh", function()
+        if UnitAffectingCombat("player") then return end
+        warmUntil = debugprofilestop() + WARM_MS
+        local ok, err = coroutine.resume(work)
+        if ok and coroutine.status(work) ~= "dead" then return end
+        refresher:Cancel()
+        refresher = nil
+        if not ok then
+            wipe(refreshing)
+            wipe(queue)
+            geterrorhandler()(err)
+        end
+    end))
 end
 
 function CS:WarmUp()
@@ -1229,13 +1292,11 @@ end
 -- Trainers players spoke to, ours and other Craftseeker users': [recipeID] = { npc, name, faction, uiMap, copper, ... },
 -- rebuilt when either changes
 local recorded, recordedFor
-local function Recorded(self)
-    local key = (self.ownVersion or 0) .. ":" .. (self.sourceVersion and self.sourceVersion.shared or 0)
-    if recorded and recordedFor == key then return recorded end
-    recorded, recordedFor = {}, key
+local function SumRecorded(self, pause)
+    local out, peers = {}, {}
     local function Add(npc, id, copper, e)
-        local list = recorded[id] or {}
-        recorded[id] = list
+        local list = out[id] or {}
+        out[id] = list
         for i = 1, #list, 5 do
             if list[i] == npc then return end
         end
@@ -1248,11 +1309,24 @@ local function Recorded(self)
     for npc, book in pairs(self.data.trainers or {}) do
         for id, copper in pairs(book) do Add(npc, id, copper, self.data.npcs[npc] or {}) end
     end
-    for _, peer in pairs(self:Copies()) do
+    -- taken first: a paused walk never steps through a table changed meanwhile
+    for _, peer in pairs(self:Copies()) do peers[#peers + 1] = peer end
+    for _, peer in ipairs(peers) do
         for npc, book in pairs(peer.trainers or {}) do
             local e = self.data.npcs[npc] or self.ReadNpc(peer.npcs and peer.npcs[npc] or self:LeanNpc(npc)) or {}
             for id, copper in pairs(book) do Add(npc, id, copper, e) end
         end
+        if pause and pause() then return nil end
+    end
+    return out
+end
+
+local function Recorded(self)
+    local key = (self.ownVersion or 0) .. ":" .. (self.sourceVersion and self.sourceVersion.shared or 0)
+    if recordedFor ~= key then
+        recordedFor = key
+        local function Keep(t) recorded = t end
+        if recorded then Refresh(self, "trainers", nil, SumRecorded, Keep) else Keep(SumRecorded(self)) end
     end
     return recorded
 end
