@@ -127,16 +127,26 @@ local function Escape(text)
 end
 
 -- Text from other players never carries "|" codes into our window
-local function Unescape(text)
-    text = text:gsub("%%(%x%x)", function(h) return string.char(tonumber(h, 16)) end)
-    if text == "" or #text > 60 or text:find("|", 1, true) then return nil end
-    return text
+local Unescape
+do
+    -- one function for every call: a function written inline is a new closure each time
+    local function Hex(h) return string.char(tonumber(h, 16)) end
+    function Unescape(text)
+        if text:find("%", 1, true) then text = text:gsub("%%(%x%x)", Hex) end
+        if text == "" or #text > 60 or text:find("|", 1, true) then return nil end
+        return text
+    end
 end
 
-local function ParsePin(field)
+-- into: a table to fill in place of a new one
+local function ParsePin(field, into)
     local m, x, y = (field or ""):match("^@(%d+):(%d+):(%d+)$")
     m, x, y = tonumber(m), tonumber(x), tonumber(y)
-    if m and x > 0 and x < 1000 and y > 0 and y < 1000 then return { m, x, y } end
+    if m and x > 0 and x < 1000 and y > 0 and y < 1000 then
+        if not into then return { m, x, y } end
+        into[1], into[2], into[3] = m, x, y
+        return into
+    end
 end
 
 local function ParseZones(fields, from, cap)
@@ -178,28 +188,50 @@ local function Known(text)
     return n ~= 0 and n or nil
 end
 
--- A creature's text as the table our own have, or nil for none
-function CS.ReadNpc(text)
-    if not text then return nil end
-    local name, lo, hi, pin, zones, rank, faction = text:match("^([^,]*),([^,]*),([^,]*),([^,;]*)([^;]*);?([^,]*),?(.*)$")
-    local z = {}
-    for zone, n in (zones or ""):gmatch(",([^,:]+):(%d+)") do z[Unescape(zone) or ""] = tonumber(n) end
-    z[""], z["?"] = nil, nil
-    return { n = name and Unescape(name), lo = Known(lo), hi = Known(hi), p = ParsePin(pin), z = z, r = Known(rank), f = Known(faction) }
+-- A creature's text as the table our own have, or nil for none. reuse: one kept table refilled, good until the next
+-- such read; a page reads thousands, each used and dropped at once
+do
+    local kept, keptZones, keptPin = {}, {}, {}
+    function CS.ReadNpc(text, reuse)
+        if not text then return nil end
+        local name, lo, hi, pin, zones, rank, faction = text:match("^([^,]*),([^,]*),([^,]*),([^,;]*)([^;]*);?([^,]*),?(.*)$")
+        local z, at = reuse and wipe(keptZones) or {}, 1
+        zones = zones or ""
+        while true do
+            local _, last, zone, n = zones:find(",([^,:]+):(%d+)", at)
+            if not last then break end
+            z[Unescape(zone) or ""] = tonumber(n)
+            at = last + 1
+        end
+        z[""], z["?"] = nil, nil
+        local e = reuse and kept or {}
+        e.n, e.lo, e.hi, e.p, e.z, e.r, e.f = name and Unescape(name), Known(lo), Known(hi), ParsePin(pin, reuse and keptPin),
+            z, Known(rank), Known(faction)
+        return e
+    end
 end
 
 -- A price text as { [npc] = { copper per stack, stack, s = { [at] = copper } } }, empty for none
 function CS.ReadPrices(text)
-    local out = {}
-    for entry in (text or ""):gmatch("[^,]+") do
-        local npc, copper, stack, rest = entry:match("^(%d+):(%d+):(%d+)(.*)$")
-        if npc then
+    local out, at = {}, 1
+    text = text or ""
+    while at <= #text do
+        local _, last, npc, copper, stack, rest = text:find("^(%d+):(%d+):(%d+)([^,]*),?", at)
+        if last then
             local p = { tonumber(copper), tonumber(stack) }
-            for at, paid in rest:gmatch(":(%d+):(%d+)") do
-                p.s = p.s or {}
-                p.s[tonumber(at)] = tonumber(paid)
+            if rest ~= "" then
+                for when, paid in rest:gmatch(":(%d+):(%d+)") do
+                    p.s = p.s or {}
+                    p.s[tonumber(when)] = tonumber(paid)
+                end
             end
             out[tonumber(npc)] = p
+            at = last + 1
+        else
+            -- not an entry: on to the next
+            local comma = text:find(",", at, true)
+            if not comma then break end
+            at = comma + 1
         end
     end
     return out

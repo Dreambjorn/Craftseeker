@@ -1562,9 +1562,11 @@ function CS:SeenNpc(npc)
     local sureLo, sureHi, lows, highs = lo, hi, {}, {}
     for zone, n in pairs(own and own.z or {}) do times[zone] = n end
     local function Add(text, who)
-        local e = self.ReadNpc(text)
+        local e = self.ReadNpc(text, true)
         if e then
-            name, pin, rank, faction = name or e.n, pin or e.p, rank or e.r, faction or e.f
+            -- the read's tables are refilled by the next one: the pin is copied
+            if not pin and e.p then pin = { e.p[1], e.p[2], e.p[3] } end
+            name, rank, faction = name or e.n, rank or e.r, faction or e.f
             if e.lo then Note(lows, e.lo, who) end
             if e.hi then Note(highs, -e.hi, who) end
             if e.lo and (not lo or e.lo < lo) then lo = e.lo end
