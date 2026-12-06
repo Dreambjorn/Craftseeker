@@ -225,8 +225,24 @@ local function InitDivider(frame, data)
     frame.Toggle:SetAtlas(collapsed[data.key] and "common-button-list-plus" or "common-button-list-minus", true)
 end
 
+-- A recipe row gets its text when a frame shows it, read afresh each time: most of a long list is never scrolled to
+local function FillRecipeRow(data)
+    local recipeID = data.recipeID
+    local rec = CS.recipes[recipeID]
+    -- a window scan can drop a built-in recipe the list still holds, until its next redraw
+    if not rec then
+        data.left, data.right, data.skillUp, data.icon = GREY .. "?|r", nil, nil, 134400
+        return
+    end
+    local _, text, right, skillUp = CS:RecipeLine(recipeID, data.reagentID)
+    data.itemID, data.spellID = rec.o, rec.o == nil and recipeID or nil
+    data.icon = (rec.o and C_Item.GetItemIconByID(rec.o) or C_Spell.GetSpellTexture(recipeID)) or 134400
+    data.left, data.right, data.skillUp = text, right, skillUp
+end
+
 -- Rows are pooled by the ScrollBox, so every field is reset on each init
 local function InitRow(row, data)
+    if data.unbuilt then FillRecipeRow(data) end
     if not row.Label then
         row.Selected = row:CreateTexture(nil, "BACKGROUND")
         row.Selected:SetAtlas("Professions_Recipe_Active")
@@ -2390,16 +2406,6 @@ end
 -- Views return the list elements, or nil plus a message for the empty list
 local homeKeep -- the start page lists the selected recipe, so it stays on the right
 
-local function RecipeRow(recipeID, reagentID)
-    local rec = CS.recipes[recipeID]
-    local _, text, right, skillUp = CS:RecipeLine(recipeID, reagentID)
-    return {
-        recipeID = recipeID, itemID = rec.o, spellID = rec.o == nil and recipeID or nil,
-        icon = (rec.o and C_Item.GetItemIconByID(rec.o) or C_Spell.GetSpellTexture(recipeID)) or 134400,
-        left = text, right = right, skillUp = skillUp,
-    }
-end
-
 -- A start-page section of recipes, by name, that pass the filters
 local function RecipeSection(list, title, ids)
     local kept = {}
@@ -2412,14 +2418,13 @@ local function RecipeSection(list, title, ids)
     if IsCollapsed(title) then return end
     for _, id in ipairs(kept) do
         if id == selectedRecipe then homeKeep = true end
-        list[#list + 1] = RecipeRow(id)
+        list[#list + 1] = { unbuilt = true, recipeID = id }
     end
     list[#list + 1] = { spacer = true }
 end
 
 -- Each of this character's professions on the start page, folded: what it knows, then what it can still learn, by
--- the skill each needs, so the red ones are what it will be able to make. Read once a recipe, not once a comparison:
--- every bag change redraws the start page
+-- the skill each needs, so the red ones are what it will be able to make. Read once a recipe, not once a comparison
 local function SkillFirst(ids)
     local skill = {}
     for _, id in ipairs(ids) do skill[id] = CS:SkillRange(id) or 0 end
@@ -2428,33 +2433,64 @@ local function SkillFirst(ids)
         return (CS.recipes[a].n or "") < (CS.recipes[b].n or "")
     end)
 end
-local function MyProfessionSections(list)
-    local skills = CS.data.skills[CS.CharKey()] or {}
-    local byProf, names = {}, {}
-    for id, rec in pairs(CS.recipes) do
-        if rec.p and skills[rec.p] and CS:Shown(id) and CS:PassesFilters(id) then
-            if not byProf[rec.p] then byProf[rec.p], names[#names + 1] = { known = {}, learn = {} }, rec.p end
-            local t = byProf[rec.p]
-            table.insert(CS:WhoKnows(id) == "me" and t.known or t.learn, id)
+
+local MyProfessionSections
+do
+    -- The lists kept until what is listed, the shared proofs or the professions change (a skill scan replaces the ranks
+    -- table): every bag change redraws the start page, and only the Filter menu is read again
+    local mineCache
+    local function MyRecipes()
+        local ranks, vis, shared = CS.data.skills[CS.CharKey()], CS.visVersion or 0, CS:ProofVersion()
+        local c = mineCache
+        if c and c.ranks == ranks and c.vis == vis and c.shared == shared then return c.byProf, c.names end
+        local skills, byProf, names = ranks or {}, {}, {}
+        for id, rec in pairs(CS.recipes) do
+            if rec.p and skills[rec.p] and CS:Shown(id) then
+                if not byProf[rec.p] then byProf[rec.p], names[#names + 1] = { known = {}, learn = {} }, rec.p end
+                local t = byProf[rec.p]
+                table.insert(CS:WhoKnows(id) == "me" and t.known or t.learn, id)
+            end
         end
+        table.sort(names)
+        for _, t in pairs(byProf) do
+            SkillFirst(t.known)
+            SkillFirst(t.learn)
+        end
+        mineCache = { ranks = ranks, vis = vis, shared = shared, byProf = byProf, names = names }
+        return byProf, names
     end
-    table.sort(names)
-    for _, p in ipairs(names) do
-        local t, key = byProf[p], "mine:" .. p
-        list[#list + 1] = { header = true, key = key, text = ("Your %s  %s%d|r"):format(p, GREY, #t.known + #t.learn) }
-        if not IsCollapsed(key) then
-            for _, part in ipairs({ { "Known", t.known }, { "To learn", t.learn } }) do
-                if #part[2] > 0 then
-                    SkillFirst(part[2])
-                    local sub = key .. ":" .. part[1]
-                    list[#list + 1] = { divider = true, key = sub, text = part[1] .. "  " .. GREY .. #part[2] .. "|r" }
-                    for _, id in ipairs(collapsed[sub] and {} or part[2]) do
-                        if id == selectedRecipe then homeKeep = true end
-                        list[#list + 1] = RecipeRow(id)
+
+    local function Passing(ids)
+        local kept = {}
+        for _, id in ipairs(ids) do
+            if CS:PassesFilters(id) then kept[#kept + 1] = id end
+        end
+        return kept
+    end
+
+    function MyProfessionSections(list)
+        local byProf, names = MyRecipes()
+        local filtered = CS:AnyFilter()
+        for _, p in ipairs(names) do
+            local known, learn = byProf[p].known, byProf[p].learn
+            if filtered then known, learn = Passing(known), Passing(learn) end
+            local key = "mine:" .. p
+            if #known + #learn > 0 then
+                list[#list + 1] = { header = true, key = key, text = ("Your %s  %s%d|r"):format(p, GREY, #known + #learn) }
+                if not IsCollapsed(key) then
+                    for _, part in ipairs({ { "Known", known }, { "To learn", learn } }) do
+                        if #part[2] > 0 then
+                            local sub = key .. ":" .. part[1]
+                            list[#list + 1] = { divider = true, key = sub, text = part[1] .. "  " .. GREY .. #part[2] .. "|r" }
+                            for _, id in ipairs(collapsed[sub] and {} or part[2]) do
+                                if id == selectedRecipe then homeKeep = true end
+                                list[#list + 1] = { unbuilt = true, recipeID = id }
+                            end
+                        end
                     end
+                    list[#list + 1] = { spacer = true }
                 end
             end
-            list[#list + 1] = { spacer = true }
         end
     end
 end
@@ -2880,7 +2916,7 @@ function ProfessionSections(ids, reagentID, pickNone)
                     shownCat = cat
                     list[#list + 1] = { divider = true, key = catKey, text = cat .. "  " .. GREY .. perCat[cat] .. "|r" }
                 end
-                -- Trim builds the row if it shows it: most of a long section stays behind "Show all"
+                -- its text waits for a frame to show it: most of a long section stays behind "Show all"
                 if cats < 2 or not collapsed[catKey] then
                     list[#list + 1] = { unbuilt = true, recipeID = recipeID, reagentID = reagentID }
                 end
@@ -3002,7 +3038,7 @@ local function Trim(list)
         else
             n = n + 1
             if n <= LIST_ROWS or listedAll[key] or (e.recipeID and e.recipeID == selectedRecipe) then
-                out[#out + 1] = e.unbuilt and RecipeRow(e.recipeID, e.reagentID) or e
+                out[#out + 1] = e
             else
                 held = held + 1
             end
@@ -3020,7 +3056,10 @@ local function SameRows(a, b)
     if not a or #a ~= #b then return false end
     for i = 1, #a do
         local x, y = a[i], b[i]
-        if x ~= y then
+        if x.unbuilt and y.unbuilt then
+            -- a recipe row's text is read when it is shown, so the recipe is what it is compared by
+            if x.recipeID ~= y.recipeID or x.reagentID ~= y.reagentID then return false end
+        elseif x ~= y then
             for k, v in pairs(x) do if y[k] ~= v then return false end end
             for k in pairs(y) do if x[k] == nil then return false end end
         end
@@ -3039,6 +3078,12 @@ local function Refresh(frame, data)
     end
 end
 
+-- apart from Render, so /cs profiler shows the ScrollBox's own work: the provider, extents and layout
+function Browser:SetRows(list, keepScroll)
+    scrollBox:SetDataProvider(CreateDataProvider(list),
+        keepScroll and ScrollBoxConstants.RetainScrollPosition or ScrollBoxConstants.DiscardScrollPosition)
+end
+
 function Render(keepScroll)
     renderKeep = keepScroll
     if not keepScroll and not restoring then wipe(listedAll) end
@@ -3051,8 +3096,7 @@ function Render(keepScroll)
         scrollBox:ForEachFrame(Refresh)
     else
         shownList = list
-        scrollBox:SetDataProvider(CreateDataProvider(list),
-            keepScroll and ScrollBoxConstants.RetainScrollPosition or ScrollBoxConstants.DiscardScrollPosition)
+        Browser:SetRows(list, keepScroll)
     end
     -- under the item page row when there is one, clear of it
     listEmpty:SetPoint("TOP", 0, #list > 0 and -95 or -60)
@@ -3424,10 +3468,13 @@ local function ReagentLine(tooltip, data)
         GREY), 1, 1, 1)
 end
 
--- the window's own drawing, which the method profiling can't see; Render's own time is then the ScrollBox's
+-- the window's own drawing, which the method profiling can't see
 Render, ShowDetail, DrawDetail = CS.Profile("Browser Render", Render), CS.Profile("Browser ShowDetail", ShowDetail),
     CS.Profile("Browser DrawDetail", DrawDetail)
 BuildView = CS.Profile("Browser BuildView", BuildView)
+Trim, SameRows = CS.Profile("Browser Trim", Trim), CS.Profile("Browser SameRows", SameRows)
+InitRow, InitHeader, InitDivider = CS.Profile("Browser InitRow", InitRow), CS.Profile("Browser InitHeader", InitHeader),
+    CS.Profile("Browser InitDivider", InitDivider)
 
 function Browser:OnEnable()
     if TooltipDataProcessor and Enum.TooltipDataType then
