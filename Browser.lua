@@ -1754,7 +1754,7 @@ local function BuildDetail(panel)
     detail.Background:SetAllPoints()
     detail.BackgroundNext:SetAllPoints()
     detail.BackgroundNext:SetAlpha(0)
-    local watcher, waitStart = CreateFrame("Frame", nil, panel), 0
+    local watcher, waited = CreateFrame("Frame", nil, panel), 0
     local function Swap()
         watcher:SetScript("OnUpdate", nil)
         detail.Background, detail.BackgroundNext = detail.BackgroundNext, detail.Background
@@ -1766,10 +1766,11 @@ local function BuildDetail(panel)
         detail.atlas = atlas
         detail.BackgroundNext:SetAtlas(atlas)
         if detail.BackgroundNext:IsObjectLoaded() then return Swap() end
-        -- a second at most, then shown however far it got
-        waitStart = GetTime()
-        watcher:SetScript("OnUpdate", function()
-            if detail.BackgroundNext:IsObjectLoaded() or GetTime() - waitStart > 1 then Swap() end
+        -- a second at most, then shown however far it got; a frame counts 0.1 s at most, or one hitch ends the wait
+        waited = 0
+        watcher:SetScript("OnUpdate", function(_, elapsed)
+            waited = waited + math.min(elapsed, 0.1)
+            if detail.BackgroundNext:IsObjectLoaded() or waited > 1 then Swap() end
         end)
     end
     local border = CreateFrame("Frame", nil, panel, "NineSlicePanelTemplate")
@@ -3228,7 +3229,7 @@ end
 function Browser:RevealWhenLoaded()
     f:SetAlpha(0)
     self.revealer = self.revealer or CreateFrame("Frame", nil, f)
-    local start = GetTime()
+    local waited = 0
     local function Loaded(frame)
         for _, r in ipairs({ frame:GetRegions() }) do
             if r:IsObjectType("Texture") and r:IsVisible() and not r:IsObjectLoaded() then return false end
@@ -3238,8 +3239,10 @@ function Browser:RevealWhenLoaded()
         end
         return true
     end
-    self.revealer:SetScript("OnUpdate", function(watcher)
-        if GetTime() - start > 1 or Loaded(f) then
+    -- a frame counts 0.1 s at most, so the frame that hitched while building the window doesn't end the wait
+    self.revealer:SetScript("OnUpdate", function(watcher, elapsed)
+        waited = waited + math.min(elapsed, 0.1)
+        if waited > 1 or Loaded(f) then
             watcher:SetScript("OnUpdate", nil)
             f:SetAlpha(1)
         end
