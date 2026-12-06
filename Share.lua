@@ -679,47 +679,60 @@ local function LeanFits(size, freeOnly)
 end
 
 -- Loot-only copies read as whole ones are: { [install] = copy }. Read, they take nearly a whole copy's memory, so they go
--- after LEAN_HELD seconds unused; read a few a frame, a millisecond each, the last read standing meanwhile
-local LEAN_HELD, LEAN_PER_FRAME = 300, 20
+-- after LEAN_HELD seconds unused; read LEAN_MS of each frame, the last read standing meanwhile
+local LEAN_HELD, LEAN_MS = 300, 3
 local leanFull, leanFullFor, leanUsedAt, leanReading, leanShort, leanLight, leanNpcs, leanLightFor
 
-local function Release()
-    local idle = GetTime() - leanUsedAt
-    if idle < LEAN_HELD then return C_Timer.After(LEAN_HELD - idle + 1, Release) end
-    leanFull, leanFullFor = nil, nil
-end
+local ReadLean
+do
+    local readFrom = {} -- [install] = the CS.data.lean entry its copy in leanFull was read from
 
-local function ReadLean()
-    if leanReading == leanVersion then return end
-    local version, list, out, i = leanVersion, {}, {}, 0
-    leanReading = version
-    for install in pairs(CS.data.lean) do list[#list + 1] = install end
-    local function Step()
-        if leanReading ~= version then return end
-        for _ = 1, LEAN_PER_FRAME do
-            i = i + 1
-            local install = list[i]
-            if not install then
-                local first = not leanFull
-                leanFull, leanFullFor, leanReading = out, version, nil
-                if first then C_Timer.After(LEAN_HELD, Release) end
-                -- only when something was built without this read
-                if leanShort then
-                    leanShort = false
-                    CS:CountsChanged(false, "shared")
-                end
-                return
-            end
-            local l = CS.data.lean[install]
-            if l and not CS.data.peers[install] then
-                local text = Unpack(l.packed)
-                local ok, copy = pcall(ReadPeer, text or "", { stamp = l.stamp, at = l.at, from = l.from, relayed = l.relayed })
-                if ok and text then out[install] = copy end
-            end
-        end
-        C_Timer.After(0, Step)
+    local function Release()
+        local idle = GetTime() - leanUsedAt
+        if idle < LEAN_HELD then return C_Timer.After(LEAN_HELD - idle + 1, Release) end
+        leanFull, leanFullFor, readFrom = nil, nil, {}
     end
-    Step()
+
+    function ReadLean()
+        if leanReading == leanVersion then return end
+        local version, list, out, from, i = leanVersion, {}, {}, {}, 0
+        local last, lastFrom = leanFull or {}, readFrom
+        leanReading = version
+        for install in pairs(CS.data.lean) do list[#list + 1] = install end
+        local function Step()
+            if leanReading ~= version then return end
+            local stop = debugprofilestop() + LEAN_MS
+            repeat
+                i = i + 1
+                local install = list[i]
+                if not install then
+                    local first = not leanFull
+                    leanFull, leanFullFor, leanReading, readFrom = out, version, nil, from
+                    if first then C_Timer.After(LEAN_HELD, Release) end
+                    -- only when something was built without this read
+                    if leanShort then
+                        leanShort = false
+                        CS:CountsChanged(false, "shared")
+                    end
+                    return
+                end
+                local l = CS.data.lean[install]
+                if l and not CS.data.peers[install] then
+                    -- an entry is replaced, never changed: one read before is read again only when replaced
+                    if lastFrom[install] == l and last[install] then
+                        out[install], from[install] = last[install], l
+                    else
+                        local text = Unpack(l.packed)
+                        local ok, copy = pcall(ReadPeer, text or "",
+                            { stamp = l.stamp, at = l.at, from = l.from, relayed = l.relayed })
+                        if ok and text then out[install], from[install] = copy, l end
+                    end
+                end
+            until debugprofilestop() >= stop
+            C_Timer.After(0, Step)
+        end
+        Step()
+    end
 end
 
 function Share.LeanCopies()
