@@ -12,7 +12,7 @@ generated from the sources below. Tables are named as `Data.lua` defines them. E
 | `BUILTIN_GATHER` | Gathering rates of reagents: skinned creatures, mining and herb nodes, chests | Drop Tables (skinning), Polestar Recorder sessions (objects) | CC BY-SA 4.0 |
 | `BUILTIN_INSTALLS` | Loot and gathering counts, kept apart per Craftseeker install as it last shared them, so the addon counts each install once | Craftseeker users | MIT |
 | `BUILTIN_PLACES` | Where each creature is | Drop Tables, AllTheThings, Craftseeker users | CC BY-SA 4.0 |
-| `BUILTIN_TRAINERS`, `BUILTIN_TRAINERS_HONORED`, `BUILTIN_VENDORS`, `BUILTIN_HONORED` | Trainers and vendors, with prices, the ones at Honored apart, and places | EG Link, Craftseeker users, game client, WhatsTraining (MIT); the Salt Shaker's Tanaris trainer from Wowhead's WoW: Forever pages | CC BY 4.0; facts |
+| `BUILTIN_TRAINERS`, `BUILTIN_TRAINERS_HONORED`, `BUILTIN_VENDORS`, `BUILTIN_HONORED`, `BUILTIN_LIMITED` | Trainers and vendors, with prices, the ones at Honored apart, places and stock that sells out | EG Link, Craftseeker users, game client, WhatsTraining (MIT); the Salt Shaker's Tanaris trainer from Wowhead's WoW: Forever pages | CC BY 4.0; facts |
 | `BUILTIN_QUESTS` | Quests that teach recipes, with givers and places | AllTheThings | MIT |
 | `BUILTIN_AH` | Recipe items seen for sale on a WoW: Forever auction house | Profitmancer's public auction scans, item ids only | facts |
 | `BUILTIN_TRAINED_BY` | Which trainers teach a recipe no player saw taught: the regular ones, or a specialization or special trainer | AllTheThings | MIT |
@@ -20,8 +20,9 @@ generated from the sources below. Tables are named as `Data.lua` defines them. E
 | `BUILTIN_SOURCES` | How each recipe is learned | WhatsTraining | MIT |
 | `BUILTIN_COSTS` | What vendors ask besides money: tokens, items or currency | Craftseeker users, AllTheThings, WhatsTraining | MIT |
 | `BUILTIN_ITEM_SOURCES`, `BUILTIN_OBJECTS`, `BUILTIN_REWARDS` | Creatures, vendors, objects, quests and containers each recipe item and reagent comes from | AllTheThings, Craftseeker users; the dragonscales' droppers and the Undermine Satchel from Wowhead's WoW: Forever loot counts | MIT; facts |
+| `BUILTIN_FISH_SKILL` | Fishing skill each zone needs, and its areas that differ | cmangos classic-db | facts |
 | `BUILTIN_FISH` | Zones each reagent is fished in | AllTheThings; Deviate Fish, Raw Plated Armorfish and Raw Sunscale Salmon from Wowhead's WoW: Forever catch counts | MIT; facts |
-| `BUILTIN_NODES`, `BUILTIN_NODE_ZONES` | Which profession opens each herb and ore node, and the maps it grows on | GatherLite | MIT |
+| `BUILTIN_NODES`, `BUILTIN_NODE_ZONES`, `BUILTIN_NODE_SKILL` | Which profession opens each herb and ore node, the skill it needs, and the maps it grows on | GatherLite | MIT |
 | `BUILTIN_NAMES`, `BUILTIN_LEVELS` | Creature names, levels, ranks and factions | AllTheThings, Drop Tables, EG Link, game client, Craftseeker users | CC BY-SA 4.0 |
 | `BUILTIN`, `BUILTIN_ITEMS`, `BUILTIN_SOURCE_ITEMS`, `BUILTIN_LEARNED_WITH`, `BUILTIN_SKILL`, `BUILTIN_AREAMAPS`, `BUILTIN_CLASS`, `BUILTIN_INSTANCES`, `BUILTIN_CATEGORIES`, `BUILTIN_CATEGORY` | Recipes, items, the containers and devices reagents come from, recipes learned with another, skill colours, zone maps, class spells, dungeon and raid names, profession window categories | Game client | Game data |
 | `BUILTIN_FACTIONS` | Which reputation each faction template belongs to | Game client | Game data |
@@ -99,7 +100,7 @@ Data from Efficient Games (https://efficient.games), licensed under CC BY 4.0
 (https://creativecommons.org/licenses/by/4.0/): EG Link's WoW Forever trainers, vendors, NPCs and creature
 details, https://github.com/JIVESCORP/eg-link-output-wowf.
 
-- Used in: `BUILTIN_TRAINERS`, `BUILTIN_TRAINERS_HONORED`, `BUILTIN_VENDORS`, `BUILTIN_HONORED`, the creature names in `BUILTIN_RATES` and most map pins in `BUILTIN_PINS`.
+- Used in: `BUILTIN_TRAINERS`, `BUILTIN_TRAINERS_HONORED`, `BUILTIN_VENDORS`, `BUILTIN_HONORED`, `BUILTIN_LIMITED`, the creature names in `BUILTIN_RATES` and most map pins in `BUILTIN_PINS`.
 - Changed by Craftseeker: merged over every client build, reduced to recipes, recipe items and reagents, with
   prices by standing and the first recorded place and position. Where only a Honored price was seen, the full
   price is the game client's (vendors) or WhatsTraining's (trainers), if the Honored one is 10% less.
@@ -141,7 +142,7 @@ SOFTWARE.
 
 GatherLite's node catalog and Forever node data, https://github.com/Wuild/GatherLite (`scripts/nodes.lua` and
 `plugins/database/data/forever.lua`), reduced to which node
-ids are ore and which are herbs, and how many spots each has per map, without coordinates, under the MIT License:
+ids are ore and which are herbs, the skill levels listed for each, and how many spots each has per map, without coordinates, under the MIT License:
 
 ```
 MIT License
@@ -216,6 +217,12 @@ tables. Game data © Blizzard Entertainment, used as facts.
 Disenchanting (`DISENCHANT_RULES` and `DISENCHANT_TIERS` in `Compendium.lua`): the item-level tiers by quality are the client's ItemDisenchantLoot
 table. Which dust, essence or shard each tier gives is the classic game's rule, checked against the cmangos
 classic-db loot tables, https://github.com/cmangos/classic-db (GPL-3.0). Facts only: no data or code of it is shipped.
+
+Fishing skill (`BUILTIN_FISH_SKILL`): each zone's base fishing skill from the same classic-db's `skill_fishing_base_level`,
+as facts; fish bite from the base (1 at least) and stop getting away 95 above it. Leatrix Maps' zone list and Forever
+fishing guides give the same brackets. Riverglades and Mount Hyjal, which classic-db lacks, come from Warcraft Tavern's
+WoW Forever fishing guide, as facts. Skinning skill by creature level (`CS.CorpseSkill`) follows the cmangos-classic rules,
+as facts.
 
 ## Read in game, not shipped
 
