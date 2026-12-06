@@ -139,7 +139,8 @@ function CS:SourceLines(itemID, limit)
                 return k .. "  " .. CS.Money(v) .. (label and (GREY .. " " .. label .. "|r") or "")
             end
             for _, t in ipairs(TopEntries(s.vendor, limit, Priced)) do
-                lines[#lines + 1] = { "Vendor", t }
+                -- recorded on opening the shop, not on buying
+                lines[#lines + 1] = { "Sold here", t }
             end
         end
         if s.gather then
