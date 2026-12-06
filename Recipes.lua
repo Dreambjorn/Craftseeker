@@ -1925,7 +1925,10 @@ end
 -- False for recipes only the opposite faction can learn; the factions can't trade with each other.
 function CS:IsObtainable(recipeID)
     local row = self:LearnRow(recipeID)
-    if not row then return true end
+    if not row then
+        local side = self.BUILTIN_CLASS_SIDE and self.BUILTIN_CLASS_SIDE[recipeID]
+        return not side or ForMe(side, self.PlayerFaction())
+    end
     local how, teach, vendors, quests = row[2], row[4], row[8], row[9]
     -- a recipe item seen on the auction house reaches either faction, whoever sells it
     if teach > 0 and self.BUILTIN_AH and self.BUILTIN_AH[teach] then return true end
