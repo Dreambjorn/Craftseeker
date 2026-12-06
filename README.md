@@ -39,7 +39,7 @@ Workbench holds your favorites, tracked recipes, reagents and professions, while
 
 ---
 
-Drop rates improve as you play. Every loot, gathered node, disenchant and catch is counted and shared with other Craftseeker users online, who pass it on to players you never meet. Rates also count tries that didn't give the item. Disenchant chances add up items of one quality and level band, or show each item on its own.
+Drop rates improve as you play. Every loot, gathered node, disenchant and catch is counted and shared with other Craftseeker users online, who pass it on to players you never meet. Rates also count tries that didn't give the item. Herb, ore, skinning and fishing sources show the skill they need, coloured for your character. Disenchant chances add up items of one quality and level band, or show each item on its own.
 
 <img alt="Drop rates by creature and the containers a reagent comes from" src="https://raw.githubusercontent.com/Dreambjorn/Craftseeker/main/.github/images/source-tables.webp" />
 
@@ -49,7 +49,7 @@ Drop rates improve as you play. Every loot, gathered node, disenchant and catch 
 
 ---
 
-Vendor and trainer prices say which reputation they need, where that's known. Hover a row to see every recorded price.
+Vendor and trainer prices say which reputation they need, where that's known. Hover a row to see every recorded price, and whether the vendor's stock can sell out.
 
 <img alt="Vendors with their prices and the reputation each needs" src="https://raw.githubusercontent.com/Dreambjorn/Craftseeker/main/.github/images/reputation-prices.webp" />
 
