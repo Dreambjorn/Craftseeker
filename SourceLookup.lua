@@ -154,6 +154,13 @@ function CS:NpcReputation(npcID)
     return faction and C_Reputation.GetFactionDataByID(faction) or nil
 end
 
+local SIDE = { A = 1, H = 2, AH = 3 }
+
+-- Which faction a creature serves by QuestieDB: 1 Alliance, 2 Horde, 3 both, or nil
+function CS:QuestieNpcSide(npcID)
+    return npcID and self:HasQuestieDB() and SIDE[NpcDB.Get(npcID, "friendlyToFaction")] or nil
+end
+
 -- An item's name from QuestieDB, so a chest the client hasn't cached yet never shows as "Item 6353" first
 function CS:QuestieItemName(itemID)
     return itemID and self:HasQuestieDB() and ItemDB.Get(itemID, "name") or nil

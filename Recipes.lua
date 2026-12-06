@@ -1207,12 +1207,19 @@ local function MapName(uiMap)
     return info and info.name or nil
 end
 
+-- Whether a trainer or vendor serves this character: the faction players saw when speaking to it, else the listed one,
+-- else QuestieDB's. Listed 0 often means unknown: trainers outside the built-in lists never had theirs recorded
+local function ServesMe(npc, listed, mine)
+    local side = CS:SeenNpc(npc).faction or listed ~= 0 and listed or CS:QuestieNpcSide(npc)
+    return not side or side == 3 or side == mine
+end
+
 -- Trainers or vendors players saw, this character's faction only: { npc, name, zone, copper[, stack] }
 local function SeenNpcs(list, width)
     if not list then return nil end
     local mine, out = CS.PlayerFaction(), {}
     for i = 1, #list, width do
-        if ForMe(list[i + 2], mine) then
+        if ServesMe(list[i], list[i + 2], mine) then
             -- the client's own language first: some baked names came from other-language recordings
             out[#out + 1] = { npc = list[i], name = CS:NpcName(list[i]) or list[i + 1], zone = MapName(list[i + 3]),
                 copper = list[i + 4], stack = width == 6 and list[i + 5] or nil, pin = CS:GetPin(list[i]) }

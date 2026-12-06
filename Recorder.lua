@@ -637,6 +637,11 @@ function Recorder:TRAINER_UPDATE()
         CS:News()
         CS:CountsChanged(true)
     end
+    -- its faction keeps it off the opposite faction's lists, built-in trainer or not; also for books saved before
+    local e = npc and CS.data.trainers[npc] and CS.data.npcs[npc]
+    if npc and CS.data.trainers[npc] and not (e and e.f) then
+        Learn(npc, UnitName("npc"), UnitLevel("npc"), true, "npc")
+    end
 end
 
 -- Trainers that teach recipes: where they stand
