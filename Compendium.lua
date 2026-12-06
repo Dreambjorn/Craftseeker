@@ -61,15 +61,24 @@ for quality = 2, 4 do
 end
 
 -- The tier an item disenchants by, and whether it is a weapon (2) or armor (4); nil for anything else, and until the
--- client has the item
+-- client has the item. Kept once known (false for none): a gear page's redraw asked it of every disenchanted item
+local tierOf, tierClass, poolsFor = {}, {}, nil
 function CS:DisenchantTier(itemID)
+    local known = tierOf[itemID]
+    if known ~= nil then return known or nil, tierClass[itemID] end
     local _, _, quality, level = C_Item.GetItemInfo(itemID)
     if not level then return nil end
-    local class = select(6, C_Item.GetItemInfoInstant(itemID))
-    if class ~= 2 and class ~= 4 then return nil end
-    for _, t in ipairs(self.DISENCHANT_TIERS) do
-        if t[1] == quality and level >= t[2] and level <= t[3] then return t, class end
+    local class, tier = select(6, C_Item.GetItemInfoInstant(itemID)), false
+    if class == 2 or class == 4 then
+        for _, t in ipairs(self.DISENCHANT_TIERS) do
+            if t[1] == quality and level >= t[2] and level <= t[3] then
+                tier = t
+                break
+            end
+        end
     end
+    tierOf[itemID], tierClass[itemID] = tier, tier and class or nil
+    return tier or nil, tierClass[itemID]
 end
 
 -- The same, and nothing for gear the game's data says can't be disenchanted
@@ -85,12 +94,16 @@ function CS:MayDisenchant(itemID)
 end
 
 -- Every counted disenchant added up by tier and class: { { tier, class, k, own, items }, ... }, and the items of no
--- known tier. While the client loads an item its tier isn't known, so the last answer stands, nil at first
+-- known tier. While the client loads an item its tier isn't known, so the last answer stands, nil at first. Kept
+-- for the disenchants read once every item's tier is known
 local lastPools, lastLoose
 function CS:DisenchantPools()
-    local byKey, pools, loose, waiting = {}, {}, {}, false
-    for id, t in pairs(self:Disenchants()) do
+    local all = self:Disenchants()
+    if poolsFor == all then return lastPools, lastLoose end
+    local byKey, pools, loose, waiting, unknown = {}, {}, {}, false, false
+    for id, t in pairs(all) do
         local tier, class = self:DisenchantTier(id)
+        unknown = unknown or tierOf[id] == nil
         if tier then
             byKey[tier] = byKey[tier] or {}
             local p = byKey[tier][class]
@@ -108,7 +121,15 @@ function CS:DisenchantPools()
         end
     end
     if not waiting then lastPools, lastLoose = pools, loose end
+    poolsFor = not (waiting or unknown) and all or nil
     return lastPools, lastLoose
+end
+
+-- The headless tests make items up and change them
+function CS:ForgetDisenchantTiers()
+    wipe(tierOf)
+    wipe(tierClass)
+    poolsFor = nil
 end
 
 -- The object a fishing catch is looted from: QuestieDB lists fish caught where it has no zone as its drops
