@@ -109,12 +109,15 @@ function Options:BuildMinimapButton()
         text = "Craftseeker",
         icon = ICON,
         OnClick = function(_, button)
-            if button == "RightButton" then CS:OpenSettings() else OpenBrowser() end
+            if IsShiftKeyDown() then CS.Profiler:Open()
+            elseif button == "RightButton" then CS:OpenSettings() else OpenBrowser() end
         end,
         OnTooltipShow = function(tooltip)
             tooltip:AddLine("|cffff8c33Craftseeker|r")
             tooltip:AddLine("Click to open Craftseeker.", 1, 1, 1)
             tooltip:AddLine("Right-click for settings.", 0.7, 0.7, 0.7)
+            tooltip:AddLine(CS.Profiler.active and "Shift-click for the profiler, measuring now." or "Shift-click for the profiler.",
+                0.7, 0.7, 0.7)
         end,
     })
     LibStub("LibDBIcon-1.0"):Register("Craftseeker", broker, CS.data.minimap)

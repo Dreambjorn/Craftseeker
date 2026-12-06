@@ -325,6 +325,7 @@ function Profiler:Refresh()
     cursor = -4
     local s = self:Summary()
     win.Toggle:SetText(self.active and "Stop" or self.startedAt and "Start again" or "Start")
+    win.HideButton:SetShown(self.active)
     win.Status:SetText(self.active and ("Measuring for %d s"):format(s.seconds) or (self.startedAt and "Stopped" or "Not started"))
 
     if not self.startedAt then
@@ -473,17 +474,29 @@ local function Build()
     win.ReportButton = report
     ButtonTip(report, function() return win.Copy:IsShown() and "Back to the tables" or "The report as text, to copy" end)
 
+    -- while measuring only: the window goes, the measuring goes on
+    local hide = CreateFrame("Button", nil, win, "UIPanelButtonTemplate")
+    hide:SetSize(BUTTON_W, 22)
+    hide:SetPoint("RIGHT", report, "LEFT", -6, 0)
+    hide:SetText("Hide")
+    hide:SetScript("OnClick", function()
+        win.keepMeasuring = true
+        win:Hide()
+    end)
+    win.HideButton = hide
+    ButtonTip(hide, function() return "Hide the window and keep measuring; Shift-click the minimap button or /cs profiler shows it again" end)
+
     -- the heading stops short of the buttons, so a long status never runs under them
     local title = win:CreateFontString(nil, "OVERLAY", "GameFontHighlightLarge2")
     title:SetPoint("TOPLEFT", 66, -30)
-    title:SetPoint("RIGHT", report, "LEFT", -12, 0)
+    title:SetPoint("RIGHT", hide, "LEFT", -12, 0)
     title:SetJustifyH("LEFT")
     title:SetWordWrap(false)
     title:SetText("Time and memory")
     win.Heading = title
     win.Status = win:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     win.Status:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -3)
-    win.Status:SetPoint("RIGHT", report, "LEFT", -12, 0)
+    win.Status:SetPoint("RIGHT", hide, "LEFT", -12, 0)
     win.Status:SetJustifyH("LEFT")
     win.Status:SetWordWrap(false)
     win.Status:SetTextColor(0.7, 0.7, 0.7)
@@ -497,7 +510,10 @@ local function Build()
             Profiler:Refresh()
         end
     end)
-    win:SetScript("OnHide", function() Profiler:Stop() end)
+    win:SetScript("OnHide", function()
+        if not win.keepMeasuring then Profiler:Stop() end
+        win.keepMeasuring = nil
+    end)
 
     -- the title bar's minimize button, as the profession window has; minimized, only the live numbers stay
     local size = CreateFrame("Frame", nil, win, "MaximizeMinimizeButtonFrameTemplate")
@@ -579,5 +595,7 @@ end
 
 function Profiler:Toggle()
     if self.active then self:Stop() else self:Start() end
+    -- Stop or Start from the report goes back to the tables
+    if win and win.Copy:IsShown() then self:ShowReport(false) end
     self:Refresh()
 end
