@@ -1025,9 +1025,9 @@ local function AddGathering(itemID, rates, qs)
                 tip[#tip + 1] = SkillLine(learn, yellow, green, grey)
             end
             if rank and rank < learn then
-                tip[#tip + 1] = ("You: %sneeds %d more skill|r (%s %d)"):format(RED, learn - rank, g.p, rank)
+                tip[#tip + 1] = ("You %sneed %d more skill|r (%s %d)"):format(RED, learn - rank, g.p, rank)
             elseif rank then
-                tip[#tip + 1] = ("You: %s%s|r (%s %d)"):format(c[CS.SkillStep(rank, learn, yellow, green, grey) or ""] or "",
+                tip[#tip + 1] = ("You %s%s|r (%s %d)"):format(c[CS.SkillStep(rank, learn, yellow, green, grey) or ""] or "",
                     rank >= hiLearn and "can gather it now" or "can gather the lower levels now", g.p, rank)
             end
         end
@@ -1308,8 +1308,8 @@ local function AddFishing(itemID)
                 if area then tip[#tip + 1] = ("%s: from %d, none get away from %d"):format(area, from, to) end
             end
             if rank then
-                tip[#tip + 1] = ("You: %s|r (Fishing %d)"):format(rank < catch and (c.learn .. "needs " .. (catch - rank) .. " more skill")
-                    or rank < clean and (c.yellow .. "some fish get away") or (c.green .. "no fish get away"), rank)
+                tip[#tip + 1] = ("%s|r (Fishing %d)"):format(rank < catch and (c.learn .. "You need " .. (catch - rank) .. " more skill")
+                    or rank < clean and (c.yellow .. "Some fish get away from you") or (c.green .. "No fish get away from you"), rank)
             end
         end
         rows[#rows + 1] = { cells = { ZoneCell({ z.zone }), how, "", z.n > 0 and tostring(z.n) or (GREY .. "none yet|r"), "" },
@@ -1607,15 +1607,15 @@ local function AreaList(list, perEntry, withLevel)
     return table.concat(out, ", ")
 end
 
--- One character's standing with a recipe: knows it, can learn it, or how much skill is missing
-local function SkillStatus(recipeID, rec, char)
+-- One character's standing with a recipe: knows it, can learn it, or how much skill is missing; you: said to the player
+local function SkillStatus(recipeID, rec, char, you)
     local known = rawget(CS.data.known, char)
-    if known and known[recipeID] then return "knows it" end
+    if known and known[recipeID] then return you and "know it" or "knows it" end
     local diff, rank = CS:Difficulty(recipeID, char)
     if not rank then return nil end
     local learn = CS:SkillRange(recipeID)
     if diff == "learn" then
-        return ("%sneeds %d more skill|r (%s %d)"):format(RED, learn - rank, rec.p, rank)
+        return ("%s%s %d more skill|r (%s %d)"):format(RED, you and "need" or "needs", learn - rank, rec.p, rank)
     end
     return ("%scan learn it now|r (%s %d)"):format(CS.DIFFICULTY_COLOR[diff or ""] or "", rec.p, rank)
 end
@@ -1628,8 +1628,8 @@ function AddSkill(recipeID, rec)
         AddText(("Skill  %s%d|r  %s%d|r  %s%d|r  %s%d|r"):format(c.orange, learn, c.yellow, yellow, c.green, green, c.grey, grey))
     end
     local me = CS.CharKey()
-    local mine = SkillStatus(recipeID, rec, me)
-    AddText("You: " .. (mine or (GREY .. "you don't have " .. (rec.p or "this profession") .. "|r")))
+    local mine = SkillStatus(recipeID, rec, me, true)
+    AddText(mine and ("You " .. mine) or (GREY .. "You don't have " .. (rec.p or "this profession") .. "|r"))
     local alts = {}
     for char in pairs(CS.data.skills) do
         local status = char ~= me and SkillStatus(recipeID, rec, char)
@@ -1646,7 +1646,7 @@ local function AddClassSpell(recipeID, rec, level)
     local myClass = UnitClass("player")
     if myClass == rec.p then
         local mine = UnitLevel("player")
-        AddText(mine >= level and "You: can learn it" or ("You: %sat level %d|r (you are %d)"):format(RED, level, mine))
+        AddText(mine >= level and "You can learn it" or ("You can learn it %sat level %d|r (you are %d)"):format(RED, level, mine))
     end
 end
 
