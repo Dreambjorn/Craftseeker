@@ -1492,10 +1492,10 @@ local function AddVendors(itemID, qs, heading)
     local costs, ownCosts = CS:VendorCosts(itemID)
     for npc, c in pairs(costs) do Seen(npc, c.name, ownCosts[npc] ~= nil) end
     if #list == 0 then return false end
-    local prices = CS:VendorPrices(itemID)
+    local prices, limited = CS:VendorPrices(itemID), CS:VendorsLimited(itemID)
     for npc, entry in pairs(byNpc) do
         local p, cost = CS:PickPrice(prices[npc], npc), costs[npc]
-        entry.id, entry.prices, entry.cost, entry.limited = npc, prices[npc], cost, CS:VendorLimited(itemID, npc)
+        entry.id, entry.prices, entry.cost, entry.limited = npc, prices[npc], cost, limited[npc] == true
         entry.price = p and cost and (CS.Money(p.copper) .. " " .. CS.CostText(cost)) or p and CS.PriceText(p)
             or cost and CS.CostText(cost) or ""
         -- one asking tokens sorts after those asking money alone
