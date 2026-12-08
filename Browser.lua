@@ -1804,6 +1804,10 @@ local function BuildDetail(panel)
     detail.Sub:SetPoint("TOPLEFT", detail.Name, "BOTTOMLEFT", 0, -5)
     detail.Sub:SetWidth(DETAIL_W - SLOT - 12)
     detail.Name:SetWidth(DETAIL_W - SLOT - 12 - 120)
+    -- the tools and station a recipe needs, under its name as the profession window shows them
+    detail.Needs = Text(content, "GameFontHighlight")
+    detail.Needs:SetPoint("TOPLEFT", detail.Sub, "BOTTOMLEFT", 0, -4)
+    detail.Needs:SetWidth(DETAIL_W - SLOT - 12)
 
     -- the profession window's favourite star and "Track" checkbox
     local star = CreateFrame("Button", nil, content)
@@ -1875,6 +1879,7 @@ local function ResetDetail()
     detail.Output:Hide()
     detail.Name:SetText("")
     detail.Sub:SetText("")
+    detail.Needs:SetText("")
     detail.Favorite:Hide()
     detail.Track:Hide()
     detail.ZoneOnly:Hide()
@@ -2150,7 +2155,10 @@ function DrawDetail(keep)
         or who == "alt" and (GOLD .. "Known by " .. alt .. "|r")
         or not CS:IsProven(selectedRecipe) and (GREY .. "Not seen in game yet|r")
         or (GREY .. "None of your characters know this|r")))
-    cursor = -6 - SLOT
+    local needs = CS.BUILTIN_REQUIRES and CS.BUILTIN_REQUIRES[selectedRecipe]
+    detail.Needs:SetText(needs and (GOLD .. "Requires:|r " .. table.concat(needs, ", ")) or "")
+    -- a third line reaches below the slot
+    cursor = -6 - SLOT - (needs and 10 or 0)
 
     AddSection("Reagents")
     AddReagents(rec)
