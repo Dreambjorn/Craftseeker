@@ -29,6 +29,7 @@ local incoming = {}        -- [install] = { stamp, n, parts = {}, at }
 local INCOMING_TTL, INCOMING_MAX = 120, 20  -- unfinished transfers are dropped after this, and never more than this many
 local asked = {}           -- [install] = stamp requested this session
 local relayFetched = {}    -- [key] = { [stamp] = true }: relays that arrived this session, or how many came unreadable
+Share.arriving = { queue = {}, stamps = {} } -- copies arrived and being read; stamps[key] = the newest of them
 local UNREADABLE = 3       -- unreadable copies of one source and stamp before it is left alone for the session
 local answered = {}        -- [sender] = GetTime() of our last data reply
 local digested = {}        -- [install] = true once we sent them our digest this session
@@ -263,10 +264,11 @@ end
 
 -- One source's data (counts, prices, gather, npcs and the rest) as text: ours (own = true) in the shapes Parse returns,
 -- less creatures that matter to nothing and proofs nobody needs; another install's as we keep it
-local function SerializeSource(src, own, cap)
+local function SerializeSource(src, own, cap, pause)
     local parts, size, limit, zones = {}, 0, cap or MAX_TEXT, {}
     local function Add(fields)
         local entry = table.concat(fields, ",")
+        if pause then pause() end
         if size + #entry + 1 > limit then return end
         parts[#parts + 1] = entry
         size = size + #entry + 1
@@ -303,6 +305,7 @@ local function SerializeSource(src, own, cap)
                 table.insert(limited[npc], item)
             end
         end
+        if pause then pause() end
     end
     for _, fields in pairs(byNpc) do Add(fields) end
     for _, fields in pairs(standings) do Add(fields) end
@@ -433,8 +436,9 @@ function Share:Serialize(cap)
 end
 
 -- Their counts and vendor prices back, checked: whole numbers only, drops never above corpses, at most MAX_TIMES
--- corpses each, prices below 10,000 gold. Counts stay as sent, so passing them on changes nothing; the rates weigh them
-function Share.Parse(text)
+-- corpses each, prices below 10,000 gold. Counts stay as sent, so passing them on changes nothing; the rates weigh them.
+-- pause(), if given, is called between entries
+function Share.Parse(text, pause)
     local counts, prices, objects, objectPins, npcs, gather, quests = {}, {}, {}, {}, {}, { k = {}, g = {}, c = {}, e = {} }, {}
     local proven, nProven, fish, locale, trainers = {}, 0, {}, nil, {}
     local standings, taught, trainerPrices = {}, {}, {}
@@ -576,6 +580,7 @@ function Share.Parse(text)
             end
             counts[npc] = c
         end
+        if pause then pause() end
     end
     for _, e in ipairs(standings) do
         local p = prices[e[1]] and prices[e[1]][e[2]]
@@ -602,7 +607,7 @@ end
 
 -- Zones sent with their area ids come in our language; other text in another or an unknown one is dropped, unless
 -- keep(text) allows it: counts stay, and rows fall back to QuestieDB's or the built-in names
-local function KeepNames(peer, keep, areas)
+local function KeepNames(peer, keep, areas, pause)
     local same = Language(peer.locale) == Language(GetLocale())
     if same and not areas then return peer end
     keep = keep or function() return same end
@@ -620,12 +625,17 @@ local function KeepNames(peer, keep, areas)
         for _, e in pairs(book) do
             if e.n and not keep(e.n) then e.n = nil end
         end
+        if pause then pause() end
     end
     for _, e in pairs(peer.npcs or {}) do
         if e.n and not keep(e.n) then e.n = nil end
         e.z = Zones(e.z)
+        if pause then pause() end
     end
-    for id, zones in pairs(peer.objects or {}) do peer.objects[id] = Zones(zones) end
+    for id, zones in pairs(peer.objects or {}) do
+        peer.objects[id] = Zones(zones)
+        if pause then pause() end
+    end
     for item, zones in pairs(peer.fish or {}) do peer.fish[item] = Zones(zones) end
     for _, q in pairs(peer.quests or {}) do
         if q.n and not keep(q.n) then q.n = nil end
@@ -636,29 +646,39 @@ local function KeepNames(peer, keep, areas)
 end
 
 -- About how many bytes a value takes in 64-bit Lua 5.1, where a table's slots double as it grows
-local function Bytes(v)
+local function Bytes(v, pause)
     if type(v) == "string" then return 32 + #v end
     if type(v) ~= "table" then return 0 end
+    if pause then pause() end
     local n, size, slots = 0, 64, 1
-    for _, x in pairs(v) do n, size = n + 1, size + Bytes(x) end
+    for _, x in pairs(v) do n, size = n + 1, size + Bytes(x, pause) end
     while slots < n do slots = slots * 2 end
     return size + (n == 0 and 0 or slots * (v[1] ~= nil and v[n] ~= nil and 16 or 40))
 end
 
 -- Turns an install's creatures and prices into texts, and notes how much memory it takes
-function Share.PackPeer(peer)
-    for npc, e in pairs(peer.npcs or {}) do peer.npcs[npc] = NpcText(e) end
+function Share.PackPeer(peer, pause)
+    for npc, e in pairs(peer.npcs or {}) do
+        peer.npcs[npc] = NpcText(e)
+        if pause then pause() end
+    end
     for item, vendors in pairs(peer.prices or {}) do peer.prices[item] = PriceListText(vendors) end
-    peer.size = Bytes(peer)
+    peer.size = Bytes(peer, pause)
     return peer
 end
 
--- An install's text added to what is known of it (stamp, at and who brought it), as we keep it
-local function ReadPeer(text, peer)
-    local areas
-    peer.counts, peer.prices, peer.objects, peer.objectPins, peer.npcs, peer.gather, peer.quests, peer.proven, peer.fish,
-        peer.locale, peer.trainers, peer.trainerPrices, peer.misses, areas, peer.costs = Share.Parse(text)
-    return Share.PackPeer(KeepNames(peer, nil, areas))
+-- An install's text added to what is known of it (stamp, at and who brought it), as we keep it. Paused, it calls the
+-- functions themselves: the profiler's wrapped copies would count the frames between as their work
+local ReadPeer
+do
+    local Parse, PackPeer = Share.Parse, Share.PackPeer
+    function ReadPeer(text, peer, pause)
+        local areas
+        peer.counts, peer.prices, peer.objects, peer.objectPins, peer.npcs, peer.gather, peer.quests, peer.proven,
+            peer.fish, peer.locale, peer.trainers, peer.trainerPrices, peer.misses, areas, peer.costs =
+            (pause and Parse or Share.Parse)(text, pause)
+        return (pause and PackPeer or Share.PackPeer)(KeepNames(peer, nil, areas, pause), pause)
+    end
 end
 
 -- Installs 1.4.0 and earlier saved in shared move to peers, damaged ones left out; where both hold one, the newer stays.
@@ -883,9 +903,10 @@ function Share.TrimLean(keep)
     LeanChanged()
 end
 
--- Stores a compact copy of what we read in free room, or also in what a new one may push out unless freeOnly
-local function StoreLean(install, read, copy, freeOnly)
-    copy.packed = Share.Compacted(read)
+-- Stores a compact copy of what we read in free room, or also in what a new one may push out unless freeOnly. packed,
+-- if given, is what Share.Compacted(read) returns
+local function StoreLean(install, read, copy, freeOnly, packed)
+    copy.packed = packed or Share.Compacted(read)
     if CS.data.peers[install] or not copy.packed or #copy.packed > PEER_ROOM then return false end
     if not CS.data.lean[install] and not LeanFits(#copy.packed, freeOnly) then return false end
     CS.data.lean[install] = copy
@@ -1017,7 +1038,9 @@ local built = {}
 
 -- After a reset nothing held, asked or sent before counts: whatever was wiped may be taken again
 function Share:ForgetReplies()
-    for _, list in ipairs({ built, relayFetched, asked, digested }) do wipe(list) end
+    for _, list in ipairs({ built, relayFetched, asked, digested, Share.arriving.queue, Share.arriving.stamps }) do
+        wipe(list)
+    end
     usedAt = nil
     CS:GetModule("Listener").ForgetAsked()
 end
@@ -1452,29 +1475,84 @@ local function Push(t, target, key)
     PushNext()
 end
 
--- A relayed source arrived whole: stored like its owner's own transfer, and only when newer than what we hold
-function Share:StoreRelay(key, stamp, text, sender, install, solo)
-    local kind, id = key:sub(1, 1), key:sub(3)
-    -- an install's own uncut data may replace the cut copy its older-style reply left at the same stamp; a smaller
-    -- Drop Tables copy may still hold mobs we lack
-    local held = HeldStamp(key)
-    if not Real(key, stamp) or (stamp < held and kind ~= "t") or (stamp == held and id ~= install) then return end
-    if kind == "c" then
-        -- no "from": the data is the install's own, so two relays of it never pass for two players
-        StorePeer(id, ReadPeer(text, { stamp = stamp, relayed = sender, at = time() }), solo)
-    elseif kind == "l" then
-        -- read as we keep a whole copy, so its names are in our language
-        if CS.data.peers[id] then return end
-        StoreLean(id, ReadPeer(text, { stamp = stamp, relayed = sender, at = time() }),
-            { stamp = stamp, at = time(), relayed = sender }, solo)
-    elseif kind == "f" then
-        local counts, _, _, _, _, gather = Share.Parse(text)
-        CS:GetModule("Listener").StoreFD(id, stamp, counts, gather)
-    else
-        CS:GetModule("Listener").StoreDT(id, Share.ParseDT(text))
+-- A copy that arrived is read ARRIVE_MS of each frame, one at a time in order: a big one took 15 ms in one go.
+-- Share.arriving.Read(key, stamp, read, store) runs read(pause), then store with what it returned, in one go
+do
+    local ARRIVE_MS = 3
+    local queue, stamps, ticker = Share.arriving.queue, Share.arriving.stamps, nil
+
+    local function Arrive()
+        local a = queue[1]
+        if not a then
+            ticker:Cancel()
+            ticker = nil
+            return
+        end
+        a.stop = debugprofilestop() + ARRIVE_MS
+        -- the coroutine stands in for pcall, which can't pause: an error ends this copy only
+        local ok, err = coroutine.resume(a.co)
+        if ok and coroutine.status(a.co) ~= "dead" then return end
+        if queue[1] == a then table.remove(queue, 1) end
+        if stamps[a.key] == a.stamp then stamps[a.key] = nil end
+        if not ok then geterrorhandler()(err) end
     end
-    Tally(heard.relayed, kind)
-    heard.lastAt = GetTime()
+
+    function Share.arriving.Read(key, stamp, read, store)
+        local a = { key = key, stamp = stamp }
+        local function Pause()
+            if debugprofilestop() >= a.stop then coroutine.yield() end
+        end
+        a.co = coroutine.create(function() store(read(Pause)) end)
+        queue[#queue + 1] = a
+        if stamp > (stamps[key] or 0) then stamps[key] = stamp end
+        ticker = ticker or C_Timer.NewTicker(0, CS.Profile("Received copies", Arrive))
+    end
+end
+
+-- A relayed source arrived whole: stored like its owner's own transfer, and only when newer than what we hold, checked
+-- again once read. done() runs once one is stored. Paused, it calls the functions themselves, as ReadPeer does
+do
+    local Parse = Share.Parse
+    function Share:StoreRelay(key, stamp, text, sender, install, solo, done)
+        local kind, id = key:sub(1, 1), key:sub(3)
+        -- an install's own uncut data may replace the cut copy its older-style reply left at the same stamp; a smaller
+        -- Drop Tables copy may still hold mobs we lack
+        local function Newer()
+            local held = HeldStamp(key)
+            return Real(key, stamp) and not (stamp < held and kind ~= "t") and not (stamp == held and id ~= install)
+                and not (kind == "l" and CS.data.peers[id])
+        end
+        local function Stored()
+            Tally(heard.relayed, kind)
+            heard.lastAt = GetTime()
+            if done then done() end
+        end
+        if not Newer() then return end
+        if kind == "t" then
+            CS:GetModule("Listener").StoreDT(id, Share.ParseDT(text))
+            return Stored()
+        end
+        Share.arriving.Read(key, stamp, function(pause)
+            if kind == "f" then
+                local counts, _, _, _, _, gather = Parse(text, pause)
+                return counts, gather
+            end
+            -- no "from": the data is the install's own, so two relays of it never pass for two players
+            local read = ReadPeer(text, { stamp = stamp, relayed = sender, at = time() }, pause)
+            -- a compact one is read as we keep a whole copy, so its names are in our language
+            return read, kind == "l" and Pack(SerializeSource(read, false, RELAY_MAX_TEXT, pause)) or nil
+        end, function(read, more)
+            if not Newer() then return end
+            if kind == "c" then
+                StorePeer(id, read, solo)
+            elseif kind == "l" then
+                StoreLean(id, read, { stamp = stamp, at = time(), relayed = sender }, solo, more)
+            else
+                CS:GetModule("Listener").StoreFD(id, stamp, read, more)
+            end
+            Stored()
+        end)
+    end
 end
 
 -- "A": someone holds a source; they become one of its holders, asked in turn with the rest
@@ -1911,7 +1989,9 @@ function Share:OnMessage(msg, chatType, sender, bnAccount)
         -- while there is room
         while requests[1] and now - requests[1] > 60 do table.remove(requests, 1) end
         local have = HeldStamp("c:" .. install)
-        if ask and stamp > have and Real("c:", stamp) and asked[install] ~= stamp and #requests < REQUESTS
+        -- one being read in counts as held
+        if ask and stamp > math.max(have, Share.arriving.stamps["c:" .. install] or 0) and Real("c:", stamp)
+            and asked[install] ~= stamp and #requests < REQUESTS
             and (not Crowded(chatType, sender) or Due("c:" .. install)) and not NoRoom("c:" .. install) then
             asked[install] = stamp
             requests[#requests + 1] = now
@@ -2039,8 +2119,9 @@ function Share:OnMessage(msg, chatType, sender, bnAccount)
         end
         relayFetched[key] = relayFetched[key] or {}
         relayFetched[key][stamp] = true
-        self:StoreRelay(key, stamp, text, sender, install, solo)
-        if solo and HeldStamp(key) > 0 then CS.data.solo[key] = who end
+        self:StoreRelay(key, stamp, text, sender, install, solo, function()
+            if solo and HeldStamp(key) > 0 then CS.data.solo[key] = who end
+        end)
         if key:sub(1, 2) == "c:" then requested[key:sub(3)] = nil end
         self:PullDone(key)
     elseif kind == "S" then
@@ -2057,7 +2138,8 @@ function Share:OnMessage(msg, chatType, sender, bnAccount)
         local text = Assemble(install, who, stamp, kind, i, n, chunk)
         if text then
             -- this older format is cut short, and others asking for it reach us too: never over an equal or newer copy
-            if not Real("c:", stamp) or stamp <= HeldStamp("c:" .. install) or NoRoom("c:" .. install)
+            if not Real("c:", stamp) or stamp <= math.max(HeldStamp("c:" .. install), Share.arriving.stamps["c:" .. install] or 0)
+                or NoRoom("c:" .. install)
                 or not peers[install] and not CS.AllowNewPeer(sender or tostring(bnAccount), NEW_PER_SENDER) then return end
             -- older versions compress with LibDeflate; the game's own decompression reads it, limited as relays are,
             -- where LibDeflate in Lua has no output limit and one crafted piece could stall the game
@@ -2069,7 +2151,11 @@ function Share:OnMessage(msg, chatType, sender, bnAccount)
             heard.lastAt = GetTime()
             CS:Debug("counts received from %s (%s)", CS:DebugSender(who), chatType)
             CS.data.solo["c:" .. install], requested[install] = nil, nil  -- its owner sent it: vouched for
-            StorePeer(install, ReadPeer(text, { stamp = stamp, from = sender, at = time() }))
+            Share.arriving.Read("c:" .. install, stamp, function(pause)
+                return ReadPeer(text, { stamp = stamp, from = sender, at = time() }, pause)
+            end, function(read)
+                if stamp > HeldStamp("c:" .. install) then StorePeer(install, read) end
+            end)
         end
     end
 end
