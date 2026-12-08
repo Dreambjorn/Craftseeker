@@ -253,11 +253,12 @@ local function Pack(text)
     return packed and Deflate:EncodeForWoWAddonChannel(packed)
 end
 
--- the game's decompression takes no output limit: a text past any real source's is a crafted one, dropped unread
+-- the game's decompression takes no output limit: a text past any real source's is a crafted one, dropped unread.
+-- It raises an error on data it can't read, where nil sends the transfer to the next holder
 local function Unpack(data)
     local raw = Deflate:DecodeForWoWAddonChannel(data)
-    local text = raw and C_EncodingUtil.DecompressString(raw)
-    if text and #text <= RELAY_MAX_TEXT then return text end
+    local ok, text = pcall(C_EncodingUtil.DecompressString, raw or "")
+    if ok and raw and type(text) == "string" and #text <= RELAY_MAX_TEXT then return text end
 end
 
 -- One source's data (counts, prices, gather, npcs and the rest) as text: ours (own = true) in the shapes Parse returns,
