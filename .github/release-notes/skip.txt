@@ -22,3 +22,4 @@ e22ecdf Keep the profiler buttons when minimized
 1511597 Add tooltips to the profiler buttons
 fd1e7cb Check the spell name before comparing it
 a4839b2 Remove a stale comment
+5952388 Regenerate data with recipe tools and new counts

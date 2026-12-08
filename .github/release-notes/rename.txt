@@ -1,3 +1,5 @@
 # Release note lines that replace a commit subject: the commit hash, then the line players read.
 eb7b9fa Show reagent counts in your bags and bank separately
 43e8da2 Add /cs profiler, showing Craftseeker's time and memory use
+ffb8937 Stop the window showing before its art has loaded
+45c1988 Update drop rates with the latest players' counts
