@@ -156,8 +156,16 @@ function CS:OnEnable()
     C_Timer.After(60, function() self:PrefetchNames() end)
     -- the window's first page is built a little each frame once the loading screen is gone; later if it never says so
     local loading = CreateFrame("Frame")
+    loading:RegisterEvent("PLAYER_ENTERING_WORLD")
     loading:RegisterEvent("LOADING_SCREEN_DISABLED")
-    loading:SetScript("OnEvent", function(frame)
+    loading:SetScript("OnEvent", function(frame, event)
+        -- still behind the loading screen, where a long frame shows nothing: what the first creature under the mouse
+        -- and the first reply ask for. Unpacked later, it took up to 44 ms of a frame
+        if event == "PLAYER_ENTERING_WORLD" then
+            frame:UnregisterEvent(event)
+            self:IsSourceNpc(0)
+            return
+        end
         frame:UnregisterAllEvents()
         C_Timer.After(5, function() self:WarmUp() end)
         if self.unread then C_Timer.After(3, function() self:WarnUnread() end) end

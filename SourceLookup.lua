@@ -107,32 +107,44 @@ function CS:GameNpcName(npcID)
 end
 
 -- Creatures rows can show that no data names, asked of the game after login, five a second: the first ask makes the
--- game fetch a name, the second reads it, so pages open named. The game keeps them between sessions
+-- game fetch a name, the second reads it, so pages open named. The game keeps them between sessions. The list is made
+-- over frames, pausing only between tables nothing changes in place: in one go it took 30 ms of a frame
 local PREFETCH_GAP = 0.2
 function CS:PrefetchNames()
     if not C_TooltipInfo then return end
-    local list, seen = {}, {}
-    local function Add(npc)
-        if seen[npc] then return end
-        seen[npc] = true
-        local own = self.data.npcs[npc]
-        if not self:NpcName(npc) and not (own and own.n) then list[#list + 1] = npc end
-    end
-    for _, r in pairs(self.BUILTIN_RATES or {}) do
-        for i = 1, #r, 4 do Add(r[i]) end
-    end
-    for _, gather in pairs(self.BUILTIN_GATHER or {}) do
-        for i = 1, #gather, 5 do
-            if gather[i] == 1 then Add(gather[i + 1]) end
+    self:InFrames("Name prefetch", function(pause)
+        local list, seen = {}, {}
+        local function Add(npc)
+            if seen[npc] then return end
+            seen[npc] = true
+            local own = self.data.npcs[npc]
+            if not self:NpcName(npc) and not (own and own.n) then list[#list + 1] = npc end
         end
-    end
-    for _, copy in ipairs(self:Installs()) do
-        for npc in pairs(copy.counts or {}) do Add(npc) end
-        for npc in pairs(copy.gather and copy.gather.k or {}) do Add(npc) end
-    end
-    for npc in pairs(self.data.counts) do Add(npc) end
-    for npc in pairs(self.data.bridges.dt) do Add(npc) end
-    for npc in pairs(self.data.bridges.dtSkins) do Add(npc) end
+        for _, r in pairs(self.BUILTIN_RATES or {}) do
+            for i = 1, #r, 4 do Add(r[i]) end
+            pause()
+        end
+        for _, gather in pairs(self.BUILTIN_GATHER or {}) do
+            for i = 1, #gather, 5 do
+                if gather[i] == 1 then Add(gather[i + 1]) end
+            end
+            pause()
+        end
+        -- taken first: copies are replaced whole, never changed
+        for _, copy in ipairs(self:Installs()) do
+            for npc in pairs(copy.counts or {}) do Add(npc) end
+            for npc in pairs(copy.gather and copy.gather.k or {}) do Add(npc) end
+            pause()
+        end
+        for npc in pairs(self.data.counts) do Add(npc) end
+        for npc in pairs(self.data.bridges.dt) do Add(npc) end
+        for npc in pairs(self.data.bridges.dtSkins) do Add(npc) end
+        self:AskNames(list)
+    end)
+end
+
+-- Asks the game for each name in list, PREFETCH_GAP apart, twice over
+function CS:AskNames(list)
     local i, pass = 0, 1
     local ticker
     ticker = C_Timer.NewTicker(PREFETCH_GAP, function()

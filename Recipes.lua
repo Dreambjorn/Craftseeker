@@ -1066,13 +1066,13 @@ function CS:WarmUp()
         end)
         coroutine.yield()
         BuildGather(self)
-        -- each of these in a frame of its own
+        -- each of these in a frame of its own; the finds over several
         coroutine.yield()
-        self:HasFinds(0)
+        self:WarmFinds()
         coroutine.yield()
         self:IsSourceNpc(0)
         coroutine.yield()
-        self:GetTrainers(0)
+        self:WarmTrainers()
         coroutine.yield()
         self:CountRecipes()
         local reagents = {}
@@ -1331,8 +1331,12 @@ local function SumRecorded(self, pause)
     return out
 end
 
+local function RecordedKey(self)
+    return (self.ownVersion or 0) .. ":" .. (self.sourceVersion and self.sourceVersion.shared or 0)
+end
+
 local function Recorded(self)
-    local key = (self.ownVersion or 0) .. ":" .. (self.sourceVersion and self.sourceVersion.shared or 0)
+    local key = RecordedKey(self)
     if recordedFor ~= key then
         recordedFor = key
         local function Keep(t) recorded = t end
@@ -1406,6 +1410,11 @@ end
 
 -- each copy's finds stay with it: copies are replaced whole, so a change reads only the copies it brought
 local findsOf, findsVis = setmetatable({}, { __mode = "k" }), nil
+local function FreshFinds(self)
+    -- the counted items follow the recipes
+    if findsVis ~= self.visVersion then findsOf, findsVis = setmetatable({}, { __mode = "k" }), self.visVersion end
+end
+
 local function CopyFinds(peer)
     local f = findsOf[peer]
     if f then return f end
@@ -1424,16 +1433,60 @@ local function CopyFinds(peer)
     return f
 end
 
-local function ReadPeerFinds(self)
-    local version = self.sourceVersion and self.sourceVersion.shared or 0
+-- The warm-up reads them a copy at a time (spread); a lookup meanwhile reads them all, as before
+local function ReadPeerFinds(self, spread)
+    local function Version() return self.sourceVersion and self.sourceVersion.shared or 0 end
+    local version = Version()
     if peerFinds and peerFindsFor == version then return end
-    -- the counted items follow the recipes
-    if findsVis ~= self.visVersion then findsOf, findsVis = setmetatable({}, { __mode = "k" }), self.visVersion end
-    peerFinds, peerNodes, peerFindsFor = {}, {}, version
+    FreshFinds(self)
+    local vis, npcs, nodes = findsVis, {}, {}
+    local Next = spread and Hold(function()
+        return Version() ~= version or findsVis ~= vis or peerFinds ~= nil and peerFindsFor == version
+    end)
     for _, peer in ipairs(self:Installs()) do
         local f = CopyFinds(peer)
-        for _, id in ipairs(f.npcs) do peerFinds[id] = true end
-        for _, id in ipairs(f.nodes) do peerNodes[id] = true end
+        for _, id in ipairs(f.npcs) do npcs[id] = true end
+        for _, id in ipairs(f.nodes) do nodes[id] = true end
+        if Next and Next() then return end
+    end
+    peerFinds, peerNodes, peerFindsFor = npcs, nodes, version
+end
+
+-- Works out a copy's finds ahead, as the compact copies' read does: the list after it then only joins them
+function CS:CopyFinds(copy)
+    FreshFinds(self)
+    CopyFinds(copy)
+end
+
+-- In the warm-up's coroutine only
+function CS:WarmFinds()
+    ReadPeerFinds(self, true)
+    self:GetModule("Listener").ReadFinds(Hold(function() return false end))
+end
+
+-- work(pause) run WARM_MS of each frame, profiled as label: pause() between its steps holds it to the next frame
+function CS:InFrames(label, work)
+    local co = coroutine.create(function() work(Hold(function() return false end)) end)
+    local ticker
+    ticker = C_Timer.NewTicker(0, CS.Profile(label, function()
+        warmUntil = debugprofilestop() + WARM_MS
+        local ok, err = coroutine.resume(co)
+        if ok and coroutine.status(co) ~= "dead" then return end
+        ticker:Cancel()
+        if not ok then geterrorhandler()(err) end
+    end))
+end
+
+-- In the warm-up's coroutine only: the first trainer list, a copy at a time. Later ones rebuild through Refresh
+function CS:WarmTrainers()
+    for _ = 1, WARM_TRIES do
+        if recorded then return end
+        local key = RecordedKey(self)
+        local t = SumRecorded(self, Hold(function() return recorded ~= nil or RecordedKey(self) ~= key end))
+        if t and not recorded and RecordedKey(self) == key then
+            recorded, recordedFor = t, key
+            return
+        end
     end
 end
 
