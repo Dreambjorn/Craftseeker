@@ -940,10 +940,12 @@ local function AddGathering(itemID, rates, qs)
         local zones = WithSeen(CS:SeenObjectZones(o.id), WithSeen(CS:NodeZones(o.id) or {}, o.zones))
         -- a node with no spawn anywhere and never seen isn't in the game
         if #zones > 0 then
-            -- named like a gathered node: opened the same way
+            -- named like a gathered node: opened the same way; a cultivated plant shares the herb's name but never spawns
             local p = CS:NodeProf(o.id)
             for _, g in ipairs(p and {} or rates or {}) do
-                if g.kind == "g" and not IsLooted(g) and (CS:ObjectInfo(g.id) or g.n) == o.name then p = g.p end
+                if g.kind == "g" and not IsLooted(g) and g.p ~= "Cultivation" and (CS:ObjectInfo(g.id) or g.n) == o.name then
+                    p = g.p
+                end
             end
             list[#list + 1] = { kind = "g", id = o.id, label = o.name, zones = zones,
                 pin = o.pin or CS:SeenObjectPin(o.id), k = 0, own = 0, p = p }
