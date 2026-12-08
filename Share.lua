@@ -718,9 +718,22 @@ local function LeanFits(size, freeOnly)
 end
 
 -- Loot-only copies read as whole ones are: { [install] = copy }. Read, they take nearly a whole copy's memory, so they go
--- after LEAN_HELD seconds unused; read LEAN_MS of each frame, the last read standing meanwhile
+-- after LEAN_HELD seconds unused; read LEAN_MS of each frame, the last read standing meanwhile. One copy took 12 ms,
+-- so each pauses mid-read
 local LEAN_HELD, LEAN_MS = 300, 3
 local leanFull, leanFullFor, leanUsedAt, leanReading, leanShort, leanLight, leanNpcs, leanLightFor
+
+-- A read copy's details as LeanDetails keeps them, its creatures' texts added to lines: [npc] = { "who<tab>text", ... }
+local function AddLight(install, copy, copies, lines)
+    copies[install] = { stamp = copy.stamp, from = copy.from, objects = copy.objects, objectPins = copy.objectPins,
+        fish = copy.fish, prices = copy.prices, trainers = copy.trainers, trainerPrices = copy.trainerPrices,
+        quests = copy.quests, proven = copy.proven, costs = copy.costs }
+    local who = copy.from or install
+    for npc, text in pairs(copy.npcs or {}) do
+        lines[npc] = lines[npc] or {}
+        table.insert(lines[npc], who .. "\t" .. text)
+    end
+end
 
 local ReadLean
 do
@@ -734,42 +747,86 @@ do
 
     function ReadLean()
         if leanReading == leanVersion then return end
-        local version, list, out, from, i = leanVersion, {}, {}, {}, 0
+        local version, list, out, from, i, phase = leanVersion, {}, {}, {}, 0, "read"
         local last, lastFrom = leanFull or {}, readFrom
+        -- then LeanDetails' details, unless kept for this version: in one go they took 21 ms of a frame
+        local light = leanLightFor ~= version or not leanLight
+        local copies, lines, npcs, names = {}, {}, {}, {}
+        -- the copy being read: errors end it as pcall would, and it can pause, which pcall can't
+        local stop, reader, readerAt, readerFrom
+        local function Pause()
+            if debugprofilestop() >= stop then coroutine.yield() end
+        end
         leanReading = version
         for install in pairs(CS.data.lean) do list[#list + 1] = install end
-        local function Step()
+        local function Done()
+            local first = not leanFull
+            leanFull, leanFullFor, leanReading, readFrom = out, version, nil, from
+            if light then leanLight, leanNpcs, leanLightFor = copies, npcs, version end
+            if first then C_Timer.After(LEAN_HELD, Release) end
+            -- only when something was built without this read
+            if leanShort then
+                leanShort = false
+                CS:CountsChanged(false, "shared")
+            end
+        end
+        local Step
+        Step = CS.Profile("Compact copies", function()
             if leanReading ~= version then return end
-            local stop = debugprofilestop() + LEAN_MS
+            stop = debugprofilestop() + LEAN_MS
             repeat
-                i = i + 1
-                local install = list[i]
-                if not install then
-                    local first = not leanFull
-                    leanFull, leanFullFor, leanReading, readFrom = out, version, nil, from
-                    if first then C_Timer.After(LEAN_HELD, Release) end
-                    -- only when something was built without this read
-                    if leanShort then
-                        leanShort = false
-                        CS:CountsChanged(false, "shared")
+                if reader then
+                    local ok, copy = coroutine.resume(reader)
+                    if not ok or coroutine.status(reader) == "dead" then
+                        if ok then out[readerAt], from[readerAt] = copy, readerFrom end
+                        reader = nil
                     end
-                    return
-                end
-                local l = CS.data.lean[install]
-                if l and not CS.data.peers[install] then
-                    -- an entry is replaced, never changed: one read before is read again only when replaced
-                    if lastFrom[install] == l and last[install] then
-                        out[install], from[install] = last[install], l
-                    else
-                        local text = Unpack(l.packed)
-                        local ok, copy = pcall(ReadPeer, text or "",
-                            { stamp = l.stamp, at = l.at, from = l.from, relayed = l.relayed })
-                        if ok and text then out[install], from[install] = copy, l end
+                elseif phase == "read" then
+                    i = i + 1
+                    local install = list[i]
+                    local l = install and CS.data.lean[install]
+                    if not install then
+                        phase, i = "finds", 0
+                    elseif l and not CS.data.peers[install] then
+                        -- an entry is replaced, never changed: one read before is read again only when replaced
+                        if lastFrom[install] == l and last[install] then
+                            out[install], from[install] = last[install], l
+                        else
+                            local text = Unpack(l.packed)
+                            local peer = { stamp = l.stamp, at = l.at, from = l.from, relayed = l.relayed }
+                            if text then
+                                reader = coroutine.create(function() return ReadPeer(text, peer, Pause) end)
+                                readerAt, readerFrom = install, l
+                            end
+                        end
                     end
+                elseif phase == "finds" then
+                    -- each copy's finds, so the list of them redone once the read is in only joins them
+                    i = i + 1
+                    local install = list[i]
+                    if not install then
+                        phase, i = light and "details" or "done", 0
+                    elseif out[install] then
+                        CS:CopyFinds(out[install])
+                    end
+                elseif phase == "details" then
+                    i = i + 1
+                    local install = list[i]
+                    if not install then
+                        phase, i = "join", 0
+                        for npc in pairs(lines) do names[#names + 1] = npc end
+                    elseif out[install] then
+                        AddLight(install, out[install], copies, lines)
+                    end
+                else
+                    i = i + 1
+                    local npc = names[i]
+                    if npc then npcs[npc] = table.concat(lines[npc], "\n") else phase = "done" end
                 end
+                if phase == "done" then return Done() end
             until debugprofilestop() >= stop
             C_Timer.After(0, Step)
-        end
+        end)
         Step()
     end
 end
@@ -788,16 +845,7 @@ function Share.LeanDetails()
     local read = Share.LeanCopies()
     if (leanLightFor ~= leanVersion or not leanLight) and (leanFullFor == leanVersion or not next(CS.data.lean)) then
         local copies, lines = {}, {}
-        for install, copy in pairs(read) do
-            copies[install] = { stamp = copy.stamp, from = copy.from, objects = copy.objects, objectPins = copy.objectPins,
-                fish = copy.fish, prices = copy.prices, trainers = copy.trainers, trainerPrices = copy.trainerPrices,
-                quests = copy.quests, proven = copy.proven, costs = copy.costs }
-            local who = copy.from or install
-            for npc, text in pairs(copy.npcs or {}) do
-                lines[npc] = lines[npc] or {}
-                table.insert(lines[npc], who .. "\t" .. text)
-            end
-        end
+        for install, copy in pairs(read) do AddLight(install, copy, copies, lines) end
         leanNpcs = {}
         for npc, list in pairs(lines) do leanNpcs[npc] = table.concat(list, "\n") end
         leanLight, leanLightFor = copies, leanVersion
