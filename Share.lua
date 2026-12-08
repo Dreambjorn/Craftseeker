@@ -1252,7 +1252,9 @@ end
 -- A key names a source we may take: well formed, not us, and from an addon we listen to
 local function ValidKey(key)
     local kind, id = key:match("^([cftl]):(%w+)$")
-    if kind == "c" or kind == "l" then return #id <= 16 and id:match("^%x+$") ~= nil and id ~= CS.data.install end
+    if kind == "c" or kind == "l" then
+        return #id <= 16 and id:match("^%x+$") ~= nil and id ~= CS.data.install and id ~= CS.CLASHED_INSTALL
+    end
     if kind == "f" then return #id <= 20 and CS.data.settings.fd and true or false end
     if kind == "t" then
         return #id == 16 and id:match("^%x+$") ~= nil and id ~= CS.data.dtInstall and CS.data.settings.dt and true or false
@@ -2039,7 +2041,7 @@ function Share:OnMessage(msg, chatType, sender, bnAccount)
         local have = HeldStamp("c:" .. install)
         -- one being read in counts as held
         if ask and stamp > math.max(have, Share.arriving.stamps["c:" .. install] or 0) and Real("c:", stamp)
-            and asked[install] ~= stamp and #requests < REQUESTS
+            and ValidKey("c:" .. install) and asked[install] ~= stamp and #requests < REQUESTS
             and (not Crowded(chatType, sender) or Due("c:" .. install)) and not NoRoom("c:" .. install) then
             asked[install] = stamp
             requests[#requests + 1] = now
@@ -2187,7 +2189,7 @@ function Share:OnMessage(msg, chatType, sender, bnAccount)
         if text then
             -- this older format is cut short, and others asking for it reach us too: never over an equal or newer copy
             if not Real("c:", stamp) or stamp <= math.max(HeldStamp("c:" .. install), Share.arriving.stamps["c:" .. install] or 0)
-                or NoRoom("c:" .. install)
+                or not ValidKey("c:" .. install) or NoRoom("c:" .. install)
                 or not peers[install] and not CS.AllowNewPeer(sender or tostring(bnAccount), NEW_PER_SENDER) then return end
             -- older versions compress with LibDeflate; the game's own decompression reads it, limited as relays are,
             -- where LibDeflate in Lua has no output limit and one crafted piece could stall the game
@@ -2381,9 +2383,9 @@ function Share:GROUP_JOINED()
 end
 
 function Share:OnEnable()
-    if not CS.data.install then
-        CS.data.install = ("%08x"):format(math.random(0, 0x7fffffff))
-    end
+    -- the id several installs were given mixed their counts: ours moves to a new one, and none held under it stays
+    if not CS.data.install or CS.data.install == CS.CLASHED_INSTALL then CS.data.install = CS.NewInstallID() end
+    CS.data.peers[CS.CLASHED_INSTALL], CS.data.lean[CS.CLASHED_INSTALL] = nil, nil
     -- a date from a clock that was far ahead: others refuse it
     if CS.IsFuture(CS.data.countsStamp or 0) then CS:News() end
     Share.Trim()

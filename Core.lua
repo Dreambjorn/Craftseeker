@@ -93,6 +93,17 @@ function CS.CharKey()
     return UnitName("player") or "?"
 end
 
+-- One draw over 0..0x7fffffff gave several installs "00000000" on this client, and they replaced each other's counts:
+-- two 16-bit draws, one mixed with the clock, never repeat it
+CS.CLASHED_INSTALL = "00000000"
+function CS.NewInstallID()
+    local id
+    repeat
+        id = ("%04x%04x"):format(math.random(0, 0xffff), (math.random(0, 0xffff) + math.floor(debugprofilestop())) % 0x10000)
+    until id ~= CS.CLASHED_INSTALL
+    return id
+end
+
 function CS.Money(copper)
     if not copper or copper <= 0 then return "" end
     return C_CurrencyInfo.GetCoinTextureString(copper)
@@ -259,7 +270,7 @@ function CS:SlashCommand(input)
         wipe(data.bridges.dt); wipe(data.bridges.fd); wipe(data.bridges.dtSkins); wipe(data.bridges.fdLists); wipe(data.bridges.fdSaved)
         -- a new install id: the copies other players and the baked data hold of the old one stay valid, so a reset
         -- never takes counts back out of anyone's rates
-        data.install, data.countsStamp = ("%08x"):format(math.random(0, 0x7fffffff)), nil
+        data.install, data.countsStamp = CS.NewInstallID(), nil
         self:GetModule("Share"):ForgetReplies() -- cached replies would still hold wiped data
         self:CountsChanged()
         self:ForgetSeenNpc()
