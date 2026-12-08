@@ -24,7 +24,9 @@ generated from the sources below. Tables are named as `Data.lua` defines them. E
 | `BUILTIN_FISH` | Zones each reagent is fished in | AllTheThings; Deviate Fish, Raw Plated Armorfish and Raw Sunscale Salmon from Wowhead's WoW: Forever catch counts | MIT; facts |
 | `BUILTIN_NODES`, `BUILTIN_NODE_ZONES`, `BUILTIN_NODE_SKILL` | Which profession opens each herb and ore node, the skill it needs, and the maps it grows on | GatherLite | MIT |
 | `BUILTIN_NAMES`, `BUILTIN_LEVELS` | Creature names, levels, ranks and factions | AllTheThings, Drop Tables, EG Link, game client, Craftseeker users | CC BY-SA 4.0 |
-| `BUILTIN`, `BUILTIN_ITEMS`, `BUILTIN_SOURCE_ITEMS`, `BUILTIN_LEARNED_WITH`, `BUILTIN_SKILL`, `BUILTIN_AREAMAPS`, `BUILTIN_CLASS`, `BUILTIN_INSTANCES`, `BUILTIN_CATEGORIES`, `BUILTIN_CATEGORY` | Recipes, items, the containers and devices reagents come from, recipes learned with another, skill colours, zone maps, class spells, dungeon and raid names, profession window categories | Game client | Game data |
+| `BUILTIN`, `BUILTIN_ITEMS`, `BUILTIN_SOURCE_ITEMS`, `BUILTIN_LEARNED_WITH`, `BUILTIN_SKILL`, `BUILTIN_AREAMAPS`, `BUILTIN_CLASS`, `BUILTIN_CLASS_SIDE`, `BUILTIN_INSTANCES`, `BUILTIN_CATEGORIES`, `BUILTIN_CATEGORY` | Recipes, items, the containers and devices reagents come from, recipes learned with another, skill colours, zone maps, class spells and those only one faction learns, dungeon and raid names, profession window categories | Game client | Game data |
+| `BUILTIN_REQUIRES` | The tools and crafting station each recipe needs | Game client | Game data |
+| `BUILTIN_GEAR` | Quality and item level of gear, for the disenchant tiers of items the game hasn't loaded yet | Game client | Game data |
 | `BUILTIN_FACTIONS` | Which reputation each faction template belongs to | Game client | Game data |
 | `BUILTIN_NO_DISENCHANT` | Gear that can't be disenchanted | Game client | Game data |
 | `BUILTIN_DEVICES` | Reagents made by using an item: the Salt Shaker, essences turned lesser or greater | Game client | Game data |
@@ -211,8 +213,9 @@ until the game proves them.
 
 Recipe names and reagents (`BUILTIN`), item names and qualities (`BUILTIN_ITEMS`, and `BUILTIN_SOURCE_ITEMS` for the containers
 and devices reagents come from), recipe items, automatically learned recipes and those learned with another (`BUILTIN_LEARNED_WITH`),
-skill colours (`BUILTIN_SKILL`), zone maps (`BUILTIN_AREAMAPS`), faction templates (`BUILTIN_FACTIONS`), gear that can't be disenchanted (`BUILTIN_NO_DISENCHANT`) and class spells with reagents (`BUILTIN_CLASS`) come from the game client's data
-tables. Game data © Blizzard Entertainment, used as facts.
+skill colours (`BUILTIN_SKILL`), zone maps (`BUILTIN_AREAMAPS`), faction templates (`BUILTIN_FACTIONS`), gear that can't be disenchanted (`BUILTIN_NO_DISENCHANT`), the quality and item level of gear (`BUILTIN_GEAR`), the tools
+and crafting station each recipe needs (`BUILTIN_REQUIRES`), and class spells with reagents (`BUILTIN_CLASS`), with those only
+one faction learns (`BUILTIN_CLASS_SIDE`), come from the game client's data tables. Game data © Blizzard Entertainment, used as facts.
 
 Disenchanting (`DISENCHANT_RULES` and `DISENCHANT_TIERS` in `Compendium.lua`): the item-level tiers by quality are the client's ItemDisenchantLoot
 table. Which dust, essence or shard each tier gives is the classic game's rule, checked against the cmangos
