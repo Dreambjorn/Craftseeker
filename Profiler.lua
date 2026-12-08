@@ -193,7 +193,7 @@ function Profiler:ReportLines()
         ("Craftseeker profile %s, %.0f s, %d frames"):format(date("%Y-%m-%d %H:%M"), s.seconds, s.frames),
         ("Version %s, client %s"):format(version, (GetBuildInfo())),
         ("Data: %d recipes, %d other users, %d other loot addon peers, %d Drop Tables creatures, %d creatures seen"):format(
-            Count(CS.recipes), Count(data.peers), Count(data.bridges.fdLists), Count(data.bridges.dt), Count(data.npcs)),
+            Count(CS.recipes), Count(data.peers), Count(data.bridges.fdSaved), Count(data.bridges.dt), Count(data.npcs)),
         self.memAtStop and ("Addon memory without garbage: %.1f MB at start, %.1f MB at stop; stop cleared %.1f MB of garbage")
             :format(self.memAtStart, self.memAtStop, self.cleared)
             or ("Addon memory %.1f MB at start without garbage, %.1f MB now with it"):format(self.memAtStart or 0, AddonMemory()),

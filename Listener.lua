@@ -400,7 +400,10 @@ end
 -- or two for each of 25,000 records took three times the memory. CS.FD_HEAD has the length of a record's first part.
 --   creatures: npc, revision, corpses looted, items, then itemID, drops for each item
 --   gathered: "k" corpse or "g" node, id, profession, revision, times, items, then itemID, finds for each item
+-- bridges.fdSaved holds a player's records only where they differ from the copy built into the release: the rest show
+-- from that copy. A player whose records all match stays, for its revision
 local HEAD = CS.FD_HEAD
+local REV = { creatures = 1, gathered = 3 } -- a record's revision, after its first value
 
 -- Where a list holds a creature (a), or a corpse or node (a its kind, b its id), and how long that record is
 local function Find(list, kind, a, b)
@@ -412,32 +415,73 @@ local function Find(list, kind, a, b)
     end
 end
 
--- Creatures, and nodes as "g" .. id, another loot addon's player found something counted on: read once when first
--- asked, then kept up by Put. One whose player is dropped stays until the next login, or until all are, as by a reset
-local finds
-function Listener.HasFinds(npc)
-    local lists = CS.data.bridges.fdLists
-    if not finds or not next(lists) then
-        finds = {}
-        for _, peer in pairs(lists) do
-            local list, i = peer.creatures, 1
-            while list[i] do
-                if list[i + 3] > 0 then finds[list[i]] = true end
-                i = i + 4 + 2 * list[i + 3]
-            end
-            list, i = peer.gathered, 1
-            while list[i] do
-                if list[i + 5] > 0 then finds[list[i] == "k" and list[i + 1] or "g" .. list[i + 1]] = true end
-                i = i + 6 + 2 * list[i + 5]
-            end
-        end
-    end
-    return finds[npc] == true
+local function Key(kind, list, i)
+    if kind == "creatures" then return list[i] end
+    return list[i] .. list[i + 1]
 end
 
--- The record in the list from here on, in place of the one held; false when the player has no room left for it. Finds
--- of nothing are left out: they say nothing the times don't
-local function Put(list, kind, at, length, items, ...)
+-- Built-in players being read, with where each record starts: kept until the next garbage collection, as all of them
+-- read at once take 9 MB
+local bakedCache = setmetatable({}, { __mode = "v" })
+local function Baked(origin)
+    local text = CS.BUILTIN_PLAYERS and CS.BUILTIN_PLAYERS[origin]
+    if not text then return nil end
+    local baked = bakedCache[origin]
+    -- the checks change the release's players in place
+    if baked and baked.of[1] == text[1] and baked.of[2] == text[2] and baked.of[3] == text[3] then return baked end
+    baked = CS:BakedPlayer(origin)
+    baked.of, baked.index = { text[1], text[2], text[3] }, { creatures = {}, k = {}, g = {} }
+    local list, i = baked.creatures, 1
+    while list[i] do
+        baked.index.creatures[list[i]] = i
+        i = i + 4 + 2 * list[i + 3]
+    end
+    list, i = baked.gathered, 1
+    while list[i] do
+        baked.index[list[i]][list[i + 1]] = i
+        i = i + 6 + 2 * list[i + 5]
+    end
+    bakedCache[origin] = baked
+    return baked
+end
+
+local function BakedAt(baked, kind, a, b)
+    if kind == "creatures" then return baked.index.creatures[a] end
+    local ids = baked.index[a]
+    return ids and ids[b]
+end
+
+-- The record of a player we hold that shows: ours, else the built-in one. Its list and where it starts, or nil
+local function Shown(origin, peer, kind, a, b)
+    local at = Find(peer[kind], kind, a, b)
+    if at then return peer[kind], at end
+    local baked = Baked(origin)
+    at = baked and BakedAt(baked, kind, a, b)
+    if at then return baked[kind], at end
+end
+
+-- Whether two records say the same: all but their revisions, items in any order
+local function Same(kind, x, i, y, j)
+    local head = HEAD[kind]
+    for k = 0, head - 1 do
+        if k ~= REV[kind] and x[i + k] ~= y[j + k] then return false end
+    end
+    local last = j + head + 2 * y[j + head - 1] - 1
+    for k = i + head, i + head + 2 * x[i + head - 1] - 1, 2 do
+        local found = false
+        for m = j + head, last, 2 do
+            if y[m] == x[k] then
+                found = y[m + 1] == x[k + 1]
+                break
+            end
+        end
+        if not found then return false end
+    end
+    return true
+end
+
+-- A record as a list: its first part, then its items. Finds of nothing are left out: they say nothing the times don't
+local function Record(items, ...)
     local rec, n = { ... }, 0
     local head = #rec + 1
     for item, count in pairs(items) do
@@ -447,47 +491,129 @@ local function Put(list, kind, at, length, items, ...)
         end
     end
     rec[head] = n
-    local last = #list
-    if last - (at and length or 0) + #rec > FD_PLAYER then return false end
-    if at then
-        CS:CountFD(kind, list, at, -1)
-        if length ~= #rec then
-            -- out of the list, and the new one goes last
-            for j = at + length, last do list[j - length] = list[j] end
-            for j = last, last - length + 1, -1 do list[j] = nil end
-            at = last - length + 1
+    return rec
+end
+
+local function FindKey(kind, list, i)
+    if kind == "creatures" then return list[i] end
+    return list[i] == "k" and list[i + 1] or "g" .. list[i + 1]
+end
+
+-- Creatures, and nodes as "g" .. id, another loot addon's player found something counted on: the built-in players'
+-- and ours, read once when first asked, then kept up by Take. One whose player is dropped stays until the next login
+-- or a reset. The warm-up reads them a player at a time (Next), Take adding to the read meanwhile
+local finds, findsOf, reading
+function Listener.ReadFinds(Next)
+    local saved = CS.data.bridges.fdSaved
+    if finds and findsOf == saved then return end
+    local out, origins = {}, {}
+    reading = out
+    local sources = CS.BUILTIN_PLAYER_SOURCES or {}
+    for id in (sources[1] or ""):gmatch("%d+") do out[tonumber(id)] = true end
+    for kind, id in (sources[2] or ""):gmatch(",(%a)(%d+)") do out[kind == "k" and tonumber(id) or "g" .. id] = true end
+    -- a list: players arrive while the read waits for the next frame
+    for origin in pairs(saved) do origins[#origins + 1] = origin end
+    for _, origin in ipairs(origins) do
+        if Next and (Next() or reading ~= out or CS.data.bridges.fdSaved ~= saved) then return end
+        local peer = saved[origin]
+        for kind, head in pairs(HEAD) do
+            local list, i = peer and peer[kind] or {}, 1
+            while list[i] do
+                if list[i + head - 1] > 0 then out[FindKey(kind, list, i)] = true end
+                i = i + head + 2 * list[i + head - 1]
+            end
         end
-    else
-        at = last + 1
     end
+    finds, findsOf, reading = out, saved, nil
+end
+
+function Listener.HasFinds(npc)
+    if not finds or findsOf ~= CS.data.bridges.fdSaved then Listener.ReadFinds() end
+    return finds[npc] == true
+end
+
+-- A record of a player we hold takes the place of the one shown, ours or the built-in one, in the list and in the
+-- totals. Ours is kept only where it differs from the built-in one; false when the player has no room left for it
+local function Take(origin, peer, kind, rec)
+    local list, b = peer[kind], kind == "gathered" and rec[2] or nil
+    local at, length = Find(list, kind, rec[1], b)
+    local baked = Baked(origin)
+    local bakedAt = baked and BakedAt(baked, kind, rec[1], b)
+    local same = bakedAt and Same(kind, rec, 1, baked[kind], bakedAt)
+    if same and not at then return true end
+    if not same and #list - (at and length or 0) + #rec > FD_PLAYER then return false end
+    if at then CS:CountFD(kind, list, at, -1) elseif bakedAt then CS:CountFD(kind, baked[kind], bakedAt, -1) end
+    if at and (same or length ~= #rec) then
+        -- out of the list; a new one goes last
+        local last = #list
+        for j = at + length, last do list[j - length] = list[j] end
+        for j = last, last - length + 1, -1 do list[j] = nil end
+        at = nil
+    end
+    if same then
+        CS:CountFD(kind, baked[kind], bakedAt, 1)
+        return true
+    end
+    at = at or #list + 1
     for j = 1, #rec do list[at + j - 1] = rec[j] end
     CS:CountFD(kind, list, at, 1)
-    if finds and n > 0 then finds[kind == "creatures" and rec[1] or rec[1] == "k" and rec[2] or "g" .. rec[2]] = true end
+    if rec[HEAD[kind]] > 0 then
+        if finds then finds[FindKey(kind, rec, 1)] = true end
+        if reading then reading[FindKey(kind, rec, 1)] = true end
+    end
     return true
 end
 
--- 1.4.0 and earlier pass a record of more than 300 tries on cut to 300, its finds rounded, some to none: a fuller one
--- we have stays, whatever its revision
-local OLD_CAP = 300
-local function IsCut(k, held)
-    return k == OLD_CAP and held > OLD_CAP
+-- What takes the place of the record shown (y at j) when another (x at i) arrives, or nil when y stays: x, unless it
+-- has fewer tries. Tries only grow, while a copy passed on stamps each record with the player's revision, also ones it
+-- held from long before, and 1.4.0 and earlier cut records above 300 tries to 300. A copy passed on (carry) also
+-- lacks the items its sender doesn't count: of one profession, the record with more tries keeps the other's drops of
+-- items it lacks. As many tries are one loot, each item's most drops. Of two professions on one corpse, the newer
+local function Newer(kind, x, i, y, j, carry)
+    local head, rev = HEAD[kind], REV[kind]
+    local k = head - 2
+    local even, oneProfession = x[i + k] == y[j + k], kind == "creatures" or x[i + 2] == y[j + 2]
+    if not oneProfession then
+        if x[i + k] < y[j + k] or even and x[i + rev] <= y[j + rev] then return nil end
+        return { unpack(x, i, i + head + 2 * x[i + head - 1] - 1) }
+    end
+    if not even and not carry then
+        return x[i + k] > y[j + k] and { unpack(x, i, i + head + 2 * x[i + head - 1] - 1) } or nil
+    end
+    local hi, a, lo, b = x, i, y, j
+    if y[j + k] > x[i + k] then hi, a, lo, b = y, j, x, i end
+    local drops = {}
+    for m = b + head, b + head + 2 * lo[b + head - 1] - 1, 2 do drops[lo[m]] = lo[m + 1] end
+    for m = a + head, a + head + 2 * hi[a + head - 1] - 1, 2 do
+        if not even or (drops[hi[m]] or 0) < hi[m + 1] then drops[hi[m]] = hi[m + 1] end
+    end
+    local from, at = hi, a
+    if even and y[j + rev] > x[i + rev] then from, at = y, j end
+    local rec = Record(drops, unpack(from, at, at + head - 2))
+    if Same(kind, rec, 1, y, j) then return nil end
+    return rec
 end
 
--- Every record of a player into the totals, or out of them
-local function CountAll(peer, sign)
+-- A player's records of ours into the totals in place of the built-in ones (sign 1), or out, the built-in ones back
+local function Overlay(origin, peer, sign)
+    CS:FDChanged()
+    if not CS:CountsFD() then return end
+    local baked = Baked(origin)
     for kind, head in pairs(HEAD) do
         local list, i = peer[kind], 1
         while list[i] do
+            local at = baked and BakedAt(baked, kind, list[i], list[i + 1])
+            if at then CS:CountFD(kind, baked[kind], at, -sign) end
             CS:CountFD(kind, list, i, sign)
             i = i + head + 2 * list[i + head - 1]
         end
     end
 end
 
--- A player whose copy of ours came or went: the built-in one, if any, counts only while there is none
-local function CountBaked(origin, sign)
-    local baked = CS:CountsFD() and CS:BakedPlayer(origin)
-    if baked then CountAll(baked, sign) end
+-- A player we hold goes: the built-in copy, if any, shows again in place of its records
+local function Drop(origin)
+    Overlay(origin, CS.data.bridges.fdSaved[origin], -1)
+    CS.data.bridges.fdSaved[origin] = nil
 end
 
 local function Size(peer)
@@ -497,26 +623,27 @@ end
 local roomAt, room = -math.huge, false -- an answer a digest of hundreds of players asks for again and again
 local function RoomChanged() roomAt = -math.huge end
 
--- Past FD_MAX the players heard from least recently go, never the one that just arrived
+-- Past FD_MAX the players heard from least recently go, never the one that just arrived. One with no records of its
+-- own takes no room and stays, so its revision does
 local function TrimFD(keep)
-    local lists, order, total = CS.data.bridges.fdLists, {}, 0
-    for origin, peer in pairs(lists) do
-        order[#order + 1], total = origin, total + Size(peer)
+    local saved, order, total = CS.data.bridges.fdSaved, {}, 0
+    for origin, peer in pairs(saved) do
+        local size = Size(peer)
+        total = total + size
+        if size > 0 then order[#order + 1] = origin end
     end
     RoomChanged()
     if total <= FD_MAX then return end
     table.sort(order, function(a, b)
-        local x, y = lists[a].at or 0, lists[b].at or 0
+        local x, y = saved[a].at or 0, saved[b].at or 0
         if x ~= y then return x < y end
         return a < b
     end)
     for _, origin in ipairs(order) do
         if total <= FD_MAX then break end
         if origin ~= keep then
-            total = total - Size(lists[origin])
-            CountAll(lists[origin], -1)
-            lists[origin] = nil
-            CountBaked(origin, 1)
+            total = total - Size(saved[origin])
+            Drop(origin)
         end
     end
 end
@@ -535,62 +662,56 @@ end
 local function FDStore(origin, rec)
     local kept = Kept(rec.items, rec.npc or rec.id, rec.gather)
     if not kept then return end
-    local lists = CS.data.bridges.fdLists
-    local peer, new = lists[origin], false
+    local saved = CS.data.bridges.fdSaved
+    local peer, new = saved[origin], false
     if not peer then
-        -- it starts from the built-in copy, which counts already: only what is newer was asked for
-        peer, new = CS:BakedPlayer(origin) or { rev = 0, creatures = {}, gathered = {} }, true
-        lists[origin] = peer
+        -- the built-in copy shows already: only what is newer was asked for
+        peer, new = { rev = CS:BakedRev(origin), creatures = {}, gathered = {} }, true
+        saved[origin] = peer
     end
-    local stored
+    local kind, record
     if rec.gather then
-        local at, length = Find(peer.gathered, "gathered", rec.gather, rec.id)
-        if at and peer.gathered[at + 3] > rec.rev then return end
         -- no name: its language is unknown, and the built-in data or QuestieDB names the node
-        stored = Put(peer.gathered, "gathered", at, length, kept, rec.gather, rec.id, rec.prof, rec.rev, rec.k)
+        kind, record = "gathered", Record(kept, rec.gather, rec.id, rec.prof, rec.rev, rec.k)
     else
-        local at, length = Find(peer.creatures, "creatures", rec.npc)
-        if at and peer.creatures[at + 1] > rec.rev then return end
-        stored = Put(peer.creatures, "creatures", at, length, kept, rec.npc, rec.rev, rec.k)
+        kind, record = "creatures", Record(kept, rec.npc, rec.rev, rec.k)
     end
+    local list, at = Shown(origin, peer, kind, record[1], record[2])
+    if list and list[at + REV[kind]] > rec.rev then return end
+    -- their own transfer holds every item they found
+    if list then record = Newer(kind, record, 1, list, at) end
+    local stored = record and Take(origin, peer, kind, record)
     peer.at = time()
     if new then TrimFD(origin) end
     if stored then CS:CountsChanged(false, "fd", true) end
 end
 
--- A player's records relayed by a Craftseeker user replace what we hold of them, as their own transfer would
+-- A player's records relayed by a Craftseeker user arrive over those shown (Newer), as their own transfer would.
+-- Records the copy lacks stay
 function Listener.StoreFD(origin, rev, npcs, gather)
-    local lists = CS.data.bridges.fdLists
-    local held = lists[origin]
-    if (held and held.rev or CS:BakedRev(origin)) >= rev or not held and not Listener.HasRoom("f") then return end
-    if held then CountAll(held, -1) else CountBaked(origin, -1) end
-    local peer = { rev = rev, at = time(), creatures = {}, gathered = {} }
-    local before = held
-    -- takes our own record over a cut one; the built-in player is read only when a record may be cut
-    local function Fuller(kind, k, a, b)
-        if k ~= OLD_CAP then return false end
-        before = before or CS:BakedPlayer(origin) or { creatures = {}, gathered = {} }
-        local list, head = before[kind], HEAD[kind]
-        local at, length = Find(list, kind, a, b)
-        if not at or not IsCut(k, list[at + head - 2]) then return false end
-        local items = {}
-        for j = at + head, at + length - 2, 2 do items[list[j]] = list[j + 1] end
-        return Put(peer[kind], kind, nil, nil, items, unpack(list, at, at + head - 2))
+    local saved = CS.data.bridges.fdSaved
+    local peer = saved[origin]
+    if (peer and peer.rev or CS:BakedRev(origin)) >= rev or not peer and not Listener.HasRoom("f") then return end
+    if not peer then
+        peer = { rev = rev, creatures = {}, gathered = {} }
+        saved[origin] = peer
+    end
+    local function Store(kind, rec)
+        local list, at = Shown(origin, peer, kind, rec[1], rec[2])
+        if list then rec = Newer(kind, rec, 1, list, at, true) end
+        if rec then Take(origin, peer, kind, rec) end
     end
     for npc, c in pairs(npcs) do
         local kept = Kept(c.items, npc)
-        if kept and not Fuller("creatures", c.opened, npc) then
-            Put(peer.creatures, "creatures", nil, nil, kept, npc, rev, c.opened)
-        end
+        if kept then Store("creatures", Record(kept, npc, rev, c.opened)) end
     end
     for _, kind in ipairs({ "k", "g" }) do
         for id, e in pairs(gather[kind] or {}) do
-            if not Fuller("gathered", e.k, kind, id) then
-                Put(peer.gathered, "gathered", nil, nil, e.i or {}, kind, id, e.p, rev, e.k)
-            end
+            local kept = Kept(e.i, id, kind)
+            if kept then Store("gathered", Record(kept, kind, id, e.p, rev, e.k)) end
         end
     end
-    lists[origin] = peer
+    peer.rev, peer.at = rev, time()
     TrimFD(origin)
     CS:CountsChanged(false, "fd", true)
 end
@@ -618,62 +739,148 @@ function Listener.UnpackFD(peer)
     return counts, gather
 end
 
+-- A player as shown, to pass on whole: the built-in records, with ours in their place. Nil when there is neither
+function Listener.FullFD(origin)
+    local peer, baked = CS.data.bridges.fdSaved[origin], Baked(origin)
+    if not peer then return baked end
+    local full = { rev = peer.rev, creatures = {}, gathered = {} }
+    for kind, head in pairs(HEAD) do
+        local out, over = full[kind], {}
+        local function Copy(list, i, length)
+            for j = i, i + length - 1 do out[#out + 1] = list[j] end
+        end
+        local list, i = peer[kind], 1
+        while list[i] do
+            local length = head + 2 * list[i + head - 1]
+            over[Key(kind, list, i)] = true
+            Copy(list, i, length)
+            i = i + length
+        end
+        list, i = baked and baked[kind] or {}, 1
+        while list[i] do
+            local length = head + 2 * list[i + head - 1]
+            if not over[Key(kind, list, i)] then Copy(list, i, length) end
+            i = i + length
+        end
+    end
+    return full
+end
+
 -- False for a list that isn't whole records: walking it would never end, or stop every lookup with an error
 local function Whole(list, kind)
     if type(list) ~= "table" then return false end
     local head, i, last = HEAD[kind], 1, #list
     while i <= last do
         local n = list[i + head - 1]
-        if type(n) ~= "number" or n < 0 or n ~= math.floor(n) or type(list[i + head - 2]) ~= "number" then return false end
+        if type(n) ~= "number" or n < 0 or n ~= math.floor(n) or type(list[i + head - 2]) ~= "number"
+            or type(list[i + REV[kind]]) ~= "number" then return false end
         if kind == "gathered" and list[i] ~= "k" and list[i] ~= "g" then return false end
         i = i + head + 2 * n
     end
     return i == last + 1
 end
 
--- A list with each record's newer copy from another added: all of other's, and ours that are newer or missing there
-local function Newer(ours, other, kind)
-    local head, at = HEAD[kind], {}
-    local function Key(list, i) return kind == "creatures" and list[i] or list[i] .. list[i + 1] end
-    local rev = kind == "creatures" and 1 or 3
-    local out = {}
-    local function Copy(list, i)
-        for j = i, i + head + 2 * list[i + head - 1] - 1 do out[#out + 1] = list[j] end
-    end
-    local i = 1
-    while ours[i] do
-        at[Key(ours, i)] = i
-        i = i + head + 2 * ours[i + head - 1]
-    end
-    i = 1
-    while other[i] do
-        local key = Key(other, i)
-        local mine = at[key]
-        if mine and (ours[mine + rev] >= other[i + rev] or IsCut(other[i + head - 2], ours[mine + head - 2])) then
-            Copy(ours, mine)
-        else
-            Copy(other, i)
+-- A player we hold, compared with a new release's built-in copy: the built-in record arrives over ours (Newer), and
+-- ours goes where what shows then is the built-in one
+local function Recheck(origin, peer)
+    peer.rev = math.max(peer.rev, CS:BakedRev(origin))
+    local baked = Baked(origin)
+    if not baked then return end
+    Overlay(origin, peer, -1)
+    for kind, head in pairs(HEAD) do
+        local list, kept, i = peer[kind], {}, 1
+        local other = baked[kind]
+        while list[i] do
+            local length = head + 2 * list[i + head - 1]
+            local at = BakedAt(baked, kind, list[i], list[i + 1])
+            local keep = { unpack(list, i, i + length - 1) }
+            if at then
+                keep = Newer(kind, other, at, list, i, true) or keep
+                if Same(kind, keep, 1, other, at) then keep = nil end
+            end
+            for j = 1, keep and #keep or 0 do kept[#kept + 1] = keep[j] end
+            i = i + length
         end
-        at[key] = nil
-        i = i + head + 2 * other[i + head - 1]
+        peer[kind] = kept
     end
-    for _, mine in pairs(at) do Copy(ours, mine) end
-    return out
+    Overlay(origin, peer, 1)
 end
 
--- Players saved by 1.4.0 and earlier, a table for every record, go into the lists, record by record: either copy may
--- hold newer ones after a while on the older version. A damaged player is left out. A player older than the copy built
--- into this release takes its newer records, so nothing this account holds is lost
+-- A whole player, as 1.7.0 and earlier save them, joins the one we hold, each record arriving over the one shown
+local function Merge(origin, whole)
+    local saved = CS.data.bridges.fdSaved
+    local peer = saved[origin]
+    if not peer then
+        peer = { rev = CS:BakedRev(origin), creatures = {}, gathered = {} }
+        saved[origin] = peer
+    end
+    Overlay(origin, peer, -1)
+    local at = math.max(peer.at or 0, whole.at or 0)
+    peer.rev, peer.at = math.max(peer.rev, whole.rev), at > 0 and at or nil
+    local baked = Baked(origin)
+    for kind, head in pairs(HEAD) do
+        local ours = peer[kind]
+        local held, taken, theirs = {}, {}, {}
+        local i = 1
+        while ours[i] do
+            held[Key(kind, ours, i)] = i
+            i = i + head + 2 * ours[i + head - 1]
+        end
+        local list = whole[kind]
+        i = 1
+        while list[i] do
+            local length, key = head + 2 * list[i + head - 1], Key(kind, list, i)
+            local bakedAt = baked and BakedAt(baked, kind, list[i], list[i + 1])
+            local shown, j = ours, held[key]
+            if not j and bakedAt then shown, j = baked[kind], bakedAt end
+            local new = not taken[key]
+                and (j and Newer(kind, list, i, shown, j, true) or not j and { unpack(list, i, i + length - 1) })
+            if new then
+                taken[key] = true
+                if not (bakedAt and Same(kind, new, 1, baked[kind], bakedAt)) then
+                    for m = 1, #new do theirs[#theirs + 1] = new[m] end
+                end
+            end
+            i = i + length
+        end
+        local merged = {}
+        i = 1
+        while ours[i] do
+            local length = head + 2 * ours[i + head - 1]
+            if not taken[Key(kind, ours, i)] then
+                for m = i, i + length - 1 do merged[#merged + 1] = ours[m] end
+            end
+            i = i + length
+        end
+        for m = 1, #theirs do merged[#merged + 1] = theirs[m] end
+        peer[kind] = merged
+    end
+    Overlay(origin, peer, 1)
+end
+
+-- At login: damaged players are left out; after a new release ours are compared with its built-in ones; whole players
+-- 1.7.0 and earlier saved (fdLists) join ours, and so do 1.4.0's, a table for every record (fd). Both stay empty, so
+-- going back to those versions finds nothing to misread
 function Listener.Compact()
     local b = CS.data.bridges
-    local lists = b.fdLists
-    for origin, peer in pairs(lists) do
+    local function Valid(peer)
         if type(peer) == "table" and Whole(peer.creatures, "creatures") and Whole(peer.gathered, "gathered") then
             peer.rev, peer.at = tonumber(peer.rev) or 0, tonumber(peer.at)
-        else
-            lists[origin] = nil
+            return true
         end
     end
+    for origin, peer in pairs(b.fdSaved) do
+        if not Valid(peer) then b.fdSaved[origin] = nil end
+    end
+    local stamp = CS.BUILTIN_PLAYERS_STAMP or 0
+    if b.fdStamp ~= stamp then
+        for origin, peer in pairs(b.fdSaved) do Recheck(origin, peer) end
+        b.fdStamp = stamp
+    end
+    for origin, peer in pairs(b.fdLists) do
+        if Valid(peer) then Merge(origin, peer) end
+    end
+    wipe(b.fdLists)
     local function Table(t) return type(t) == "table" and t or {} end
     local function Good(id, e)
         if type(id) ~= "number" or type(e) ~= "table" or type(e.k) ~= "number" or type(e.r or 0) ~= "number"
@@ -684,50 +891,23 @@ function Listener.Compact()
         return true
     end
     for origin, old in pairs(b.fd) do
-        local peer = lists[origin]
-        local merge = peer ~= nil
         if type(old) == "table" then
-            if not peer then
-                CountBaked(origin, -1)
-                peer = { rev = 0, creatures = {}, gathered = {} }
-                lists[origin] = peer
+            local whole = { rev = tonumber(old.rev) or 0, at = tonumber(old.at) or time(), creatures = {}, gathered = {} }
+            local function Add(list, rec)
+                for j = 1, #rec do list[#list + 1] = rec[j] end
             end
-            peer.rev = math.max(peer.rev, tonumber(old.rev) or 0)
-            peer.at = math.max(peer.at or 0, tonumber(old.at) or time())
             for npc, e in pairs(Table(old.npcs)) do
-                if Good(npc, e) then
-                    local at, length
-                    if merge then at, length = Find(peer.creatures, "creatures", npc) end
-                    if not at or peer.creatures[at + 1] <= (e.r or 0) then
-                        Put(peer.creatures, "creatures", at, length, e.i or {}, npc, e.r or 0, e.k)
-                    end
-                end
+                if Good(npc, e) then Add(whole.creatures, Record(e.i or {}, npc, e.r or 0, e.k)) end
             end
             for _, kind in ipairs({ "k", "g" }) do
                 for id, e in pairs(Table(Table(old.gather)[kind])) do
-                    if Good(id, e) then
-                        local at, length
-                        if merge then at, length = Find(peer.gathered, "gathered", kind, id) end
-                        if not at or peer.gathered[at + 3] <= (e.r or 0) then
-                            Put(peer.gathered, "gathered", at, length, e.i or {}, kind, id, e.p or "Chest", e.r or 0, e.k)
-                        end
-                    end
+                    if Good(id, e) then Add(whole.gathered, Record(e.i or {}, kind, id, e.p or "Chest", e.r or 0, e.k)) end
                 end
             end
+            Merge(origin, whole)
         end
     end
     wipe(b.fd)
-    for origin, baked in pairs(CS.BUILTIN_PLAYERS or {}) do
-        local peer = lists[origin]
-        if peer and peer.rev < baked[1] then
-            local newer = CS:BakedPlayer(origin)
-            CountAll(peer, -1)
-            peer.creatures = Newer(peer.creatures, newer.creatures, "creatures")
-            peer.gathered = Newer(peer.gathered, newer.gathered, "gathered")
-            peer.rev = baked[1]
-            CountAll(peer, 1)
-        end
-    end
 end
 
 -- Room for one more relayed player ("f") or install ("t") without pushing out one we hold, or for one only one not
@@ -737,8 +917,11 @@ function Listener.HasRoom(kind)
     if kind == "f" then
         if GetTime() - roomAt > 60 then
             local oldest = math.huge
-            for _, peer in pairs(CS.data.bridges.fdLists) do
-                n, oldest = n + Size(peer), math.min(oldest, peer.at or 0)
+            -- one with no records of its own is never pushed out
+            for _, peer in pairs(CS.data.bridges.fdSaved) do
+                local size = Size(peer)
+                n = n + size
+                if size > 0 then oldest = math.min(oldest, peer.at or 0) end
             end
             roomAt, room = GetTime(), n < FD_MAX or time() - oldest > FD_STALE
         end
@@ -769,12 +952,13 @@ function Listener.ForgetAsked()
     wipe(dtKnown)
     dtRoomAt = -math.huge
     wipe(fdNothing)
+    finds, reading = nil, nil
 end
 
 function Listener:ConsiderFD(origin, rev, sender)
     rev = tonumber(rev)
     if not rev or rev > CS.FD_REV_MAX or not origin or #origin > 20 or not sender then return end
-    local peer = CS.data.bridges.fdLists[origin]
+    local peer = CS.data.bridges.fdSaved[origin]
     local known = peer and peer.rev or math.max(CS:BakedRev(origin), fdNothing[origin] or 0)
     if rev <= known then return end
     local now, active = GetTime(), 0
@@ -800,18 +984,18 @@ local fdKinds = {
         local wait = Asked(origin, sender)
         if not wait then return end
         wait.t = GetTime()
-        local lists = CS.data.bridges.fdLists
+        local saved = CS.data.bridges.fdSaved
         -- their copy was dropped since we asked, and these records are only what was newer than it
-        if wait.held and not lists[origin] then return end
+        if wait.held and not saved[origin] then return end
         local rec = Listener.ParseFD(rest)
         if rec then FDStore(origin, rec) end
-        wait.held = lists[origin] ~= nil
+        wait.held = saved[origin] ~= nil
     end,
     E = function(_, origin, rest, sender)
         local wait = Asked(origin, sender)
         if not wait then return end
         fdPending[origin] = nil
-        local peer, rev = CS.data.bridges.fdLists[origin], tonumber(rest)
+        local peer, rev = CS.data.bridges.fdSaved[origin], tonumber(rest)
         if rev and rev > CS.FD_REV_MAX then rev = nil end
         if peer and rev then
             peer.rev = math.max(peer.rev, rev)
@@ -950,9 +1134,9 @@ function Listener.Prune()
         end
         if not next(origins) then b.dtSkins[npc] = nil end
     end
-    for origin, peer in pairs(b.fdLists) do
+    for origin, peer in pairs(b.fdSaved) do
         peer.at = peer.at or now
-        if now - peer.at > CS.PEER_MAX_AGE then b.fdLists[origin] = nil end
+        if now - peer.at > CS.PEER_MAX_AGE then Drop(origin) end
     end
     TrimFD()
     CS:CountsChanged()
@@ -964,7 +1148,7 @@ function Listener:Stats()
     for _, origins in pairs(CS.data.bridges.dt) do
         for o in pairs(origins) do dtInstalls[o] = true end
     end
-    for _ in pairs(CS.data.bridges.fdLists) do fdPeers = fdPeers + 1 end
+    for _ in pairs(CS.data.bridges.fdSaved) do fdPeers = fdPeers + 1 end
     local n = 0
     for _ in pairs(dtInstalls) do n = n + 1 end
     return n, fdPeers

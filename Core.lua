@@ -26,9 +26,10 @@ local defaults = {
         costs = {},                -- [itemID] = { [npc] = { kind, id, count, ..., stack =, name = vendor } }: what they asked besides money, kind "i" item or "c" currency
         skills = {},               -- [character] = { [profession] = rank }
         items = {},                -- [character] = { bags = { [itemID] = n }, bank = { [itemID] = n } }
-        -- other loot addons' counts: dt, dtSkins [npc][install], fdLists [player id] (Listener.lua has their layout). fd held
-        -- those players to 1.4.0 and stays empty, so going back to it works, only without them
-        bridges = { dt = {}, fd = {}, dtSkins = {}, fdLists = {} },
+        -- other loot addons' counts: dt, dtSkins [npc][install], fdSaved [player id] (Listener.lua has their layout), fdStamp
+        -- the built-in copy fdSaved was compared with. fd held those players to 1.4.0 and fdLists to 1.7.0: both stay
+        -- empty, so going back to those versions works, only without them
+        bridges = { dt = {}, fd = {}, dtSkins = {}, fdLists = {}, fdSaved = {} },
         -- hidden: [profession] = true; dt, fd: read those addons' counts; opposite: list the other faction's recipes;
         -- unconfirmed: list recipes no player has seen on Forever yet; sorts: [table] = { column, reversed };
         -- zoneOnly, nearLevel: the reagent source switches; deByItem: disenchant chances per item, not per item type;
@@ -247,7 +248,7 @@ function CS:SlashCommand(input)
         end
     elseif cmd == "reset" then
         wipe(data.recipes); wipe(data.known); wipe(data.sources); wipe(data.verified); wipe(data.counts); wipe(data.peers); wipe(data.lean); wipe(data.prices); wipe(data.objects); wipe(data.objectPins); wipe(data.npcs); wipe(data.gather.k); wipe(data.gather.g); wipe(data.gather.c); wipe(data.gather.e); wipe(data.quests); wipe(data.proven); wipe(data.trainers); wipe(data.trainerPrices); wipe(data.costs)
-        wipe(data.bridges.dt); wipe(data.bridges.fd); wipe(data.bridges.dtSkins); wipe(data.bridges.fdLists)
+        wipe(data.bridges.dt); wipe(data.bridges.fd); wipe(data.bridges.dtSkins); wipe(data.bridges.fdLists); wipe(data.bridges.fdSaved)
         -- a new install id: the copies other players and the baked data hold of the old one stay valid, so a reset
         -- never takes counts back out of anyone's rates
         data.install, data.countsStamp = ("%08x"):format(math.random(0, 0x7fffffff)), nil

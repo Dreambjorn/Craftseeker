@@ -414,8 +414,8 @@ local function CountCreature(list, i, sign, totals, from)
     if e.opened <= NOTHING then totals[npc] = nil end
 end
 
--- A player built into this release (BUILTIN_PLAYERS), as one we'd hold, or nil. It counts only while we hold no copy:
--- one we hold has whatever it has, or newer (Listener.Compact and the transfers see to it)
+-- A player built into this release (BUILTIN_PLAYERS), as one we'd hold, or nil. Its records count where we hold none
+-- of our own (Listener.lua)
 local function ReadList(text)
     local list, n = {}, 0
     for v in text:gmatch("[^,]+") do
@@ -439,44 +439,42 @@ end
 -- (CS:WarmUp): it may hold the work to the next frame, and answers true once the work is no longer wanted
 local PAUSE_EVERY = 16 -- records between looks at the clock
 
--- Every other loot addon player's list of kind: one we hold, or the built-in text. field is 2 for creatures, 3 for
--- gathered
-local function PlayerLists(self, kind, field)
-    local held, lists = self.data.bridges.fdLists, {}
-    for _, peer in pairs(held) do lists[#lists + 1] = peer[kind] end
-    for origin, b in pairs(self.BUILTIN_PLAYERS or {}) do
-        if not held[origin] then lists[#lists + 1] = b[field] end
-    end
-    return lists
-end
-
--- Whether a paused walk's lists are still the players': one swapped for the built-in copy or back isn't always counted
-local function SameLists(self, kind, field, lists)
-    local now, left = PlayerLists(self, kind, field), {}
-    if #now ~= #lists then return false end
-    for _, list in ipairs(lists) do left[list] = (left[list] or 0) + 1 end
-    for _, list in ipairs(now) do
-        if not left[list] or left[list] == 0 then return false end
-        left[list] = left[list] - 1
-    end
-    return true
-end
-
--- Each record of every other loot addon player once, through count. The lists are taken first, so a paused walk
--- never steps through a table changed meanwhile. Returns them, or nil when given up
+-- Each record of every other loot addon player once, through count: the built-in ones, and ours in their place where
+-- we hold one. field is 2 for creatures, 3 for gathered. The lists are taken first, and anything changing them
+-- meanwhile goes through CountFD or FDChanged, so a paused walk gives up. Returns true, or nil when given up
 local function EachPlayer(self, kind, field, count, pause)
-    local head, lists, n = self.FD_HEAD[kind], PlayerLists(self, kind, field), 0
-    for _, list in ipairs(lists) do
+    local head, held, n = self.FD_HEAD[kind], self.data.bridges.fdSaved, 0
+    local lists, overs = {}, {}
+    for origin, b in pairs(self.BUILTIN_PLAYERS or {}) do
+        local at = #lists + 1
+        lists[at], overs[at] = b[field], held[origin] and held[origin][kind]
+    end
+    for _, peer in pairs(held) do lists[#lists + 1] = peer[kind] end
+    for at, list in ipairs(lists) do
+        local over = overs[at]
+        if over and over[1] then
+            -- ours by creature, or by corpse or node kind, then id
+            local by, i = { k = {}, g = {} }, 1
+            while over[i] do
+                if kind == "creatures" then by[over[i]] = true else by[over[i]][over[i + 1]] = true end
+                i = i + head + 2 * over[i + head - 1]
+            end
+            over = by
+        else
+            over = nil
+        end
         if type(list) == "string" then list = ReadList(list) end
         local i = 1
         while list[i] do
-            count(list, i, 1)
+            if not over or not (kind == "creatures" and over[list[i]] or kind == "gathered" and over[list[i]][list[i + 1]]) then
+                count(list, i, 1)
+            end
             i = i + head + 2 * list[i + head - 1]
             n = n + 1
             if pause and n % PAUSE_EVERY == 0 and pause() then return nil end
         end
     end
-    return lists
+    return true
 end
 
 local function SumShared(self, pause)
@@ -488,12 +486,11 @@ local function SumShared(self, pause)
     return totals, from
 end
 
--- The third value says whether the players walked are still the ones held
 local function SumFD(self, pause)
     local totals, from = {}, {}
-    local lists = EachPlayer(self, "creatures", 2, function(list, i, sign) CountCreature(list, i, sign, totals, from) end,
-        pause)
-    if lists then return totals, from, function() return SameLists(self, "creatures", 2, lists) end end
+    if EachPlayer(self, "creatures", 2, function(list, i, sign) CountCreature(list, i, sign, totals, from) end, pause) then
+        return totals, from
+    end
 end
 
 -- Every Drop Tables install we hold, by creature: the live copy, or the built-in heard one where it has more kills
@@ -813,6 +810,11 @@ function CS:CountFD(kind, list, i, sign)
     end
 end
 
+-- The players changed in a way no record's count shows, such as one with none of its own leaving
+function CS:FDChanged()
+    fdChanges = fdChanges + 1
+end
+
 -- Drop Tables' skinning database and Polestar's nodes and chests, which never change, and the most skins per creature
 local function SumBuiltinGather(self, pause)
     local index, skins = {}, {}
@@ -844,9 +846,9 @@ end
 
 local function SumFDGather(self, pause)
     local index, tries = {}, {}
-    local lists = EachPlayer(self, "gathered", 3, function(list, i, sign) CountGathered(list, i, sign, index, tries) end,
-        pause)
-    if lists then return index, tries, function() return SameLists(self, "gathered", 3, lists) end end
+    if EachPlayer(self, "gathered", 3, function(list, i, sign) CountGathered(list, i, sign, index, tries) end, pause) then
+        return index, tries
+    end
 end
 
 local function BuildGather(self)
@@ -1128,7 +1130,8 @@ function CS:OwnMisses()
     end
     if left == 0 then return out end
     for _, peer in ipairs(self:Installs()) do Look(peer.gather) end
-    for _, peer in pairs(self.data.bridges.fdLists) do
+    -- ours, then the built-in players' below: a record of ours the same as theirs is not held
+    for _, peer in pairs(self.data.bridges.fdSaved) do
         local list, i = peer.gathered, 1
         while list[i] do
             if list[i + 5] > 0 then Found(list[i], list[i + 1], list[i + 2]) end

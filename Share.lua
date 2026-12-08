@@ -1133,7 +1133,7 @@ local function HeldStamp(key)
         return Real(key, stamp) and stamp or 0
     end
     -- the copy built into the release is as good as one we hold
-    if kind == "f" then return CS.data.bridges.fdLists[id] and CS.data.bridges.fdLists[id].rev or CS:BakedRev(id) end
+    if kind == "f" then return CS.data.bridges.fdSaved[id] and CS.data.bridges.fdSaved[id].rev or CS:BakedRev(id) end
     return DTStamp(id)
 end
 
@@ -1147,7 +1147,7 @@ local function Due(key)
         return not l or time() - (l.at or 0) >= math.max(LEAN_EVERY, leanCount * LEAN_PER_COPY)
     end
     if crowdSize <= ANSWERS then return true end
-    local held = kind == "c" and CS.data.peers[id] or kind == "f" and CS.data.bridges.fdLists[id]
+    local held = kind == "c" and CS.data.peers[id] or kind == "f" and CS.data.bridges.fdSaved[id]
     return not held or time() - (held.at or 0) >= crowdSize * UPDATE_PER_PLAYER
 end
 
@@ -1164,7 +1164,7 @@ local function Sources()
         if not CS.data.peers[install] then keys[#keys + 1] = "l:" .. install end
     end
     if CS.data.settings.fd then
-        for origin in pairs(CS.data.bridges.fdLists) do keys[#keys + 1] = "f:" .. origin end
+        for origin in pairs(CS.data.bridges.fdSaved) do keys[#keys + 1] = "f:" .. origin end
     end
     if CS.data.settings.dt then
         for _, book in ipairs({ CS.data.bridges.dt, CS.data.bridges.dtSkins }) do
@@ -1224,7 +1224,7 @@ local function SoloCounts()
     local by, solo = {}, CS.data.solo
     for key, who in pairs(solo) do
         local kind, id = key:sub(1, 1), key:sub(3)
-        if (kind == "c" and not CS.data.peers[id]) or (kind == "f" and not CS.data.bridges.fdLists[id])
+        if (kind == "c" and not CS.data.peers[id]) or (kind == "f" and not CS.data.bridges.fdSaved[id])
             or (kind == "l" and not CS.data.lean[id]) then
             solo[key] = nil
         else
@@ -1355,7 +1355,8 @@ local function RelayText(key)
         return CS.data.lean[id] and Unpack(CS.data.lean[id].packed)
     end
     if kind == "t" then return SerializeDT(id) end
-    local peer = CS.data.bridges.fdLists[id] or CS:BakedPlayer(id)
+    -- whole: the built-in records too, which a receiver on another release may lack
+    local peer = CS:GetModule("Listener").FullFD(id)
     if not peer then return nil end
     local counts, gather = CS:GetModule("Listener").UnpackFD(peer)
     return SerializeSource({ counts = counts, gather = gather }, false, RELAY_MAX_TEXT)
@@ -1552,7 +1553,7 @@ local function Holdings()
         local kind, id = key:sub(1, 1), key:sub(3)
         stamps[key] = HeldStamp(key)
         at[key] = kind == "c" and CS.data.peers[id].at or kind == "l" and CS.data.lean[id].at
-            or kind == "f" and CS.data.bridges.fdLists[id].at or 0
+            or kind == "f" and CS.data.bridges.fdSaved[id].at or 0
     end
     local keys = {}
     for key, stamp in pairs(stamps) do
@@ -1618,7 +1619,7 @@ local function NoRoom(key)
     if kind == "c" then return not CS.data.peers[id] and not Fits(PEER_ROOM) end
     if kind == "l" then return not CS.data.lean[id] and not LeanFits(LEAN_ROOM) end
     if kind == "t" then return not CS:GetModule("Listener").HoldsDT(id) and not Room("t") end
-    return kind == "f" and not CS.data.bridges.fdLists[id] and not Room("f")
+    return kind == "f" and not CS.data.bridges.fdSaved[id] and not Room("f")
 end
 
 -- A holder offers a source: a new job, or one more holder for it
