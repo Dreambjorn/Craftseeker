@@ -8,8 +8,18 @@ local function OpenBrowser()
     CS:GetModule("Browser"):Toggle()
 end
 
+-- The game refuses to open its settings panel in combat (OpenSettingsPanel is protected): it opens once combat ends
 function CS:OpenSettings()
-    if Options.categoryID then Settings.OpenToCategory(Options.categoryID) end
+    if not Options.categoryID then return end
+    if not InCombatLockdown() then
+        Settings.OpenToCategory(Options.categoryID)
+        return
+    end
+    self:Print("settings open when combat ends.")
+    Options:RegisterEvent("PLAYER_REGEN_ENABLED", function()
+        Options:UnregisterEvent("PLAYER_REGEN_ENABLED")
+        Settings.OpenToCategory(Options.categoryID)
+    end)
 end
 
 local function AddCheckbox(category, key, name, tooltip, get, set, default)
