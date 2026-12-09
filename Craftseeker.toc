@@ -15,7 +15,10 @@ Libs\embeds.xml
 Core.lua
 Profiler.lua
 Report.lua
-Recipes.lua
+Recipes\Index.lua
+Recipes\Totals.lua
+Recipes\Sources.lua
+Recipes\Items.lua
 SourceLookup.lua
 Data.lua
 Format.lua

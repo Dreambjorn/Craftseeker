@@ -1,0 +1,1175 @@
+-- Craftseeker recipes: drop and gathering rates summed from every source, built in the background
+local _, CS = ...
+local private = CS.private
+local AceEvent = private.AceEvent
+
+-- An install's counts, gathering and misses; the Share files load after this one
+local function LootView(peer, pool, part)
+    return CS:GetModule("Share").LootView(peer, pool, part)
+end
+
+local sharedTotals, sharedFrom, fdTotals, fdFrom, dtTotals, dtFrom, dtGrowth, dtCopies
+local ownTotals, ownFrom, ownBuiltFor
+local totalsFor = {} -- [source] = the version it was built for
+local SOURCES = { "shared", "fd", "dt" }
+
+-- The installs baked into this release (BUILTIN_INSTALLS), unpacked once into the shape a shared install has
+local baked, bakedFrom
+function CS:BakedInstalls()
+    if baked and bakedFrom == self.BUILTIN_INSTALLS then return baked end
+    baked, bakedFrom = {}, self.BUILTIN_INSTALLS
+    for install, t in pairs(self.BUILTIN_INSTALLS or {}) do
+        local counts, gather, c, g, i = {}, { k = {}, g = {}, c = {}, e = {} }, t[2], t[3], 1
+        while i <= #c do
+            local items = {}
+            for j = i + 3, i + 2 + 2 * c[i + 2], 2 do items[c[j]] = c[j + 1] end
+            counts[c[i]] = { opened = c[i + 1], items = items }
+            i = i + 3 + 2 * c[i + 2]
+        end
+        i = 1
+        while i <= #g do
+            local items = {}
+            for j = i + 5, i + 4 + 2 * g[i + 4], 2 do items[g[j]] = g[j + 1] end
+            if gather[g[i]] then gather[g[i]][g[i + 1]] = { p = g[i + 2], k = g[i + 3], i = items } end
+            i = i + 5 + 2 * g[i + 4]
+        end
+        baked[install] = { stamp = t[1], counts = counts, gather = gather }
+    end
+    return baked
+end
+
+-- Every other Craftseeker player's copy, whole or loot-only, by install; a loot-only one with its details only
+local copies, copiesFor
+function CS:Copies()
+    local lean = self:GetModule("Share").LeanDetails()
+    if not next(lean) then return self.data.peers end
+    local version = self.sourceVersion and self.sourceVersion.shared or 0
+    if copies and copiesFor == version then return copies end
+    copies, copiesFor = {}, version
+    for install, peer in pairs(self.data.peers) do copies[install] = peer end
+    for install, l in pairs(lean) do copies[install] = copies[install] or l end
+    return copies
+end
+
+-- A compact copy's text for a creature, the first player's, or nil
+function CS:LeanNpc(npc)
+    return (self:GetModule("Share").LeanNpcs()[npc] or ""):match("^[^\n]*\t([^\n]*)")
+end
+
+-- Every other Craftseeker install once, so none count twice: its copy, whole or loot-only, or the baked one when that is
+-- newer or we never heard from it. Ours is counted apart, live
+function CS:Installs()
+    local out, held, me = {}, {}, self.data.install
+    for install, peer in pairs(self.data.peers) do held[install] = peer end
+    for install, l in pairs(self:GetModule("Share").LeanLoot()) do held[install] = held[install] or l end
+    local bakedNow = self:BakedInstalls()
+    for install, peer in pairs(held) do
+        local b = bakedNow[install]
+        out[#out + 1] = b and (peer.stamp or 0) < b.stamp and b or peer
+    end
+    for install, b in pairs(bakedNow) do
+        if install ~= me and not held[install] then out[#out + 1] = b end
+    end
+    return out
+end
+
+-- own: only this account's loot changed; source: "shared", "fd" or "dt" when only that one did; counted: its totals
+-- already follow (CountFD)
+function CS:CountsChanged(own, source, counted)
+    self.countsVersion = (self.countsVersion or 0) + 1
+    -- this account's own counts changed (or everything did): own indexes rebuild on their own version
+    if own or not source then self.ownVersion = (self.ownVersion or 0) + 1 end
+    if not own then
+        self.sourceVersion = self.sourceVersion or { shared = 0, fd = 0, dt = 0 }
+        for _, s in ipairs(SOURCES) do
+            if not source or (s == source and not counted) then self.sourceVersion[s] = self.sourceVersion[s] + 1 end
+        end
+    end
+    AceEvent:SendMessage("CRAFTSEEKER_COUNTS")
+end
+
+-- True once per change of a source: the caller rebuilds what it keeps for it. A transfer brings other players' counts
+-- a record at a time, so a source rebuilds at most every REBUILD_GAP seconds, and a redraw follows the last change.
+local REBUILD_GAP = 10
+local builtAt, redrawPending = {}, false
+local Refresh -- rebuilds a sum already built in the background, with the warm-up below
+
+local function Stale(self, built, source)
+    local v = self.sourceVersion and self.sourceVersion[source] or 0
+    if built[source] == v then return false end
+    local at = builtAt[built] or {}
+    builtAt[built] = at
+    local now = GetTime()
+    if at[source] and now - at[source] < REBUILD_GAP then
+        if not redrawPending then
+            redrawPending = true
+            C_Timer.After(REBUILD_GAP - (now - at[source]) + 0.1, function()
+                redrawPending = false
+                AceEvent:SendMessage("CRAFTSEEKER_COUNTS")
+            end)
+        end
+        return false
+    end
+    built[source], at[source] = v, now
+    return true
+end
+
+local function Total(t, npc)
+    local e = t[npc]
+    if not e then
+        e = { opened = 0, own = 0, items = {} }
+        t[npc] = e
+    end
+    return e
+end
+
+-- What n of another player's tries or finds count for, out of all their tries of that source: 300 tries at most, so
+-- nobody outweighs everyone else. Never rounded, so a rare find keeps its rate
+local PLAYER_WEIGHT = 300
+local function Weigh(n, tries)
+    return tries > PLAYER_WEIGHT and n * PLAYER_WEIGHT / tries or n
+end
+
+-- Scraps, leathers and hides, which only skinning gives. Not all leather goods: Raptor Hide and Deviate Scale drop too.
+-- Of 590 finds of these as loot (build 71139), all but 3 were on creatures players skin for that same item
+local SKINS = {}
+for _, item in ipairs({ 2934, 2318, 2319, 4234, 4304, 8170, 783, 4232, 4235, 8169, 8171, 249427, 249428 }) do
+    SKINS[item] = true
+end
+CS.SKINS = SKINS
+
+-- Corpses really looted in a record that may hold skinned ones too: 1.4.0 and earlier knew Skinning by its English name
+-- only. Skinning gives one of SKINS 98% of the time (41,000 skinnings), so each find is one corpse
+function CS.LootedCorpses(opened, items)
+    local skins, most = 0, 0
+    for item, n in pairs(items or {}) do
+        if SKINS[item] then skins = skins + n else most = math.max(most, n) end
+    end
+    return skins > 0 and math.max(opened - skins, most) or opened
+end
+
+local function AddCounts(into, from, counts, own)
+    for npc, c in pairs(counts) do
+        local e, opened = Total(into, npc), CS.LootedCorpses(c.opened or 0, c.items)
+        local tries = own and 0 or opened -- our own count in full
+        e.opened = e.opened + Weigh(opened, tries)
+        if own then e.own = e.own + opened end
+        e.name = e.name or c.name
+        for item, drops in pairs(c.items or {}) do
+            if not SKINS[item] then
+                e.items[item] = (e.items[item] or 0) + Weigh(drops, tries)
+                from[item] = from[item] or {}
+                from[item][npc] = true
+            end
+        end
+    end
+end
+
+-- The fields before the items of a record in Listener.lua's lists, the last how many items follow, two numbers each
+CS.FD_HEAD = { creatures = 4, gathered = 6 }
+
+-- One record of those lists into its totals, or out of them with sign -1. What is left of a sum once every part is out
+-- is rounding, far below the least one find can weigh (300 / 1,000,000)
+local NOTHING = 1e-6
+local function CountCreature(list, i, sign, totals, from)
+    local npc, k, last = list[i], list[i + 2], i + 2 + 2 * list[i + 3]
+    for j = i + 4, last, 2 do
+        if SKINS[list[j]] then
+            -- few records hold skins
+            local items = {}
+            for at = i + 4, last, 2 do items[list[at]] = list[at + 1] end
+            k = CS.LootedCorpses(k, items)
+            break
+        end
+    end
+    local e = Total(totals, npc)
+    e.opened = e.opened + sign * Weigh(k, k)
+    for j = i + 4, last, 2 do
+        local item = list[j]
+        local drops = SKINS[item] and 0 or (e.items[item] or 0) + sign * Weigh(list[j + 1], k)
+        local npcs = from[item]
+        if drops > NOTHING then
+            e.items[item] = drops
+            if not npcs then
+                npcs = {}
+                from[item] = npcs
+            end
+            npcs[npc] = true
+        else
+            e.items[item] = nil
+            if npcs then
+                npcs[npc] = nil
+                if not next(npcs) then from[item] = nil end
+            end
+        end
+    end
+    if e.opened <= NOTHING then totals[npc] = nil end
+end
+
+-- A player built into this release (BUILTIN_PLAYERS), as one we'd hold, or nil. Its records count where we hold none
+-- of our own (Listener.lua)
+local function ReadList(text)
+    local list, n = {}, 0
+    for v in text:gmatch("[^,]+") do
+        n = n + 1
+        list[n] = tonumber(v) or v
+    end
+    return list
+end
+
+function CS:BakedRev(origin)
+    local b = self.BUILTIN_PLAYERS and self.BUILTIN_PLAYERS[origin]
+    return b and b[1] or 0
+end
+
+function CS:BakedPlayer(origin)
+    local b = self.BUILTIN_PLAYERS and self.BUILTIN_PLAYERS[origin]
+    return b and { rev = b[1], creatures = ReadList(b[2]), gathered = ReadList(b[3]) } or nil
+end
+
+-- The sums below build into new tables that nothing reads until they are done. pause comes from the warm-up
+-- (CS:WarmUp): it may hold the work to the next frame, and answers true once the work is no longer wanted
+local PAUSE_EVERY = 16 -- records between looks at the clock
+
+-- Each record of every other loot addon player once, through count: the built-in ones, and ours in their place where
+-- we hold one. field is 2 for creatures, 3 for gathered. The lists are taken first, and anything changing them
+-- meanwhile goes through CountFD or FDChanged, so a paused walk gives up. Returns true, or nil when given up
+local function EachPlayer(self, kind, field, count, pause)
+    local head, held, n = self.FD_HEAD[kind], self.data.bridges.fdSaved, 0
+    local lists, overs = {}, {}
+    for origin, b in pairs(self.BUILTIN_PLAYERS or {}) do
+        local at = #lists + 1
+        lists[at], overs[at] = b[field], held[origin] and held[origin][kind]
+    end
+    for _, peer in pairs(held) do lists[#lists + 1] = peer[kind] end
+    for at, list in ipairs(lists) do
+        local over = overs[at]
+        if over and over[1] then
+            -- ours by creature, or by corpse or node kind, then id
+            local by, i = { k = {}, g = {} }, 1
+            while over[i] do
+                if kind == "creatures" then by[over[i]] = true else by[over[i]][over[i + 1]] = true end
+                i = i + head + 2 * over[i + head - 1]
+            end
+            over = by
+        else
+            over = nil
+        end
+        if type(list) == "string" then list = ReadList(list) end
+        local i = 1
+        while list[i] do
+            if not over or not (kind == "creatures" and over[list[i]] or kind == "gathered" and over[list[i]][list[i + 1]]) then
+                count(list, i, 1)
+            end
+            i = i + head + 2 * list[i + head - 1]
+            n = n + 1
+            if pause and n % PAUSE_EVERY == 0 and pause() then return nil end
+        end
+    end
+    return true
+end
+
+local function SumShared(self, pause)
+    local totals, from, pool = {}, {}, {}
+    for _, peer in ipairs(self:Installs()) do
+        AddCounts(totals, from, LootView(peer, pool, "counts") or {}, false)
+        if pause and pause() then return nil end
+    end
+    return totals, from
+end
+
+local function SumFD(self, pause)
+    local totals, from = {}, {}
+    if EachPlayer(self, "creatures", 2, function(list, i, sign) CountCreature(list, i, sign, totals, from) end, pause) then
+        return totals, from
+    end
+end
+
+-- Every Drop Tables install we hold, by creature: the live copy, or the built-in heard one where it has more kills
+local heardDT, heardFrom
+local function DTCopies(self)
+    local live, b = self.data.bridges.dt, self.BUILTIN_DT_HEARD
+    if not b then return live end
+    if heardFrom ~= b then
+        heardDT, heardFrom = {}, b
+        for npc, list in pairs(b) do
+            local copies = {}
+            for i = 1, #list, 2 do
+                local c, r, j = { b = {}, i = {}, kills = 0 }, list[i + 1], 1
+                while r[j] do
+                    local bucket, n = r[j], r[j + 4]
+                    c.b[bucket], c.kills = { r[j + 1], r[j + 2], r[j + 3] }, c.kills + r[j + 1]
+                    c.i[bucket] = {}
+                    for k = j + 5, j + 3 + 2 * n, 2 do c.i[bucket][r[k]] = r[k + 1] end
+                    j = j + 5 + 2 * n
+                end
+                copies[self.BUILTIN_DT_IDS[list[i]]] = c
+            end
+            heardDT[npc] = copies
+        end
+    end
+    local out = {}
+    for npc, origins in pairs(live) do out[npc] = origins end
+    for npc, copies in pairs(heardDT) do
+        local merged = {}
+        for origin, o in pairs(live[npc] or {}) do merged[origin] = o end
+        for origin, c in pairs(copies) do
+            local held, k = merged[origin], 0
+            for _, m in pairs(held and held.b or {}) do k = k + m[1] end
+            if not held or c.kills > k then merged[origin] = c end
+        end
+        out[npc] = merged
+    end
+    return out
+end
+
+-- What each install had of a creature when BUILTIN_DT was built: [install] = kills (all solo) or { [group size] = kills }
+local builtDT = setmetatable({}, { __mode = "k" })
+local function DTBuilt(self, base)
+    if builtDT[base] then return builtDT[base] end
+    local built = {}
+    builtDT[base] = built
+    for i = 5 + 2 * base[4], #base, 2 do
+        local k = base[i + 1]
+        if type(k) == "string" then
+            local t = {}
+            for bucket, n in k:gmatch("(%d+)=(%d+)") do t[tonumber(bucket)] = tonumber(n) end
+            k = t
+        end
+        built[self.BUILTIN_DT_IDS[base[i]]] = k
+    end
+    return built
+end
+
+function CS:BuildTotals()
+    if ownBuiltFor ~= self.ownVersion or not ownTotals then
+        ownBuiltFor = self.ownVersion
+        ownTotals, ownFrom = {}, {}
+        AddCounts(ownTotals, ownFrom, self.data.counts, true)
+    end
+    if Stale(self, totalsFor, "shared") then
+        local function Keep(t, f) sharedTotals, sharedFrom = t, f end
+        if sharedTotals then Refresh(self, "totals shared", "shared", SumShared, Keep) else Keep(SumShared(self)) end
+    end
+    -- other loot addon players are added up once; from then on CountFD keeps them
+    if Stale(self, totalsFor, "fd") then
+        local function Keep(t, f) fdTotals, fdFrom = t, f end
+        if fdTotals then Refresh(self, "totals fd", "fd", SumFD, Keep) else Keep(SumFD(self)) end
+    end
+    if Stale(self, totalsFor, "dt") then
+        dtTotals, dtFrom, dtGrowth, dtCopies = {}, {}, {}, DTCopies(self)
+        for npc, origins in pairs(dtCopies) do
+            local t = { kills = 0, lootable = 0, opened = 0, items = {} }
+            for _, o in pairs(origins) do
+                for bucket, m in pairs(o.b) do
+                    t.kills, t.lootable, t.opened = t.kills + m[1], t.lootable + m[2], t.opened + m[3]
+                    for item, drops in pairs(o.i[bucket] or {}) do
+                        if not SKINS[item] then
+                            t.items[item] = (t.items[item] or 0) + drops
+                            dtFrom[item] = dtFrom[item] or {}
+                            dtFrom[item][npc] = true
+                        end
+                    end
+                end
+            end
+            dtTotals[npc] = t
+        end
+    end
+end
+
+-- What Drop Tables users gained of a creature since the build behind BUILTIN_DT, summed as Drop Tables sums it: an
+-- install weighs 300 kills at most, and of each group size only the kills past what the build holds count
+local function DTGrowth(self, npc, base)
+    if dtGrowth[npc] ~= nil then return dtGrowth[npc] end
+    local g, built = { kills = 0, lootable = 0, opened = 0, items = {} }, DTBuilt(self, base)
+    for origin, o in pairs(dtCopies[npc] or {}) do
+        local all = 0
+        for _, m in pairs(o.b) do all = all + m[1] end
+        local factor, known = all > PLAYER_WEIGHT and PLAYER_WEIGHT / all or 1, built[origin]
+        if type(known) == "number" then known = { [1] = known } end
+        for bucket, m in pairs(o.b) do
+            local old = known and known[bucket] or 0
+            local f = factor * (not known and 1 or m[1] > old and (m[1] - old) / m[1] or 0)
+            if f > 0 then
+                g.kills, g.lootable, g.opened = g.kills + m[1] * f, g.lootable + m[2] * f, g.opened + m[3] * f
+                for item, drops in pairs(o.i[bucket] or {}) do
+                    if not SKINS[item] then g.items[item] = (g.items[item] or 0) + drops * f end
+                end
+            end
+        end
+    end
+    dtGrowth[npc] = g
+    return g
+end
+
+-- Whether BUILTIN_DT lists the item's drops in full, so one missing there means none
+function CS:DTCovered(itemID)
+    if not self.BUILTIN_DT_ITEMS then return false end
+    if not self.dtCovered then
+        self.dtCovered = {}
+        for _, item in ipairs(self.BUILTIN_DT_ITEMS) do self.dtCovered[item] = true end
+    end
+    return self.dtCovered[itemID] == true
+end
+
+-- Drop rates for an item: the built-in counts plus what Drop Tables users gained since (or their live counts where the
+-- built-in rate isn't theirs and they have more kills), this account's own loot, other Craftseeker users' (baked or
+-- live, each install once) and other loot addon users' counts.
+-- { { npc, name, chance %, kills }, ... }, best first; nil when nobody has seen it drop
+function CS:GetDropRates(itemID)
+    self:BuildTotals()
+    local byNpc, out = {}, {}
+    local function Entry(npc, name)
+        local e = byNpc[npc]
+        if not e then
+            e = { npc = npc, name = name or "", drops = 0, kills = 0, sample = 0 }
+            byNpc[npc] = e
+            out[#out + 1] = e
+        end
+        return e
+    end
+    local r = self.BUILTIN_RATES and self.BUILTIN_RATES[itemID]
+    for i = 1, r and #r or 0, 4 do
+        local e = Entry(r[i], r[i + 1])
+        e.drops, e.kills, e.sample, e.baked = r[i + 2] / 10000 * r[i + 3], r[i + 3], r[i + 3], true
+    end
+    for _, from in ipairs({ sharedFrom, fdFrom, dtFrom }) do
+        for npc in pairs(from[itemID] or {}) do Entry(npc, sharedTotals[npc] and sharedTotals[npc].name) end
+    end
+    for npc in pairs(ownFrom[itemID] or {}) do Entry(npc, ownTotals[npc].name) end
+    local covered = self:DTCovered(itemID)
+    for _, e in ipairs(out) do
+        local dt, base = dtTotals[e.npc], covered and self.BUILTIN_DT and self.BUILTIN_DT[e.npc]
+        local baseDrops = 0
+        for i = 5, base and 4 + 2 * base[4] or 0, 2 do
+            if base[i] == itemID then baseDrops = base[i + 1] end
+        end
+        -- Drop Tables' database counts here, a kill without the item too, plus what its users gained since. A built-in
+        -- rate it has no drop for came from elsewhere, and their live counts replace it when they have more kills
+        if base and (baseDrops > 0 or not e.baked) then
+            local grow = DTGrowth(self, e.npc, base)
+            local kills, lootable, opened = base[1] + grow.kills, base[2] + grow.lootable, base[3] + grow.opened
+            if (grow.kills > 0 or not e.baked) and opened > 0 and lootable > 0 then
+                e.drops = (baseDrops + (grow.items[itemID] or 0)) / opened * lootable
+                e.kills, e.sample = kills, kills * opened / lootable
+            end
+        elseif dt and dt.opened > 0 and dt.kills > e.kills then
+            -- sample: the rate rests on the opened corpses, scaled to kills, so it never claims more certainty than it has
+            e.drops, e.kills, e.sample = (dt.items[itemID] or 0) / dt.opened * dt.lootable, dt.kills, dt.kills * dt.opened / dt.lootable
+        end
+        -- every opened corpse counts, also those without the item
+        local s, fd, own = sharedTotals[e.npc], fdTotals[e.npc], ownTotals[e.npc]
+        local drops = (s and s.items[itemID] or 0) + (fd and fd.items[itemID] or 0) + (own and own.items[itemID] or 0)
+        local kills = (s and s.opened or 0) + (fd and fd.opened or 0) + (own and own.opened or 0)
+        e.drops, e.kills, e.sample = e.drops + drops, e.kills + kills, e.sample + kills
+        if own and own.own > 0 then e.own = own.own end
+    end
+    for i = #out, 1, -1 do
+        if out[i].kills <= 0 then table.remove(out, i) end
+    end
+    if #out == 0 then return nil end
+    for _, e in ipairs(out) do
+        e.chance = e.drops / e.kills * 100
+        if e.name == "" then e.name = self:NpcName(e.npc) or self:SeenNpcName(e.npc) or ("NPC " .. e.npc) end
+    end
+    table.sort(out, function(a, b) return a.chance > b.chance end)
+    return out
+end
+
+-- Gathering counts (skinning, mining and herb gathering corpses; nodes and chests) from this account, other
+-- Craftseeker users, Drop Tables users' skinning and other loot addon users, summed per source and indexed by item.
+-- Rebuilt only after new counts; a lookup touches just the sources of the item.
+--   index[itemID] = { [key] = { kind = "k"/"g", id, p, n, k = times, drops } }; ours apart, like the drops
+--   tries[key] = every time a source was gathered or opened, whatever it gave: the index alone would count a player
+--   who found the item once and leave out one who looked a hundred times
+local sharedGather, dtGather, fdGather, ownGather, ownGatherFor
+local sharedTries, dtTries, fdTries, ownTries
+local gatherStamp = 0 -- grows whenever any gathering index is rebuilt or changes
+local disenchantStamp = 0 -- the same for the two that hold disenchants, ours and other Craftseeker users'
+local gatherFor = {} -- [source] = the version its index was built for
+local builtinGather, builtinSkins, liveSkinItems -- built-in index, most skins per creature, live skins over it
+local GATHER_PROF = { "Skinning", "Mining", "Herbalism", "Chest", "Cultivation" }
+
+-- A real profession beats "Chest": older versions saved every herb node as a chest, and one such peer moved the node
+local function Prof(a, b)
+    if a and a ~= "Chest" then return a end
+    return b or a
+end
+
+-- Weapons and armour open a loot window only when disenchanted
+function CS.IsGear(itemID)
+    local classID = select(6, C_Item.GetItemInfoInstant(itemID))
+    return classID == 2 or classID == 4
+end
+
+-- A source's key, and its kind and profession
+local function SourceKey(kind, id, prof)
+    -- earlier versions saved some disenchants as containers opened
+    if kind == "c" and CS.IsGear(id) then kind, prof = "e", "Disenchanting" end
+    -- each profession takes its own loot from a corpse; a node or chest has only one kind, though some are mislabelled
+    return kind == "k" and kind .. id .. ":" .. (prof or "?") or kind .. id, kind, prof
+end
+
+-- weighed: another player's tries of each source; without it the record counts in full
+local function AddGather(index, kind, id, e, tries, weighed)
+    if not e or not e.k or e.k <= 0 then return end
+    local key, prof
+    key, kind, prof = SourceKey(kind, id, e.p)
+    local all = weighed and weighed[key] or 0
+    if tries then tries[key] = (tries[key] or 0) + e.k end
+    for item, drops in pairs(e.i or {}) do
+        local byKey = index[item]
+        if not byKey then
+            byKey = {}
+            index[item] = byKey
+        end
+        local t = byKey[key]
+        if not t then
+            t = { kind = kind, id = id, k = 0, drops = 0 }
+            byKey[key] = t
+        end
+        t.k, t.drops = t.k + Weigh(e.k, all), t.drops + Weigh(drops, all)
+        t.p, t.n = Prof(t.p, prof), t.n or e.n
+    end
+end
+
+-- Another Craftseeker user's gathering. A source's empty tries, and disenchants saved as containers, come apart from
+-- its finds, so the player's tries of each source are added up and weighed together
+local playerTries = {}
+local function AddPlayer(index, tries, gather, misses)
+    gather = gather or {}
+    wipe(playerTries)
+    for kind, book in pairs(gather) do
+        for id, e in pairs(book) do
+            if (e.k or 0) > 0 then
+                local key = SourceKey(kind, id, e.p)
+                playerTries[key] = (playerTries[key] or misses and misses[key] or 0) + e.k
+            end
+        end
+    end
+    for key, n in pairs(playerTries) do tries[key] = (tries[key] or 0) + Weigh(n, n) end
+    for key, n in pairs(misses or {}) do
+        if not playerTries[key] then tries[key] = (tries[key] or 0) + Weigh(n, n) end
+    end
+    for kind, book in pairs(gather) do
+        for id, e in pairs(book) do AddGather(index, kind, id, e, nil, playerTries) end
+    end
+end
+
+-- As CountCreature, for a gathering record
+local function CountGathered(list, i, sign, gather, tries)
+    local kind, id, prof, k = list[i], list[i + 1], list[i + 2], list[i + 4]
+    if k <= 0 then return end
+    local key, weight = SourceKey(kind, id, prof), Weigh(k, k)
+    local all = (tries[key] or 0) + sign * weight
+    tries[key] = all > NOTHING and all or nil
+    for j = i + 6, i + 4 + 2 * list[i + 5], 2 do
+        local item = list[j]
+        local byKey = gather[item]
+        if not byKey then
+            byKey = {}
+            gather[item] = byKey
+        end
+        local t = byKey[key]
+        if not t then
+            t = { kind = kind, id = id, k = 0, drops = 0 }
+            byKey[key] = t
+        end
+        t.k, t.drops, t.p = t.k + sign * weight, t.drops + sign * Weigh(list[j + 1], k), Prof(t.p, prof)
+        if t.drops <= NOTHING then
+            byKey[key] = nil
+            if not next(byKey) then gather[item] = nil end
+        end
+    end
+end
+
+-- Whether there are totals to keep: before the first lookup a caller needn't read a built-in player for CountFD
+function CS:CountsFD()
+    return fdTotals ~= nil or fdGather ~= nil
+end
+
+-- A player's record is about to leave a list (sign -1) or has joined it (1); kind is "creatures" or
+-- "gathered". Adding every player up again took longer with each new one. Before the first lookup there is nothing to
+-- keep, and that lookup adds up every record. fdChanges tells a paused sum its lists changed
+local fdChanges = 0
+function CS:CountFD(kind, list, i, sign)
+    fdChanges = fdChanges + 1
+    if kind == "creatures" then
+        if fdTotals then CountCreature(list, i, sign, fdTotals, fdFrom) end
+    elseif fdGather then
+        CountGathered(list, i, sign, fdGather, fdTries)
+        gatherStamp = gatherStamp + 1
+    end
+end
+
+-- The players changed in a way no record's count shows, such as one with none of its own leaving
+function CS:FDChanged()
+    fdChanges = fdChanges + 1
+end
+
+-- Drop Tables' skinning database and Polestar's nodes and chests, which never change, and the most skins per creature
+local function SumBuiltinGather(self, pause)
+    local index, skins = {}, {}
+    local gathered = self.BUILTIN_GATHER or {}
+    for _, list in pairs(gathered) do
+        for i = 1, #list, 5 do
+            if list[i] == 1 then skins[list[i + 1]] = math.max(skins[list[i + 1]] or 0, list[i + 4]) end
+        end
+    end
+    for item, list in pairs(gathered) do
+        for i = 1, #list, 5 do
+            local kind, id, times = list[i] == 1 and "k" or "g", list[i + 1], list[i + 4]
+            local e = { p = GATHER_PROF[list[i + 2]], k = times, i = { [item] = list[i + 3] / 10000 * times } }
+            AddGather(index, kind, id, e) -- its times already count every try
+        end
+        if pause and pause() then return nil end
+    end
+    return index, skins
+end
+
+local function SumSharedGather(self, pause)
+    local index, tries, pool = {}, {}, {}
+    for _, peer in ipairs(self:Installs()) do
+        local _, gather, misses = LootView(peer, pool, "gather")
+        AddPlayer(index, tries, gather, misses)
+        if pause and pause() then return nil end
+    end
+    return index, tries
+end
+
+local function SumFDGather(self, pause)
+    local index, tries = {}, {}
+    if EachPlayer(self, "gathered", 3, function(list, i, sign) CountGathered(list, i, sign, index, tries) end, pause) then
+        return index, tries
+    end
+end
+
+local function BuildGather(self)
+    if ownGatherFor ~= self.ownVersion or not ownGather then
+        ownGatherFor, ownGather, ownTries = self.ownVersion, {}, {}
+        gatherStamp, disenchantStamp = gatherStamp + 1, disenchantStamp + 1
+        for kind, book in pairs(self.data.gather) do
+            for id, e in pairs(book) do AddGather(ownGather, kind, id, e, ownTries) end
+        end
+    end
+    -- built-in counts never change: indexed once
+    if not builtinGather then builtinGather, builtinSkins = SumBuiltinGather(self) end
+    if Stale(self, gatherFor, "shared") then
+        local function Keep(index, tries)
+            gatherStamp, disenchantStamp = gatherStamp + 1, disenchantStamp + 1
+            sharedGather, sharedTries = index, tries
+        end
+        if sharedGather then
+            Refresh(self, "gather shared", "shared", SumSharedGather, Keep)
+        else
+            Keep(SumSharedGather(self))
+        end
+    end
+    -- Drop Tables users' live skinning replaces a creature's built-in figure once it holds more skins, never adds:
+    -- the database holds the same installs
+    if Stale(self, gatherFor, "dt") then
+        gatherStamp = gatherStamp + 1
+        dtGather, dtTries, liveSkinItems = {}, {}, {}
+        for npc, origins in pairs(self.data.bridges.dtSkins or {}) do
+            local live, items = 0, {}
+            for _, e in pairs(origins) do
+                live = live + e.k
+                for item in pairs(e.i or {}) do items[item] = true end
+            end
+            if live > (builtinSkins[npc] or 0) then
+                liveSkinItems[npc] = items
+                for _, e in pairs(origins) do AddGather(dtGather, "k", npc, e, dtTries) end
+            end
+        end
+    end
+    if Stale(self, gatherFor, "fd") then
+        local function Keep(index, tries)
+            gatherStamp = gatherStamp + 1
+            fdGather, fdTries = index, tries
+        end
+        if fdGather then Refresh(self, "gather fd", "fd", SumFDGather, Keep) else Keep(SumFDGather(self)) end
+    end
+end
+
+-- Where an item is gathered: { { kind, id, p = profession, n = name, k = times, drops, chance %, own }, ... }, best first
+local function GatherRates(self, itemID)
+    BuildGather(self)
+    local merged = {}
+    -- names come in the sender's language: ours wins, then the one most times gathered
+    local nameK = {}
+    for _, index in ipairs({ ownGather, sharedGather, dtGather, fdGather }) do
+        for key, t in pairs(index[itemID] or {}) do
+            local m = merged[key]
+            if not m then
+                m = { kind = t.kind, id = t.id, k = 0, drops = 0, own = 0 }
+                merged[key] = m
+            end
+            m.drops = m.drops + t.drops
+            -- Drop Tables' skins stand in for the built-in ones, so they count only where the built-in ones don't
+            if index == dtGather then m.k = m.k + dtTries[key] end
+            m.p = Prof(m.p, t.p)
+            if t.n and (nameK[key] or 0) < (index == ownGather and math.huge or t.k) then
+                m.n, nameK[key] = t.n, index == ownGather and math.huge or t.k
+            end
+        end
+    end
+    -- live counts replace an item's built-in figure only when they hold that item; otherwise it stays
+    for key, t in pairs(builtinGather[itemID] or {}) do
+        local live = t.kind == "k" and liveSkinItems[t.id]
+        if not (live and live[itemID]) then
+            local m = merged[key]
+            if not m then
+                m = { kind = t.kind, id = t.id, p = t.p, n = t.n, k = 0, drops = 0, own = 0 }
+                merged[key] = m
+            end
+            m.k, m.drops = m.k + t.k, m.drops + t.drops
+            m.p, m.n = Prof(m.p, t.p), m.n or t.n
+        end
+    end
+    local out = {}
+    for key, m in pairs(merged) do
+        m.own = ownTries[key] or 0
+        m.k = m.k + m.own + (sharedTries[key] or 0) + (fdTries[key] or 0)
+        m.chance = math.min(m.drops / m.k, 1) * 100
+        -- a known node's profession beats whatever a recording said
+        if m.kind == "g" then m.p = self:NodeProf(m.id) or m.p end
+        out[#out + 1] = m
+    end
+    if #out == 0 then return nil end
+    table.sort(out, function(a, b) return a.chance > b.chance end)
+    return out
+end
+
+-- Kept per item until a gathering index is rebuilt: a pane redraws on every loot and asks again. The browser fills in
+-- a row's name and places on these entries, which stay right for as long as the counts do.
+local gatherCache, gatherVersion = {}, nil
+function CS:GetGatherRates(itemID)
+    BuildGather(self)
+    if gatherVersion ~= gatherStamp then
+        wipe(gatherCache)
+        gatherVersion = gatherStamp
+    end
+    local hit = gatherCache[itemID]
+    if hit == nil then
+        hit = GatherRates(self, itemID) or false
+        gatherCache[itemID] = hit
+    end
+    return hit or nil
+end
+
+-- After login, out of combat, what the window's first page needs is built WARM_MS of each frame, as the compendium's
+-- index is: in one go it stalled the first opening. A lookup meanwhile builds as before, and the warm-up drops its copy
+local WARM_MS, WARM_TRIES = 3, 3
+local warmUntil, warmed = 0, false
+
+-- Holds the work to the next frame once this one's share is used; true when gone() says it is no longer wanted
+local function Hold(gone)
+    return function()
+        if debugprofilestop() < warmUntil then return false end
+        coroutine.yield()
+        return gone()
+    end
+end
+
+-- A source's sum for built (totalsFor or gatherFor), kept as Stale would keep it; started again when its data changed
+local function Warm(self, built, source, sum, keep)
+    for _ = 1, WARM_TRIES do
+        if built[source] ~= nil then return end
+        local version, changes = self.sourceVersion and self.sourceVersion[source] or 0, fdChanges
+        local function Gone()
+            return built[source] ~= nil or (self.sourceVersion and self.sourceVersion[source] or 0) ~= version
+                or source == "fd" and fdChanges ~= changes
+        end
+        local a, b, same = sum(self, Hold(Gone))
+        if a and not Gone() and (not same or same()) then
+            keep(a, b)
+            built[source] = version
+            builtAt[built] = builtAt[built] or {}
+            builtAt[built][source] = GetTime()
+            return
+        end
+    end
+end
+
+-- Rebuilds of sums already built, one at a time and WARM_MS of each frame, while the old sums answer: in one go,
+-- other players' new counts stalled a frame up to 45 ms. key names the sum; source "fd" also restarts on CountFD
+local refreshing, queue, refresher = {}, {}, nil
+function Refresh(self, key, source, sum, keep)
+    if refreshing[key] then
+        refreshing[key] = "again"
+        return
+    end
+    refreshing[key] = true
+    queue[#queue + 1] = function()
+        for _ = 1, WARM_TRIES do
+            local changes = fdChanges
+            local function Gone() return refreshing[key] == "again" or source == "fd" and fdChanges ~= changes end
+            refreshing[key] = true
+            local a, b, same = sum(self, Hold(Gone))
+            if a and not Gone() and (not same or same()) then
+                keep(a, b)
+                refreshing[key] = nil
+                return
+            end
+        end
+        keep(sum(self)) -- changing all along: in one go, as before
+        refreshing[key] = nil
+    end
+    if refresher then return end
+    local work = coroutine.create(function()
+        while queue[1] do table.remove(queue, 1)() end
+        -- kept drop lists follow countsVersion
+        self.countsVersion = (self.countsVersion or 0) + 1
+        AceEvent:SendMessage("CRAFTSEEKER_COUNTS")
+    end)
+    refresher = C_Timer.NewTicker(0, CS.Profile("Refresh", function()
+        if UnitAffectingCombat("player") then return end
+        warmUntil = debugprofilestop() + WARM_MS
+        local ok, err = coroutine.resume(work)
+        if ok and coroutine.status(work) ~= "dead" then return end
+        refresher:Cancel()
+        refresher = nil
+        if not ok then
+            wipe(refreshing)
+            wipe(queue)
+            geterrorhandler()(err)
+        end
+    end))
+end
+
+function CS:WarmUp()
+    if warmed then return end
+    warmed = true
+    local work = coroutine.create(function()
+        Warm(self, totalsFor, "shared", SumShared, function(t, f) sharedTotals, sharedFrom = t, f end)
+        Warm(self, totalsFor, "fd", SumFD, function(t, f) fdTotals, fdFrom = t, f end)
+        coroutine.yield()
+        self:BuildTotals() -- ours and Drop Tables users': few
+        if not builtinGather then
+            local index, skins = SumBuiltinGather(self, Hold(function() return builtinGather ~= nil end))
+            if index and not builtinGather then builtinGather, builtinSkins = index, skins end
+        end
+        Warm(self, gatherFor, "shared", SumSharedGather, function(index, tries)
+            gatherStamp, disenchantStamp = gatherStamp + 1, disenchantStamp + 1
+            sharedGather, sharedTries = index, tries
+        end)
+        Warm(self, gatherFor, "fd", SumFDGather, function(index, tries)
+            gatherStamp = gatherStamp + 1
+            fdGather, fdTries = index, tries
+        end)
+        coroutine.yield()
+        BuildGather(self)
+        -- each of these in a frame of its own; the finds over several
+        coroutine.yield()
+        self:WarmFinds()
+        coroutine.yield()
+        self:IsSourceNpc(0)
+        coroutine.yield()
+        self:WarmTrainers()
+        coroutine.yield()
+        self:CountRecipes()
+        local reagents = {}
+        for itemID in pairs(self.usedIn) do reagents[#reagents + 1] = itemID end
+        local Next = Hold(function() return false end)
+        for _, itemID in ipairs(reagents) do
+            self:GetUses(itemID)
+            Next()
+        end
+    end)
+    local ticker
+    -- profiled by name, so its slices show in /cs profiler
+    ticker = C_Timer.NewTicker(0, CS.Profile("Warm-up", function()
+        if UnitAffectingCombat("player") then return end
+        warmUntil = debugprofilestop() + WARM_MS
+        local ok, err = coroutine.resume(work)
+        if not ok then
+            ticker:Cancel()
+            geterrorhandler()(err)
+        elseif coroutine.status(work) == "dead" then
+            ticker:Cancel()
+        end
+    end))
+end
+
+-- Our tries that gave nothing counted, to share: [source key] = times. Only of sources someone found something in, or
+-- the built-in data lists: quest objects and the like would only fill everyone's data.
+-- Looks up our few records directly: the gathering indexes take megabytes, and sharing runs with the window closed.
+-- pause, if given, is called between the bigger steps
+function CS:OwnMisses(pause)
+    pause = pause or function() end
+    local out, open, left = {}, { k = {}, g = {}, c = {} }, 0
+    for book, records in pairs(self.data.gather) do
+        for id, e in pairs(records) do
+            if (e.k or 0) > 0 and not next(e.i or {}) then
+                local key, kind, prof = SourceKey(book, id, e.p)
+                if kind == "e" then
+                    out[key] = (out[key] or 0) + e.k
+                else
+                    open[kind][id], left = { key = key, p = prof, k = e.k }, left + 1
+                end
+            end
+        end
+    end
+    local function Found(kind, id, prof)
+        local miss = open[kind][id]
+        if miss and (kind ~= "k" or miss.p == prof) then
+            out[miss.key], open[kind][id], left = miss.k, nil, left - 1
+        end
+    end
+    local function Look(gather)
+        for kind, misses in pairs(open) do
+            for id, e in pairs(gather and gather[kind] or {}) do
+                if misses[id] and next(e.i or {}) then Found(kind, id, e.p) end
+            end
+        end
+    end
+    if left == 0 then return out end
+    pause()
+    -- copies are replaced whole, never changed, so one held is safe to read after a pause
+    local pool = {}
+    for _, peer in ipairs(self:Installs()) do
+        local _, gather = LootView(peer, pool, "gather")
+        Look(gather)
+        pause()
+    end
+    -- ours, then the built-in players' below: a record of ours the same as theirs is not held. Listed first: one may
+    -- arrive or go during a pause, and each list is read in one go, as records arriving reorder it
+    local players = {}
+    for _, peer in pairs(self.data.bridges.fdSaved) do players[#players + 1] = peer end
+    for _, peer in ipairs(players) do
+        local list, i = peer.gathered, 1
+        while list[i] do
+            if list[i + 5] > 0 then Found(list[i], list[i + 1], list[i + 2]) end
+            i = i + 6 + 2 * list[i + 5]
+        end
+        pause()
+    end
+    for npc in pairs(self.data.bridges.dtSkins or {}) do Found("k", npc, "Skinning") end
+    if left == 0 then return out end
+    local known = (self.BUILTIN_PLAYER_SOURCES or {})[2]
+    for kind, misses in pairs(known and open or {}) do
+        for id, miss in pairs(misses) do
+            if known:find("," .. miss.key .. ",", 1, true) then Found(kind, id, miss.p) end
+            pause()
+        end
+    end
+    for _, list in pairs(self.BUILTIN_GATHER or {}) do
+        for i = 1, #list, 5 do Found(list[i] == 1 and "k" or "g", list[i + 1], GATHER_PROF[list[i + 2]]) end
+        pause()
+    end
+    for _, src in pairs(self.BUILTIN_ITEM_SOURCES or {}) do
+        for _, id in ipairs(src[3]) do Found("g", id) end
+        for _, id in ipairs(src[5] or {}) do Found("c", id) end
+        pause()
+    end
+    return out
+end
+
+-- Disenchants counted by us and other Craftseeker users: [itemID] = { k, own, items = { [material] = times } }. The
+-- index above holds an item only under what it gave, so its chances leave out the disenchants that gave something else
+local disenchants, disenchantsFor
+function CS:Disenchants()
+    BuildGather(self)
+    if disenchants and disenchantsFor == disenchantStamp then return disenchants end
+    disenchants, disenchantsFor = {}, disenchantStamp
+    local function Add(gather, misses, own)
+        -- one player's disenchants of an item can come apart; they are weighed together, as above
+        local all = {}
+        local function Take(id, e)
+            if (e.k or 0) <= 0 then return end
+            local t = all[id] or { k = 0, items = {} }
+            all[id], t.k = t, t.k + e.k
+            for material, times in pairs(e.i or {}) do t.items[material] = (t.items[material] or 0) + times end
+        end
+        for _, kind in ipairs({ "e", "c" }) do
+            for id, e in pairs(gather and gather[kind] or {}) do
+                if kind == "e" or self.IsGear(id) then Take(id, e) end
+            end
+        end
+        for key, n in pairs(misses or {}) do
+            local id = key:byte() == 101 and tonumber(key:sub(2)) -- "e<item>"
+            if id then Take(id, { k = n }) end
+        end
+        for id, one in pairs(all) do
+            local t, tries = disenchants[id] or { k = 0, own = 0, items = {} }, own and 0 or one.k
+            disenchants[id], t.k = t, t.k + Weigh(one.k, tries)
+            if own then t.own = t.own + one.k end
+            for material, times in pairs(one.items) do
+                t.items[material] = (t.items[material] or 0) + Weigh(times, tries)
+            end
+        end
+    end
+    Add(self.data.gather, nil, true)
+    local pool = {}
+    for _, peer in ipairs(self:Installs()) do
+        local _, gather, misses = LootView(peer, pool, "gather")
+        Add(gather, misses, false)
+    end
+    return disenchants
+end
+
+local recorded, recordedFor
+local function SumRecorded(self, pause)
+    local out, peers = {}, {}
+    local function Add(npc, id, copper, e)
+        local list = out[id] or {}
+        out[id] = list
+        for i = 1, #list, 5 do
+            if list[i] == npc then return end
+        end
+        local f = e.f == 1 and 1 or e.f == 2 and 2 or 0
+        for _, v in ipairs({ npc, self:NpcName(npc) or e.n or self:GameNpcName(npc) or ("NPC " .. npc), f, e.p and e.p[1] or 0,
+            copper }) do
+            list[#list + 1] = v
+        end
+    end
+    for npc, book in pairs(self.data.trainers or {}) do
+        for id, copper in pairs(book) do Add(npc, id, copper, self.data.npcs[npc] or {}) end
+    end
+    -- taken first: a paused walk never steps through a table changed meanwhile
+    for _, peer in pairs(self:Copies()) do peers[#peers + 1] = peer end
+    for _, peer in ipairs(peers) do
+        for npc, book in pairs(peer.trainers or {}) do
+            local e = self.data.npcs[npc] or self.ReadNpc(peer.npcs and peer.npcs[npc] or self:LeanNpc(npc)) or {}
+            for id, copper in pairs(book) do Add(npc, id, copper, e) end
+        end
+        if pause and pause() then return nil end
+    end
+    return out
+end
+
+local function RecordedKey(self)
+    return (self.ownVersion or 0) .. ":" .. (self.sourceVersion and self.sourceVersion.shared or 0)
+end
+
+local function Recorded(self)
+    local key = RecordedKey(self)
+    if recordedFor ~= key then
+        recordedFor = key
+        local function Keep(t) recorded = t end
+        if recorded then Refresh(self, "trainers", nil, SumRecorded, Keep) else Keep(SumRecorded(self)) end
+    end
+    return recorded
+end
+
+local peerFinds, peerNodes, peerFindsFor
+local function Counted(items)
+    for item in pairs(items or {}) do
+        if CS:IsCountedItem(item) then return true end
+    end
+end
+
+-- each copy's finds stay with it: copies are replaced whole, so a change reads only the copies it brought
+local findsOf, findsVis = setmetatable({}, { __mode = "k" }), nil
+local function FreshFinds(self)
+    -- the counted items follow the recipe index, not what is shown: a looted pattern redid every copy in one frame
+    if findsVis ~= self.indexVersion then findsOf, findsVis = setmetatable({}, { __mode = "k" }), self.indexVersion end
+end
+
+local findsPool = {}
+local function CopyFinds(peer)
+    local f = findsOf[peer]
+    if f then return f end
+    local counts, gather = LootView(peer, findsPool)
+    local npcs, nodes = {}, {}
+    gather = gather or {}
+    for id, c in pairs(counts or {}) do
+        if Counted(c.items) then npcs[#npcs + 1] = id end
+    end
+    for id, e in pairs(gather.k or {}) do
+        if Counted(e.i) then npcs[#npcs + 1] = id end
+    end
+    for id, e in pairs(gather.g or {}) do
+        if Counted(e.i) then nodes[#nodes + 1] = id end
+    end
+    f = { npcs = npcs, nodes = nodes }
+    findsOf[peer] = f
+    return f
+end
+
+-- The warm-up reads them a copy at a time (spread); a lookup meanwhile reads them all, as before
+local function ReadPeerFinds(self, spread)
+    local function Version() return self.sourceVersion and self.sourceVersion.shared or 0 end
+    local version = Version()
+    if peerFinds and peerFindsFor == version then return end
+    FreshFinds(self)
+    local vis, npcs, nodes = findsVis, {}, {}
+    local Next = spread and Hold(function()
+        return Version() ~= version or findsVis ~= vis or peerFinds ~= nil and peerFindsFor == version
+    end)
+    for _, peer in ipairs(self:Installs()) do
+        local f = CopyFinds(peer)
+        for _, id in ipairs(f.npcs) do npcs[id] = true end
+        for _, id in ipairs(f.nodes) do nodes[id] = true end
+        if Next and Next() then return end
+    end
+    peerFinds, peerNodes, peerFindsFor = npcs, nodes, version
+end
+
+-- In the warm-up's coroutine only
+function CS:WarmFinds()
+    ReadPeerFinds(self, true)
+    self:GetModule("Listener").ReadFinds(Hold(function() return false end))
+end
+
+-- work(pause) run WARM_MS of each frame, profiled as label: pause() between its steps holds it to the next frame
+function CS:InFrames(label, work)
+    local co = coroutine.create(function() work(Hold(function() return false end)) end)
+    local ticker
+    ticker = C_Timer.NewTicker(0, CS.Profile(label, function()
+        warmUntil = debugprofilestop() + WARM_MS
+        local ok, err = coroutine.resume(co)
+        if ok and coroutine.status(co) ~= "dead" then return end
+        ticker:Cancel()
+        if not ok then geterrorhandler()(err) end
+    end))
+end
+
+-- In the warm-up's coroutine only: the first trainer list, a copy at a time. Later ones rebuild through Refresh
+function CS:WarmTrainers()
+    for _ = 1, WARM_TRIES do
+        if recorded then return end
+        local key = RecordedKey(self)
+        local t = SumRecorded(self, Hold(function() return recorded ~= nil or RecordedKey(self) ~= key end))
+        if t and not recorded and RecordedKey(self) == key then
+            recorded, recordedFor = t, key
+            return
+        end
+    end
+end
+
+function CS:HasFinds(npc)
+    ReadPeerFinds(self)
+    local own, b = self.data.gather.k[npc], self.data.bridges
+    return peerFinds[npc] or own and Counted(own.i) or b.dt[npc] ~= nil or b.dtSkins[npc] ~= nil
+        or self:GetModule("Listener").HasFinds(npc)
+end
+
+-- The same for a node or chest, the built-in data's too
+local builtinNodes
+function CS:NodeHasFinds(id)
+    if not builtinNodes then
+        builtinNodes = {}
+        for _, list in pairs(self.BUILTIN_GATHER or {}) do
+            for i = 1, #list, 5 do
+                if list[i] == 2 then builtinNodes[list[i + 1]] = true end
+            end
+        end
+        for _, src in pairs(self.BUILTIN_ITEM_SOURCES or {}) do
+            for _, object in ipairs(src[3]) do builtinNodes[object] = true end
+        end
+        for _, b in pairs(self:BakedInstalls()) do
+            for object in pairs(b.gather.g) do builtinNodes[object] = true end
+        end
+        for object in ((self.BUILTIN_PLAYER_SOURCES or {})[2] or ""):gmatch(",g(%d+)") do builtinNodes[tonumber(object)] = true end
+    end
+    ReadPeerFinds(self)
+    local own = self.data.gather.g[id]
+    return builtinNodes[id] or peerNodes[id] or own and Counted(own.i) or self:GetModule("Listener").HasFinds("g" .. id)
+end
+
+-- Creatures whose corpses count even when they held nothing counted: a rate needs every try. Without one that gave
+-- something, such corpses say nothing, and there are very many
+
+-- for the later Recipes files
+private.Recorded = Recorded

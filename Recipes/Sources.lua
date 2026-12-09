@@ -1,0 +1,664 @@
+-- Craftseeker recipes: where to get things: places, trainers, creatures seen, vendors and prices
+local _, CS = ...
+local private = CS.private
+local Recorded = private.Recorded
+
+local FACTION_CODE = { Alliance = 1, Horde = 2 }
+
+function CS.PlayerFaction()
+    return FACTION_CODE[UnitFactionGroup("player")] or 0
+end
+
+-- True when the entry (faction code 0 = both or unknown) is open to this character
+local function ForMe(faction, mine)
+    return faction == 0 or faction == mine
+end
+CS.ForMe = ForMe
+
+local function MapName(uiMap)
+    local info = uiMap and uiMap > 0 and C_Map.GetMapInfo(uiMap)
+    return info and info.name or nil
+end
+
+-- Whether a trainer or vendor serves this character: the faction players saw when speaking to it, else the listed one,
+-- else QuestieDB's. Listed 0 often means unknown: trainers outside the built-in lists never had theirs recorded
+local function ServesMe(npc, listed, mine)
+    local side = CS:SeenNpc(npc).faction or listed ~= 0 and listed or CS:QuestieNpcSide(npc)
+    return not side or side == 3 or side == mine
+end
+
+-- Trainers or vendors players saw, this character's faction only: { npc, name, zone, copper[, stack] }
+local function SeenNpcs(list, width)
+    if not list then return nil end
+    local mine, out = CS.PlayerFaction(), {}
+    for i = 1, #list, width do
+        if ServesMe(list[i], list[i + 2], mine) then
+            -- the client's own language first: some baked names came from other-language recordings
+            out[#out + 1] = { npc = list[i], name = CS:NpcName(list[i]) or list[i + 1], zone = MapName(list[i + 3]),
+                copper = list[i + 4], stack = width == 6 and list[i + 5] or nil, pin = CS:GetPin(list[i]) }
+        end
+    end
+    return #out > 0 and out or nil
+end
+
+-- Where an NPC stands, for a map pin: { uiMap, x, y } with x and y from 0 to 1, or nil
+function CS:GetPin(npcID)
+    local p = npcID and self.BUILTIN_PINS and self.BUILTIN_PINS[npcID]
+    if p then return { p[1], p[2] / 1000, p[3] / 1000 } end
+end
+
+-- How zones are compared: sources differ in capitals and in a leading "The" ("Deadmines", "The Deadmines"), which no
+-- two places differ in
+function CS.ZoneKey(zone)
+    return (zone:lower():gsub("^the ", ""))
+end
+
+-- Azeroth and its continents, which the built-in data names where it knows no better
+local WIDE, wide = { [947] = true, [1414] = true, [1415] = true }, nil
+local function IsWide(zone)
+    if not wide then
+        wide = {}
+        for uiMap in pairs(WIDE) do wide[MapName(uiMap) or 0] = true end
+    end
+    return wide[zone]
+end
+
+-- Zone lists as one, each place once as first spelled, and a continent only when that is all there is. "?" is what
+-- earlier versions saved while the game had no zone
+function CS.JoinZones(...)
+    local out, has, zoned = {}, { ["?"] = true, [""] = true }, false
+    for i = 1, select("#", ...) do
+        for _, zone in ipairs((select(i, ...)) or {}) do
+            local key = CS.ZoneKey(zone)
+            if not has[key] then
+                out[#out + 1], has[key] = zone, true
+                zoned = zoned or not IsWide(zone)
+            end
+        end
+    end
+    for i = zoned and #out or 0, 1, -1 do
+        if IsWide(out[i]) then table.remove(out, i) end
+    end
+    return out
+end
+
+-- Where a creature is, from the built-in data: zone names, or an instance name; a continent only when neither it nor
+-- QuestieDB knows the zone
+function CS:GetPlaces(npcID)
+    local p = self.BUILTIN_PLACES and self.BUILTIN_PLACES[npcID]
+    if type(p) == "string" then return { p } end
+    local out, continent = {}, nil
+    for _, uiMap in ipairs(p or {}) do
+        if WIDE[uiMap] then continent = MapName(uiMap) else out[#out + 1] = MapName(uiMap) end
+    end
+    return #out == 0 and continent and (self:NpcZones(npcID) or { continent }) or out
+end
+
+-- Quests that teach a recipe, this character's faction only: { quest, name, giver, zone, level }
+function CS:GetRecipeQuests(recipeID)
+    local q = self.BUILTIN_QUESTS and self.BUILTIN_QUESTS[recipeID]
+    if not q then return nil end
+    local mine, out = self.PlayerFaction(), {}
+    for i = 1, #q, 7 do
+        if ForMe(q[i + 4], mine) then
+            out[#out + 1] = { quest = q[i], name = q[i + 1] ~= "" and q[i + 1] or ("Quest " .. q[i]),
+                giver = q[i + 2] ~= "" and q[i + 2] or nil, zone = MapName(q[i + 3]), level = q[i + 5] > 0 and q[i + 5] or nil,
+                pin = self:GetPin(q[i + 6]) }
+        end
+    end
+    return #out > 0 and out or nil
+end
+
+-- Trainers players spoke to, ours and other Craftseeker users': [recipeID] = { npc, name, faction, uiMap, copper, ... },
+-- rebuilt when either changes
+function CS:GetTrainers(recipeID)
+    local built, seen = self.BUILTIN_TRAINERS and self.BUILTIN_TRAINERS[recipeID], Recorded(self)[recipeID]
+    if not seen then return SeenNpcs(built, 5) end
+    -- the built-in list first; players' records add the trainers it lacks
+    local flat, has = {}, {}
+    for i = 1, #(built or {}), 5 do
+        has[built[i]] = true
+        for k = 0, 4 do flat[#flat + 1] = built[i + k] end
+    end
+    for i = 1, #seen, 5 do
+        if not has[seen[i]] then
+            for k = 0, 4 do flat[#flat + 1] = seen[i + k] end
+        end
+    end
+    return SeenNpcs(flat, 5)
+end
+
+-- For a trainer recipe no one saw taught that the profession's regular trainers teach (BUILTIN_TRAINED_BY 1): those
+-- trainers seen teaching recipes of its skill or higher. Specializations and special trainers get none.
+-- Built once: [profession] = { [npc] = { highest skill taught, row offset in a recipe's list, that list } }
+local teachers
+function CS:LikelyTrainers(recipeID)
+    local rec, row = self.recipes[recipeID], self:LearnRow(recipeID)
+    if not (rec and rec.p and row and self.BUILTIN_TRAINED_BY and self.BUILTIN_TRAINED_BY[recipeID] == 1) then return nil end
+    if not teachers then
+        teachers = {}
+        for id, list in pairs(self.BUILTIN_TRAINERS or {}) do
+            local r, lr = self.recipes[id], self:LearnRow(id)
+            if r and r.p and lr then
+                local byNpc = teachers[r.p] or {}
+                teachers[r.p] = byNpc
+                for i = 1, #list, 5 do
+                    local t = byNpc[list[i]]
+                    if not t or lr[1] > t[1] then byNpc[list[i]] = { lr[1], i, list } end
+                end
+            end
+        end
+    end
+    -- ranks teach in bands (apprentice to 75, journeyman 150, expert 225, artisan 300): one seen teaching anything
+    -- in the recipe's band teaches the whole band
+    local s = row[1]
+    local floor = s <= 75 and 0 or s <= 150 and 76 or s <= 225 and 151 or 226
+    local flat = {}
+    for _, t in pairs(teachers[rec.p] or {}) do
+        if t[1] >= floor then
+            local l, i = t[3], t[2]
+            -- the price differs per recipe, so none is shown
+            for k = 0, 3 do flat[#flat + 1] = l[i + k] end
+            flat[#flat + 1] = 0
+        end
+    end
+    return SeenNpcs(flat, 5)
+end
+
+-- A creature this account or another player found something counted on, by loot or by gathering its corpse. Other
+-- Craftseeker players' are listed once per change, as every creature under the mouse and every empty record asks
+function CS:CountsEmpty(npc)
+    return self:IsRelevantNpc(npc) or self:HasFinds(npc)
+end
+
+-- Creatures whose blanks we fill: any a rate row can show, and built-in vendors and trainers
+function CS:IsSourceNpc(npc)
+    if not self.sourceNpcs then
+        local set = {}
+        for _, list in pairs(self.BUILTIN_VENDORS or {}) do
+            for i = 1, #list, 6 do set[list[i]] = true end
+        end
+        for _, list in pairs(self.BUILTIN_TRAINERS or {}) do
+            for i = 1, #list, 5 do set[list[i]] = true end
+        end
+        for _, list in pairs(self.BUILTIN_GATHER or {}) do
+            for i = 1, #list, 5 do
+                if list[i] == 1 then set[list[i + 1]] = true end
+            end
+        end
+        for _, b in pairs(self:BakedInstalls()) do
+            for id in pairs(b.gather.k) do set[id] = true end
+        end
+        for id in ((self.BUILTIN_PLAYER_SOURCES or {})[2] or ""):gmatch(",k(%d+)") do set[tonumber(id)] = true end
+        self.sourceNpcs = set
+    end
+    return self.sourceNpcs[npc] or self:IsRelevantNpc(npc) or self.data.npcs[npc] ~= nil or self:HasFinds(npc)
+end
+
+local SEEN_RANK = { "Elite", "Rare Elite", "Boss", "Rare" }
+
+-- Keeps the lowest number players gave and the lowest a different player gave, so one player alone can't set that one
+local function Note(t, n, who)
+    if who == t.who then
+        t.first = math.min(t.first, n)
+    elseif not t.first or n < t.first then
+        t.first, t.who, t.second = n, who, t.first
+    elseif not t.second or n < t.second then
+        t.second = n
+    end
+end
+
+-- What we and other Craftseeker users saw of a creature: name, "lo-hi" level, zones (most seen first), pin, and the
+-- lowest (sureLo) and highest (sureHi) level that we or two players saw.
+-- Kept until players' data changes or we learn the creature again: a table can ask for hundreds of creatures per redraw.
+-- An arrival forgets only the creatures whose texts it changed, by what was last read of each install
+local seenCache, seenVersion = {}, nil
+local seenNpcsOf, seenWho, seenLean = {}, {}, nil
+
+-- nil forgets every creature
+function CS:ForgetSeenNpc(npc)
+    if npc then seenCache[npc] = nil else wipe(seenCache) end
+end
+
+local NONE = {}
+local function Forget(old, new, all)
+    if not next(seenCache) then return end
+    old, new = old or NONE, new or NONE
+    for npc, text in pairs(old) do
+        if all or new[npc] ~= text then seenCache[npc] = nil end
+    end
+    for npc, text in pairs(new) do
+        if all or old[npc] ~= text then seenCache[npc] = nil end
+    end
+end
+
+-- Stored copies are replaced whole, never changed in place, so a new npcs table is the only sign of a change
+local function SeenChanged(self)
+    local peers = self.data.peers
+    for install in pairs(seenWho) do
+        if not peers[install] then
+            Forget(seenNpcsOf[install], nil)
+            seenNpcsOf[install], seenWho[install] = nil, nil
+        end
+    end
+    for install, peer in pairs(peers) do
+        local who = peer.from or install
+        if seenNpcsOf[install] ~= peer.npcs or seenWho[install] ~= who then
+            -- another sender changes which looks count as a second player's
+            Forget(seenNpcsOf[install], peer.npcs, seenWho[install] ~= nil and seenWho[install] ~= who)
+            seenNpcsOf[install], seenWho[install] = peer.npcs, who
+        end
+    end
+    local lean = self:GetModule("Share").LeanNpcs()
+    if lean ~= seenLean then
+        Forget(seenLean, lean)
+        seenLean = lean
+    end
+end
+
+function CS:SeenNpc(npc)
+    local version = self.sourceVersion and self.sourceVersion.shared or 0
+    if seenVersion ~= version then
+        SeenChanged(self)
+        seenVersion = version
+    end
+    local hit = seenCache[npc]
+    if hit then return hit end
+    local own = self.data.npcs[npc]
+    local name, lo, hi, pin, times = own and own.n, own and own.lo, own and own.hi, own and own.p, {}
+    local rank, faction = own and own.r, own and own.f
+    local sureLo, sureHi, lows, highs = lo, hi, {}, {}
+    for zone, n in pairs(own and own.z or {}) do times[zone] = n end
+    local function Add(text, who)
+        local e = self.ReadNpc(text, true)
+        if e then
+            -- the read's tables are refilled by the next one: the pin is copied
+            if not pin and e.p then pin = { e.p[1], e.p[2], e.p[3] } end
+            name, rank, faction = name or e.n, rank or e.r, faction or e.f
+            if e.lo then Note(lows, e.lo, who) end
+            if e.hi then Note(highs, -e.hi, who) end
+            if e.lo and (not lo or e.lo < lo) then lo = e.lo end
+            if e.hi and (not hi or e.hi > hi) then hi = e.hi end
+            for zone, n in pairs(e.z or {}) do times[zone] = (times[zone] or 0) + n end
+        end
+    end
+    -- by sender like SharedProof, so one player's several installs count once
+    for install, peer in pairs(self.data.peers) do
+        local text = peer.npcs and peer.npcs[npc]
+        if text then Add(text, peer.from or install) end
+    end
+    for who, text in (self:GetModule("Share").LeanNpcs()[npc] or ""):gmatch("([^\n]*)\t([^\n]*)") do Add(text, who) end
+    if lows.second then sureLo = math.min(sureLo or lows.second, lows.second) end
+    if highs.second then sureHi = math.max(sureHi or -highs.second, -highs.second) end
+    local zones = {}
+    for zone in pairs(times) do zones[#zones + 1] = zone end
+    table.sort(zones, function(a, b) return times[a] > times[b] end)
+    local level = lo and (hi and hi > lo and (lo .. "-" .. hi) or tostring(lo)) or nil
+    hit = { name = name, level = level, zones = zones, pin = pin and { pin[1], pin[2] / 1000, pin[3] / 1000 },
+        rank = SEEN_RANK[rank or 0], faction = faction, sureLo = sureLo, sureHi = sureHi }
+    seenCache[npc] = hit
+    return hit
+end
+
+-- Players' name for a creature, else the game's
+function CS:SeenNpcName(npc)
+    return npc and (self:SeenNpc(npc).name or self:GameNpcName(npc)) or nil
+end
+
+-- Quests that players saw offering an item as a reward, for this character's faction (the opposite faction's too with
+-- "Show opposite faction" on): { { name, giver, zone, pin, opposite }, ... }
+function CS:SeenQuests(itemID)
+    local mine = self.PlayerFaction() == 2 and 2 or 1
+    local both = self.data.settings.opposite
+    local out, seen = {}, {}
+    local function Take(id, q, own)
+        local ours = q.s == mine or q.s == 3
+        if not q.i[itemID] or not (ours or both) then return end
+        local had = seen[id]
+        if had then
+            -- a copy whose name was dropped gives way to one with a name
+            if had.unnamed and q.n and q.n ~= "" then had.name, had.unnamed = q.n, nil end
+            return
+        end
+        local who = q.g and self:SeenNpc(q.g)
+        local zones = q.g and self:GetPlaces(q.g) or {}
+        -- ours, then the built-in name: others' saved by older versions may be in another language
+        local built = self.BUILTIN_REWARDS and self.BUILTIN_REWARDS[id]
+        local name = own and q.n ~= "" and q.n or built and built[1] ~= "" and built[1] or q.n ~= "" and q.n
+        local e = { quest = id, name = name or ("Quest " .. id), unnamed = not name,
+            giver = q.g and (self:NpcName(q.g) or who.name), zone = zones[1] or (who and who.zones[1]),
+            pin = q.g and (self:GetPin(q.g) or who.pin), opposite = not ours }
+        seen[id] = e
+        out[#out + 1] = e
+    end
+    for id, q in pairs(self.data.quests) do Take(id, q, true) end
+    for _, peer in pairs(self:Copies()) do
+        for id, q in pairs(peer.quests or {}) do Take(id, q) end
+    end
+    return out
+end
+
+-- Where we or another Craftseeker user stood looting an object
+function CS:SeenObjectPin(objectID)
+    local p = self.data.objectPins[objectID]
+    if not p then
+        for _, peer in pairs(self:Copies()) do
+            p = peer.objectPins and peer.objectPins[objectID]
+            if p then break end
+        end
+    end
+    return p and { p[1], p[2] / 1000, p[3] / 1000 } or nil
+end
+
+-- Zones an object was looted in, by us and other Craftseeker users, most loots first
+function CS:SeenObjectZones(objectID)
+    local times = {}
+    for zone, n in pairs(self.data.objects[objectID] or {}) do times[zone] = n end
+    for _, peer in pairs(self:Copies()) do
+        for zone, n in pairs(peer.objects and peer.objects[objectID] or {}) do times[zone] = (times[zone] or 0) + n end
+    end
+    local out = {}
+    for zone in pairs(times) do out[#out + 1] = zone end
+    table.sort(out, function(a, b) return times[a] > times[b] end)
+    return out
+end
+
+-- Zones an item is fished in: built-in ones (no count) and catches by us and other Craftseeker users;
+-- { zone, n = catches, own }, most catches first
+function CS:FishZones(itemID)
+    local own = self.data.sources[itemID] and self.data.sources[itemID].fish or {}
+    local times = {}
+    for _, uiMap in ipairs(self.BUILTIN_FISH and self.BUILTIN_FISH[itemID] or {}) do
+        local zone = MapName(uiMap)
+        if zone then times[zone] = 0 end
+    end
+    for zone, n in pairs(own) do
+        if zone ~= "?" then times[zone] = (times[zone] or 0) + n end
+    end
+    for _, peer in pairs(self:Copies()) do
+        for zone, n in pairs(peer.fish and peer.fish[itemID] or {}) do times[zone] = (times[zone] or 0) + n end
+    end
+    local out = {}
+    for zone, n in pairs(times) do out[#out + 1] = { zone = zone, n = n, own = own[zone] or 0 } end
+    table.sort(out, function(a, b)
+        if a.n ~= b.n then return a.n > b.n end
+        return a.zone < b.zone
+    end)
+    return out
+end
+
+-- This character's rank in Bartering, the Legacy perk that cuts vendor prices (node as in the client's TraitNode).
+-- No tree yet is rank 0, as in Blizzard's PlayerSpellsMicroButtonMixin:GetTalentUnlockLevel
+local BARTERING_NODE = 110286
+function CS.Bartering()
+    local config = C_Traits.GetConfigIDByTreeID(Constants.LegacyConsts.LEGACY_TREE_PROFESSIONS_ID)
+    local node = config and C_Traits.GetNodeInfo(config, BARTERING_NODE)
+    return node and node.activeRank or 0
+end
+
+-- Standings that pay the same, by their lowest: full price up to Friendly (5), 10% off at Honored and Revered (6).
+-- Measured on Forever's vendors and trainers up to build 71139; nobody had recorded a price at Exalted (8)
+local function PriceTier(standing)
+    return standing < 6 and 5 or standing < 8 and 6 or 8
+end
+CS.PriceTier = PriceTier
+
+-- An empty price list by NPC, and the function that adds to it: the first price of each kind stays
+local function PriceBook()
+    local out = {}
+    return out, function(npc, copper, stack, tier, bartering)
+        if not copper or copper <= 0 then return end
+        local list = out[npc] or {}
+        out[npc] = list
+        for _, p in ipairs(list) do
+            if p.tier == tier and p.bartering == bartering then return end
+        end
+        list[#list + 1] = { copper = copper, stack = stack, tier = tier, bartering = bartering }
+    end
+end
+
+-- One item's price texts as read, by the copy's prices table: stored copies are replaced whole, never changed, and an
+-- item page asks for each four times a draw. Read-only: they are handed out as they are
+local pricesItem, pricesRead = nil, setmetatable({}, { __mode = "k" })
+local function CopyPrices(self, peer, itemID)
+    local texts = peer.prices
+    local text = texts and texts[itemID]
+    if not text then return nil end
+    if pricesItem ~= itemID then
+        pricesItem = itemID
+        wipe(pricesRead)
+    end
+    local hit = pricesRead[texts]
+    if not hit then
+        hit = self.ReadPrices(text)
+        pricesRead[texts] = hit
+    end
+    return hit
+end
+
+-- Every price seen for an item: [npc] = { { copper, stack, tier, bartering }, ... }, built-in ones over ours over
+-- other users'. One saved before standings were kept has no tier, and counts only where no other price is known
+function CS:VendorPrices(itemID)
+    local out, Add = PriceBook()
+    local stacks, old = {}, {}
+    local function AddSeen(prices)
+        for npc, p in pairs(prices or {}) do
+            if not p.s then old[#old + 1] = { npc, p } end
+            for standing = 1, p.s and 8 or 0 do
+                for rank = 0, 2 do Add(npc, p.s[standing * 10 + rank], p[2], PriceTier(standing), rank) end
+            end
+        end
+    end
+    local vendors = self.BUILTIN_VENDORS and self.BUILTIN_VENDORS[itemID] or {}
+    for i = 1, #vendors, 6 do
+        stacks[vendors[i]] = vendors[i + 5]
+        Add(vendors[i], vendors[i + 4], vendors[i + 5], 5, 0)
+    end
+    local honored = self.BUILTIN_HONORED and self.BUILTIN_HONORED[itemID] or {}
+    for i = 1, #honored, 2 do Add(honored[i], honored[i + 1], stacks[honored[i]] or 1, 6, 0) end
+    AddSeen(self.data.prices[itemID])
+    for _, peer in pairs(self:Copies()) do
+        AddSeen(CopyPrices(self, peer, itemID))
+    end
+    for _, e in ipairs(old) do
+        if not out[e[1]] then Add(e[1], e[2][1], e[2][2]) end
+    end
+    return out
+end
+
+-- The same for what trainers ask to teach a recipe; Bartering doesn't cut training (measured up to build 71139)
+function CS:TrainerPrices(recipeID)
+    local out, Add = PriceBook()
+    local built = self.BUILTIN_TRAINERS and self.BUILTIN_TRAINERS[recipeID] or {}
+    for i = 1, #built, 5 do Add(built[i], built[i + 4], 1, 5, 0) end
+    local honored = self.BUILTIN_TRAINERS_HONORED and self.BUILTIN_TRAINERS_HONORED[recipeID] or {}
+    for i = 1, #honored, 2 do Add(honored[i], honored[i + 1], 1, 6, 0) end
+    local sources = { self.data }
+    for _, peer in pairs(self:Copies()) do sources[#sources + 1] = peer end
+    for _, src in ipairs(sources) do
+        for npc, book in pairs(src.trainerPrices or {}) do
+            local p = book[recipeID]
+            for standing = 1, p and 8 or 0 do Add(npc, p[standing], 1, PriceTier(standing), 0) end
+        end
+    end
+    for _, src in ipairs(sources) do
+        for npc, book in pairs(src.trainers or {}) do
+            if not out[npc] then Add(npc, book[recipeID], 1) end
+        end
+    end
+    return out
+end
+
+-- The price of a vendor's or trainer's this character pays, when someone saw it, else the one with the least discount
+function CS:PickPrice(list, npc)
+    if not list or #list < 2 then return list and list[1] end
+    local rep = self:NpcReputation(npc)
+    local tier, rank = rep and PriceTier(rep.reaction) or 5, self.Bartering()
+    local best, bestScore
+    for _, p in ipairs(list) do
+        local score = p.tier == tier and (p.bartering == rank and 3 or p.bartering == 0 and 2)
+            or p.tier == 5 and p.bartering == 0 and 1 or 0
+        if not best or score > bestScore or score == bestScore and p.copper > best.copper then
+            best, bestScore = p, score
+        end
+    end
+    return best
+end
+
+-- What a price takes, "Honored with Undercity and Bartering rank 2", or nil when everyone pays it
+function CS:PriceNeeds(p, npc)
+    local needs = {}
+    if p.tier and p.tier > 5 then
+        local rep = self:NpcReputation(npc)
+        needs[1] = _G["FACTION_STANDING_LABEL" .. p.tier] .. " with " .. (rep and rep.name or "this vendor's faction")
+    end
+    if p.bartering and p.bartering > 0 then needs[#needs + 1] = "Bartering rank " .. p.bartering end
+    return needs[1] and table.concat(needs, " and ") or nil
+end
+
+-- The same in a word for a table cell, from a tier or a saved standing * 10 + Bartering rank
+function CS.PriceLabel(tier, bartering)
+    return tier and tier > 5 and _G["FACTION_STANDING_LABEL" .. tier] or bartering and bartering > 0 and "Bartering" or nil
+end
+
+function CS.PriceLabelAt(at)
+    return at and CS.PriceLabel(PriceTier(math.floor(at / 10)), at % 10)
+end
+
+-- Whether this character can buy from a vendor in the price records. Ours hold every character's visits, others' both
+-- factions'. The faction players saw decides (the built-in one is wrong for some); unseen, only a visit of ours counts
+function CS:CanBuyFrom(npc, visited)
+    local faction = self:SeenNpc(npc).faction
+    if not faction then return visited == true end
+    return faction == 3 or faction == (self.PlayerFaction() == 2 and 2 or 1)
+end
+
+-- The cheapest vendor this character can buy an item from, by price per item: name, copper per item, zone and what
+-- that price takes
+function CS:CheapestVendor(itemID)
+    local best
+    local prices, costs = self:VendorPrices(itemID), self:VendorCosts(itemID)
+    local function Take(npc, name, zone)
+        local p = not costs[npc] and self:PickPrice(prices[npc], npc)
+        local unit = p and p.copper / p.stack
+        if unit and (not best or unit < best[2]) then best = { name, unit, zone, p, npc } end
+    end
+    for _, v in ipairs(self:GetVendors(itemID) or {}) do Take(v.npc, v.name, v.zone) end
+    for npc, p in pairs(self.data.prices[itemID] or {}) do
+        if self:CanBuyFrom(npc, true) then
+            Take(npc, p[3] or self:NpcName(npc) or self:GameNpcName(npc) or ("NPC " .. npc), self:GetPlaces(npc)[1])
+        end
+    end
+    if best then return best[1], best[2], best[3], self:PriceNeeds(best[4], best[5]) end
+end
+
+-- Vendor prices players saw for an item: [npc] = { copper per stack, stack, name? }, ours over other users', and ours
+function CS:SeenPrices(itemID)
+    local own = self.data.prices[itemID] or {}
+    local out = {}
+    for npc, p in pairs(own) do out[npc] = p end
+    for _, peer in pairs(self:Copies()) do
+        for npc, p in pairs(CopyPrices(self, peer, itemID) or NONE) do out[npc] = out[npc] or p end
+    end
+    return out, own
+end
+
+-- The vendors the built-in data, we or another player saw with an item's stock limited, [npc] = true
+function CS:VendorsLimited(itemID)
+    local out = {}
+    for _, id in ipairs(self.BUILTIN_LIMITED and self.BUILTIN_LIMITED[itemID] or NONE) do out[id] = true end
+    local function AddSeen(prices)
+        for npc, p in pairs(prices or NONE) do
+            if p.l then out[npc] = true end
+        end
+    end
+    AddSeen(self.data.prices[itemID])
+    for _, peer in pairs(self:Copies()) do AddSeen(CopyPrices(self, peer, itemID)) end
+    return out
+end
+
+function CS:VendorLimited(itemID, npc)
+    return self:VendorsLimited(itemID)[npc] == true
+end
+
+-- What vendors ask for an item besides money, [npc] = { kind, id, count, ..., stack = }, ours over others' over the
+-- built-in ones; and ours
+function CS:VendorCosts(itemID)
+    local own, out = self.data.costs[itemID] or {}, {}
+    for npc, c in pairs(own) do out[npc] = c end
+    for _, peer in pairs(self:Copies()) do
+        for npc, c in pairs(peer.costs and peer.costs[itemID] or {}) do out[npc] = out[npc] or c end
+    end
+    -- built in as npc, stack, parts, then the parts' kind, id, count
+    local built, i = self.BUILTIN_COSTS and self.BUILTIN_COSTS[itemID], 1
+    while built and built[i] do
+        local npc, n = built[i], built[i + 2]
+        if not out[npc] then
+            local c = { stack = built[i + 1] }
+            for j = i + 3, i + 2 + n * 3 do c[#c + 1] = built[j] end
+            out[npc] = c
+        end
+        i = i + 3 + n * 3
+    end
+    return out, own
+end
+
+function CS:GetVendors(itemID)
+    return SeenNpcs(self.BUILTIN_VENDORS and self.BUILTIN_VENDORS[itemID], 6)
+end
+
+-- Vendors whose wares were recorded (reagents and recipe items), built in or ours; rebuilt when ours change
+local stores, storesFor
+local function Stores(self)
+    if stores and storesFor == self.ownVersion then return stores end
+    stores, storesFor = {}, self.ownVersion
+    for _, list in pairs(self.BUILTIN_VENDORS or {}) do
+        for i = 1, #list, 6 do stores[list[i]] = true end
+    end
+    for _, kind in ipairs({ "prices", "costs" }) do
+        for _, book in pairs(self.data[kind]) do
+            for npc in pairs(book) do stores[npc] = true end
+        end
+    end
+    return stores
+end
+
+-- True when a vendor's recorded wares leave the item out. Asked only of a quest giver listed as the vendor of the
+-- quest's reward (Fimbo Greasemitz): 36 limited recipes are missing from some recorded stores yet sold
+function CS:StoreLacks(npc, itemID)
+    if not Stores(self)[npc] then return false end
+    local built = self.BUILTIN_VENDORS and self.BUILTIN_VENDORS[itemID]
+    for i = 1, built and #built or 0, 6 do
+        if built[i] == npc then return false end
+    end
+    return not self:SeenPrices(itemID)[npc] and not self:VendorCosts(itemID)[npc]
+end
+
+-- False for recipes only the opposite faction can learn; the factions can't trade with each other.
+function CS:IsObtainable(recipeID)
+    local row = self:LearnRow(recipeID)
+    if not row then
+        local side = self.BUILTIN_CLASS_SIDE and self.BUILTIN_CLASS_SIDE[recipeID]
+        return not side or ForMe(side, self.PlayerFaction())
+    end
+    local how, teach, vendors, quests = row[2], row[4], row[8], row[9]
+    -- a recipe item seen on the auction house reaches either faction, whoever sells it
+    if teach > 0 and self.BUILTIN_AH and self.BUILTIN_AH[teach] then return true end
+    local mine = self.PlayerFaction()
+    if not ForMe(row[7], mine) then return false end
+    -- vendors and quests are the only faction-bound ways to learn a recipe
+    if how:find("[tdwcal]") or how == "" then return true end
+    local seen = teach > 0 and self.BUILTIN_VENDORS and self.BUILTIN_VENDORS[teach]
+    for i = 3, seen and #seen or 0, 6 do
+        if ForMe(seen[i], mine) then return true end
+    end
+    for i = 2, #vendors, 2 do
+        if ForMe(vendors[i], mine) then return true end
+    end
+    for i = 2, #quests, 3 do
+        if ForMe(quests[i], mine) then return true end
+    end
+    return false
+end
+
+CS.missingNames = {} -- [itemID] = true: shown before the client had its name
