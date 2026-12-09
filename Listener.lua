@@ -696,10 +696,49 @@ function Listener.StoreFD(origin, rev, npcs, gather)
         peer = { rev = rev, creatures = {}, gathered = {} }
         saved[origin] = peer
     end
+    -- Take's work with records found by key and each list rebuilt once: a search of the list per record took 28 ms
+    local baked, index, size, put, last = Baked(origin), {}, {}, {}, {}
+    for kind, head in pairs(HEAD) do
+        local list, at, i = peer[kind], {}, 1
+        while list[i] do
+            at[Key(kind, list, i)] = i
+            i = i + head + 2 * list[i + head - 1]
+        end
+        index[kind], size[kind], put[kind], last[kind] = at, #list, {}, {}
+    end
     local function Store(kind, rec)
-        local list, at = Shown(origin, peer, kind, rec[1], rec[2])
-        if list then rec = Newer(kind, rec, 1, list, at, true) end
-        if rec then Take(origin, peer, kind, rec) end
+        local key, list, head = Key(kind, rec, 1), peer[kind], HEAD[kind]
+        local at = index[kind][key]
+        local bakedAt = baked and BakedAt(baked, kind, rec[1], rec[2])
+        if at then
+            rec = Newer(kind, rec, 1, list, at, true)
+        elseif bakedAt then
+            rec = Newer(kind, rec, 1, baked[kind], bakedAt, true)
+        end
+        if not rec then return end
+        local length = at and head + 2 * list[at + head - 1] or 0
+        local same = bakedAt and Same(kind, rec, 1, baked[kind], bakedAt)
+        if same and not at then return end
+        if not same and size[kind] - length + #rec > FD_PLAYER then return end
+        if at then CS:CountFD(kind, list, at, -1) elseif bakedAt then CS:CountFD(kind, baked[kind], bakedAt, -1) end
+        if same then
+            size[kind], put[kind][key] = size[kind] - length, false
+            CS:CountFD(kind, baked[kind], bakedAt, 1)
+            return
+        end
+        size[kind] = size[kind] - length + #rec
+        -- as Take: in its place when as long, else last
+        if at and length == #rec then
+            put[kind][key] = rec
+        else
+            if at then put[kind][key] = false end
+            last[kind][#last[kind] + 1] = rec
+        end
+        CS:CountFD(kind, rec, 1, 1)
+        if rec[head] > 0 then
+            if finds then finds[FindKey(kind, rec, 1)] = true end
+            if reading then reading[FindKey(kind, rec, 1)] = true end
+        end
     end
     for npc, c in pairs(npcs) do
         local kept = Kept(c.items, npc)
@@ -709,6 +748,22 @@ function Listener.StoreFD(origin, rev, npcs, gather)
         for id, e in pairs(gather[kind] or {}) do
             local kept = Kept(e.i, id, kind)
             if kept then Store("gathered", Record(kept, kind, id, e.p, rev, e.k)) end
+        end
+    end
+    for kind, head in pairs(HEAD) do
+        if next(put[kind]) or last[kind][1] then
+            local list, out, i = peer[kind], {}, 1
+            local function Add(from, first, length)
+                for j = first, first + length - 1 do out[#out + 1] = from[j] end
+            end
+            while list[i] do
+                local length = head + 2 * list[i + head - 1]
+                local rec = put[kind][Key(kind, list, i)]
+                if rec == nil then Add(list, i, length) elseif rec then Add(rec, 1, #rec) end
+                i = i + length
+            end
+            for _, rec in ipairs(last[kind]) do Add(rec, 1, #rec) end
+            peer[kind] = out
         end
     end
     peer.rev, peer.at = rev, time()
