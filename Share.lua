@@ -18,9 +18,9 @@ local PEERS_MAX = 8 * 1024 * 1024 -- bytes of memory all installs we keep may ta
 local PEER_MAX = 3 * 1024 * 1024  -- and one of them: the longest text a real one sends takes less
 local PEER_ROOM = 128 * 1024      -- bytes that must be free before a new one is asked for: nearly all take less
 local PEER_SILENT = 7 * 86400     -- one that sent nothing new for this long may make room for a new one
--- Players without room for a whole copy are kept compact: the same data, as compressed text, about 3 KB each, so some
--- 7,000 fit. Updated daily as Drop Tables refreshes well-known mobs, or 15 s per copy held, so updates stay near 200 B/s
-local LEAN_MAX = 20 * 1024 * 1024 -- bytes all compact copies may take
+-- Players without room for a whole copy are kept compact: the same data, as compressed text, about 4 KB each, so some
+-- 2,600 fit. Updated daily as Drop Tables refreshes well-known mobs, or 15 s per copy held, so updates stay near 200 B/s
+local LEAN_MAX = 10 * 1024 * 1024 -- bytes all compact copies may take: each read one holds some 50 KB of memory
 local LEAN_ROOM = 16 * 1024       -- bytes that must be free before a new one is asked for
 local LEAN_EVERY, LEAN_PER_COPY = 86400, 15
 local leanCount = 0               -- compact copies held, at the last trim
@@ -725,6 +725,13 @@ local function LeanChanged()
     CS:CountsChanged(false, "shared")
 end
 
+-- Whether the built-in data's bake read this copy or a newer one: it keeps the saved files it reads, so only such a copy
+-- may go to make room. Without one, a full room takes no more copies
+local function Baked(install, l)
+    local read = CS.BUILTIN_COPIES_READ
+    return read ~= nil and (read[install] or -1) >= (l.stamp or 0)
+end
+
 local LeanFits
 do
     local leanUsed, leanSpare
@@ -733,7 +740,10 @@ do
             leanAt, leanUsed, leanSpare = GetTime(), 0, 0
             for install, l in pairs(CS.data.lean) do
                 leanUsed = leanUsed + #l.packed
-                if time() - (l.at or 0) > PEER_SILENT or CS.data.solo["l:" .. install] then leanSpare = leanSpare + #l.packed end
+                -- the release holds its data, so even an active player's copy may go: each goes once per bake
+                if Baked(install, l) then
+                    leanSpare = leanSpare + #l.packed
+                end
             end
         end
         return leanUsed - (freeOnly and 0 or leanSpare) + size <= LEAN_MAX
@@ -1078,7 +1088,7 @@ local function StorePeer(install, peer, freeOnly)
 end
 
 -- Drops compact copies of those we hold whole, then over LEAN_MAX those only one player vouched for and those silent
--- the longest, but never keep: however long silent, none goes before the room is full
+-- the longest, but never keep: however long silent, none goes before the room is full, and none the bake hasn't read
 function Share.TrimLean(keep)
     local lean, peers, list, total = CS.data.lean, CS.data.peers, {}, 0
     for install, l in pairs(lean) do
@@ -1097,7 +1107,9 @@ function Share.TrimLean(keep)
         end)
         for _, install in ipairs(list) do
             if total <= LEAN_MAX then break end
-            if install ~= keep then total, lean[install] = total - #lean[install].packed, nil end
+            if install ~= keep and Baked(install, lean[install]) then
+                total, lean[install] = total - #lean[install].packed, nil
+            end
         end
     end
     leanCount = 0
@@ -1936,6 +1948,8 @@ function Share:Offer(key, stamp, t, target, who, install)
         kind, key = "l", "l:" .. id
     end
     if kind == "l" and CS.data.peers[id] then return end
+    -- the release already holds it: fetched, it would only push another out
+    if kind == "l" and Baked(id, { stamp = stamp }) then return end
     if not Wanted(key, stamp, HeldStamp(key)) or not Due(key) or Fetched(key, stamp) or NoRoom(key) then return end
     local job = jobOf[key]
     if not job then
