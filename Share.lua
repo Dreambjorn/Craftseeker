@@ -263,7 +263,7 @@ local function Unpack(data)
 end
 
 -- One source's data (counts, prices, gather, npcs and the rest) as text: ours (own = true) in the shapes Parse returns,
--- less creatures that matter to nothing and proofs nobody needs; another install's as we keep it
+-- less creatures that matter to nothing; another install's as we keep it
 local function SerializeSource(src, own, cap, pause)
     local parts, size, limit, zones = {}, 0, cap or MAX_TEXT, {}
     local function Add(fields)
@@ -321,6 +321,19 @@ local function SerializeSource(src, own, cap, pause)
         end
     end
     for _, fields in pairs(asks) do Add(fields) end
+    -- recipes a game proved, as "pr,<recipe>,..." (older versions skip it); ours the built-in data hides go here
+    local hidden, confirmed = {}, {}
+    for id in pairs(src.proven or {}) do
+        local list = (not own or CS:NeedsProof(id)) and hidden or confirmed
+        list[#list + 1] = id
+    end
+    local sentProven = 0
+    local function AddProven(list)
+        table.sort(list)
+        local n = math.min(#list, MAX_PROVEN - sentProven)
+        for i = 1, n, 40 do Add({ "pr", table.concat(list, ",", i, math.min(i + 39, n)) }) end
+        sentProven = sentProven + math.max(n, 0)
+    end
     -- gathering as "k<npc>,profession,times,,item:drops,..." (corpses), "g<object>,profession,times,name,..." (nodes) and
     -- "c<item>,Container,times,,..." (containers) and "e<item>,Disenchanting,times,,..." (older versions skip both)
     for kind, book in pairs(src.gather or {}) do
@@ -373,15 +386,7 @@ local function SerializeSource(src, own, cap, pause)
         for item in pairs(q.i) do fields[#fields + 1] = item end
         Add(fields)
     end
-    -- recipes a game proved that the built-in data hides or lacks, as "pr,<recipe>,..." (older versions skip it)
-    local proven = {}
-    for id in pairs(src.proven or {}) do
-        if not own or CS:NeedsProof(id) then proven[#proven + 1] = id end
-    end
-    table.sort(proven)
-    for i = 1, math.min(#proven, MAX_PROVEN), 40 do
-        Add({ "pr", table.concat(proven, ",", i, math.min(i + 39, #proven, MAX_PROVEN)) })
-    end
+    AddProven(hidden)
     -- creatures as "n<npc>,name,lo,hi,@map:x:y,zone:times,..."
     for npc, e in pairs(src.npcs or {}) do
         local seen, ranked = (own and NpcText(e) or e):match("^([^;]*);?(.*)$")
@@ -397,6 +402,8 @@ local function SerializeSource(src, own, cap, pause)
     end
     table.sort(ids)
     for i = 1, #ids, 40 do Add({ "w", table.concat(ids, ",", i, math.min(i + 39, #ids)) }) end
+    -- ours the built-in data confirms after the creatures, so a full text loses them first: older releases still hide them
+    AddProven(confirmed)
     -- tries that gave nothing counted as "z<kind>,<profession of corpses>,id:times,..." (older versions skip it). Last, so
     -- a full text loses these first, and the most tried first: those change a rate most
     local misses, missed = {}, src.misses or {}
