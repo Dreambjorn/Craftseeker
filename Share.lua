@@ -423,16 +423,28 @@ local function SerializeSource(src, own, cap, pause)
     return table.concat(parts, ";")
 end
 
-function Share:Serialize(cap)
+-- Paused, it walks copies of our tables: a loot between two frames may add a key, which a walk can't take midway
+function Share:Serialize(cap, pause)
     local d, fish = CS.data, {}
     for item, s in pairs(d.sources) do
         if s.fish then fish[item] = s.fish end
     end
-    return SerializeSource({ counts = d.counts, prices = d.prices, gather = d.gather, objects = d.objects,
-        objectPins = d.objectPins, fish = fish, quests = d.quests, proven = d.proven, npcs = d.npcs,
-        trainers = d.trainers, trainerPrices = d.trainerPrices, costs = d.costs,
+    local function Keep(t)
+        if not pause or not t then return t end
+        local copy = {}
+        for k, v in pairs(t) do copy[k] = v end
+        return copy
+    end
+    local gather = d.gather
+    if pause then
+        gather = {}
+        for kind, book in pairs(d.gather) do gather[kind] = Keep(book) end
+    end
+    return SerializeSource({ counts = Keep(d.counts), prices = Keep(d.prices), gather = gather,
+        objects = Keep(d.objects), objectPins = d.objectPins, fish = fish, quests = Keep(d.quests), proven = d.proven,
+        npcs = Keep(d.npcs), trainers = Keep(d.trainers), trainerPrices = Keep(d.trainerPrices), costs = d.costs,
         -- the cut replies go to older versions, which can't read these
-        misses = cap and CS:OwnMisses() or nil }, true, cap)
+        misses = cap and CS:OwnMisses(pause) or nil }, true, cap, pause)
 end
 
 -- Their counts and vendor prices back, checked: whole numbers only, drops never above corpses, at most MAX_TIMES
@@ -1418,13 +1430,15 @@ end
 
 
 -- One source as text, in the shapes its receivers store
-local function RelayText(key)
+local function RelayText(key, pause)
     local kind, id = key:sub(1, 1), key:sub(3)
-    if key == "c:" .. CS.data.install then return Share:Serialize(RELAY_MAX_TEXT) end
-    if kind == "c" then return CS.data.peers[id] and SerializeSource(CS.data.peers[id], false, RELAY_MAX_TEXT) end
+    if key == "c:" .. CS.data.install then return Share:Serialize(RELAY_MAX_TEXT, pause) end
+    if kind == "c" then
+        return CS.data.peers[id] and SerializeSource(CS.data.peers[id], false, RELAY_MAX_TEXT, pause)
+    end
     if kind == "l" then
-        if id == CS.data.install then return Share:Serialize(RELAY_MAX_TEXT) end
-        if CS.data.peers[id] then return SerializeSource(CS.data.peers[id], false, RELAY_MAX_TEXT) end
+        if id == CS.data.install then return Share:Serialize(RELAY_MAX_TEXT, pause) end
+        if CS.data.peers[id] then return SerializeSource(CS.data.peers[id], false, RELAY_MAX_TEXT, pause) end
         return CS.data.lean[id] and Unpack(CS.data.lean[id].packed)
     end
     if kind == "t" then return SerializeDT(id) end
@@ -1432,7 +1446,7 @@ local function RelayText(key)
     local peer = CS:GetModule("Listener").FullFD(id)
     if not peer then return nil end
     local counts, gather = CS:GetModule("Listener").UnpackFD(peer)
-    return SerializeSource({ counts = counts, gather = gather }, false, RELAY_MAX_TEXT)
+    return SerializeSource({ counts = counts, gather = gather }, false, RELAY_MAX_TEXT, pause)
 end
 
 -- A copy we read, compressed as compact copies keep it
@@ -1440,9 +1454,10 @@ function Share.Compacted(peer)
     return Pack(SerializeSource(peer, false, RELAY_MAX_TEXT))
 end
 
--- Sends one source; onSent runs once its last piece is out. Returns how many pieces, or nil when there is nothing
-function Share:SendRelay(chatType, target, key, onSent)
-    local text = RelayText(key)
+-- Sends one source, as text if already built (false: nothing); onSent runs once its last piece is out. Returns how
+-- many pieces, or nil when there is nothing
+function Share:SendRelay(chatType, target, key, onSent, text)
+    if text == nil then text = RelayText(key) end
     local data = text and text ~= "" and Pack(text)
     if not data then return nil end
     local n = math.max(1, math.ceil(#data / RELAY_CHUNK))
@@ -1489,18 +1504,23 @@ local function PushNext()
         -- one already known gone is skipped: their pieces would be dropped unsent, and nothing would report back
         if not Gone(job.t, job.target) then
             pushing = job
+            local built = false
             local function Done()
                 if pushing ~= job then return end
                 pushing = nil
                 PushNext()
             end
-            local n = Share:SendRelay(job.t, job.target, job.key, Done)
-            if n then
+            -- built a few ms a frame: our own data took up to 21 ms in one go. Sent only if still this one's turn
+            CS:InFrames("Relay build", function(pause)
+                local text = RelayText(job.key, pause)
+                built = true
+                if pushing ~= job then return end
+                local n = Share:SendRelay(job.t, job.target, job.key, Done, text or false)
                 -- a whisper to someone who left never reports back: move on after the time its pieces need
-                C_Timer.After(60 + n, Done)
-            else
-                pushing = nil
-            end
+                if n then C_Timer.After(60 + n, Done) else Done() end
+            end)
+            -- a build that failed would hold every later one
+            C_Timer.After(60, function() if not built then Done() end end)
         end
     end
 end
@@ -1672,45 +1692,57 @@ end
 local DIGESTS = 6               -- digests we send per REPLY_WINDOW seconds
 local digestsSent = {}          -- GetTime() of recent digests
 
--- Every source we hold, ours first, by key: { key = stamp }, and the keys newest first
-local function Holdings()
+-- Every source we hold, ours first, by key: { key = stamp }, and the keys newest first. pause() between sources
+local function Holdings(pause)
     local mine = CS.data.countsStamp or 0
     local stamps = { ["c:" .. CS.data.install] = mine, ["l:" .. CS.data.install] = mine }
-    local at = { ["c:" .. CS.data.install] = math.huge, ["l:" .. CS.data.install] = math.huge }
+    -- sorted as text, newest first: a compare function took most of the time
+    local order = { ["c:" .. CS.data.install] = "0", ["l:" .. CS.data.install] = "0" }
+    -- Drop Tables stamps in one pass, taken now: one walk of every mob per install took 20 ms
+    local dt = DTStamps()
     for _, key in ipairs(Sources()) do
         local kind, id = key:sub(1, 1), key:sub(3)
-        stamps[key] = HeldStamp(key)
-        at[key] = kind == "c" and CS.data.peers[id].at or kind == "l" and CS.data.lean[id].at
-            or kind == "f" and CS.data.bridges.fdSaved[id].at or 0
+        -- a copy may go while we wait for the next frame
+        local held = kind == "c" and CS.data.peers[id] or kind == "l" and CS.data.lean[id]
+            or kind == "f" and CS.data.bridges.fdSaved[id]
+        stamps[key] = kind == "t" and (dt[id] or 0) or HeldStamp(key)
+        order[key] = ("1%011.0f"):format(4e9 - (held and held.at or 0))
+        pause()
     end
-    local keys = {}
+    local sorted = {}
     for key, stamp in pairs(stamps) do
-        if stamp > 0 then keys[#keys + 1] = key end
+        if stamp > 0 then sorted[#sorted + 1] = order[key] .. key end
     end
-    table.sort(keys, function(a, b)
-        if (at[a] or 0) ~= (at[b] or 0) then return (at[a] or 0) > (at[b] or 0) end
-        return a < b
-    end)
+    table.sort(sorted)
+    local keys = {}
+    for i, s in ipairs(sorted) do keys[i] = s:sub(s:sub(1, 1) == "0" and 2 or 13) end
     return stamps, keys
 end
 
+-- Built a few ms a frame, as relays are: in one go it took up to 24 ms
 function Share:SendDigest(t, target, install)
     local now = GetTime()
     while digestsSent[1] and now - digestsSent[1] > REPLY_WINDOW do table.remove(digestsSent, 1) end
     if digested[install] or #digestsSent >= DIGESTS then return false end
     digested[install] = true
     digestsSent[#digestsSent + 1] = now
-    local stamps, keys = Holdings()
-    local parts = {}
-    for i, key in ipairs(keys) do parts[i] = key .. ":" .. stamps[key] end
-    local data = Pack(table.concat(parts, ";"))
-    if not data then return false end
-    local n = math.max(1, math.ceil(#data / RELAY_CHUNK))
-    local head = ("S%s,%s,%d,"):format(VERSION, CS.data.install, CS.data.countsStamp or 0)
-    for i = 1, n do
-        Send(t, target, head .. i .. "," .. n .. "," .. data:sub((i - 1) * RELAY_CHUNK + 1, i * RELAY_CHUNK), "BULK")
-    end
-    Tally(heard.digests, "sent")
+    CS:InFrames("Digest build", function(pause)
+        local stamps, keys = Holdings(pause)
+        local parts = {}
+        for i, key in ipairs(keys) do
+            parts[i] = key .. ":" .. stamps[key]
+            pause()
+        end
+        local data = Pack(table.concat(parts, ";"))
+        if not data then return end
+        local n = math.max(1, math.ceil(#data / RELAY_CHUNK))
+        local head = ("S%s,%s,%d,"):format(VERSION, CS.data.install, CS.data.countsStamp or 0)
+        for i = 1, n do
+            pause()
+            Send(t, target, head .. i .. "," .. n .. "," .. data:sub((i - 1) * RELAY_CHUNK + 1, i * RELAY_CHUNK), "BULK")
+        end
+        Tally(heard.digests, "sent")
+    end)
     return true
 end
 
@@ -1969,13 +2001,20 @@ function Share:DigestReceived(text, install, chatType, sender, bnAccount)
     local t, target = ReplyTarget(chatType, sender, bnAccount)
     local who = sender or ("bn:" .. tostring(bnAccount))
     holderInstall[who] = install
-    dtBatch = true
     if text:find("l:", 1, true) then leanSenders[who] = true end
-    for key, stamp in text:gmatch("([cftl]:%w+):(%d+)") do self:Offer(key, tonumber(stamp), t, target, who, install) end
     Tally(heard.digests, "received")
-    self:SendDigest(t, target, install)
-    dtBatch = nil
-    self:PullNext()
+    -- read a few ms a frame: in one go it took up to 12 ms. Drop Tables stamps are taken once, as a batch would
+    CS:InFrames("Digest read", function(pause)
+        local dt = DTStamps()
+        for key, stamp in text:gmatch("([cftl]:%w+):(%d+)") do
+            dtBatch = dt
+            self:Offer(key, tonumber(stamp), t, target, who, install)
+            dtBatch = nil
+            pause()
+        end
+        self:SendDigest(t, target, install)
+        self:PullNext()
+    end)
 end
 
 -- The pieces of one transfer, by slot and sender; the whole text once every piece is in. Two players write the same

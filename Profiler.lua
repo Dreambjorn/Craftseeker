@@ -19,6 +19,8 @@ local SKIP = { NewModule = true, GetModule = true, GetName = true, Enable = true
     GetArgs = true, Profile = true, IsSecret = true }
 -- Methods that pause the warm-up mid-call: wrapped, the frames between would count as their work
 SKIP.WarmFinds, SKIP.ReadFinds, SKIP.WarmTrainers = true, true, true
+-- and the relay build's: they show under "Relay build", or under the sender that called them whole
+SKIP.Serialize, SKIP.OwnMisses = true, true
 
 -- This frame's work and the last one's: { at, ms, kb, self = { [label] = ms }, mem = all addons' KB as it began, done }.
 -- GetTime changes once a frame (Warcraft Wiki, API_GetTime), so it tells them apart

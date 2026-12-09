@@ -1100,8 +1100,10 @@ end
 
 -- Our tries that gave nothing counted, to share: [source key] = times. Only of sources someone found something in, or
 -- the built-in data lists: quest objects and the like would only fill everyone's data.
--- Looks up our few records directly: the gathering indexes take megabytes, and sharing runs with the window closed
-function CS:OwnMisses()
+-- Looks up our few records directly: the gathering indexes take megabytes, and sharing runs with the window closed.
+-- pause, if given, is called between the bigger steps
+function CS:OwnMisses(pause)
+    pause = pause or function() end
     local out, open, left = {}, { k = {}, g = {}, c = {} }, 0
     for book, records in pairs(self.data.gather) do
         for id, e in pairs(records) do
@@ -1129,14 +1131,23 @@ function CS:OwnMisses()
         end
     end
     if left == 0 then return out end
-    for _, peer in ipairs(self:Installs()) do Look(peer.gather) end
-    -- ours, then the built-in players' below: a record of ours the same as theirs is not held
-    for _, peer in pairs(self.data.bridges.fdSaved) do
+    pause()
+    -- copies are replaced whole, never changed, so one held is safe to read after a pause
+    for _, peer in ipairs(self:Installs()) do
+        Look(peer.gather)
+        pause()
+    end
+    -- ours, then the built-in players' below: a record of ours the same as theirs is not held. Listed first: one may
+    -- arrive or go during a pause, and each list is read in one go, as records arriving reorder it
+    local players = {}
+    for _, peer in pairs(self.data.bridges.fdSaved) do players[#players + 1] = peer end
+    for _, peer in ipairs(players) do
         local list, i = peer.gathered, 1
         while list[i] do
             if list[i + 5] > 0 then Found(list[i], list[i + 1], list[i + 2]) end
             i = i + 6 + 2 * list[i + 5]
         end
+        pause()
     end
     for npc in pairs(self.data.bridges.dtSkins or {}) do Found("k", npc, "Skinning") end
     if left == 0 then return out end
@@ -1144,14 +1155,17 @@ function CS:OwnMisses()
     for kind, misses in pairs(known and open or {}) do
         for id, miss in pairs(misses) do
             if known:find("," .. miss.key .. ",", 1, true) then Found(kind, id, miss.p) end
+            pause()
         end
     end
     for _, list in pairs(self.BUILTIN_GATHER or {}) do
         for i = 1, #list, 5 do Found(list[i] == 1 and "k" or "g", list[i + 1], GATHER_PROF[list[i + 2]]) end
+        pause()
     end
     for _, src in pairs(self.BUILTIN_ITEM_SOURCES or {}) do
         for _, id in ipairs(src[3]) do Found("g", id) end
         for _, id in ipairs(src[5] or {}) do Found("c", id) end
+        pause()
     end
     return out
 end
