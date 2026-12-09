@@ -1762,6 +1762,7 @@ local requested = {}
 local PULLS, HOLDERS, PULLING = 2000, 3, 6
 local FIRST_WAIT, IDLE_WAIT, TRIES = 120, 60, 2
 local REASK = 305               -- a holder answers one source once per five minutes (RelayAsked)
+Share.snubbed = {}              -- [who] = GetTime() they last let an ask run out sending nothing; a field, no local left
 
 local function RemoveJob(job)
     jobOf[job.key] = nil
@@ -1831,25 +1832,34 @@ end
 -- and free room.
 function Share:PullNext()
     local now, busy, solo, room, emptied, onChannel = GetTime(), 0, nil, {}, false, false
-    for _, a in pairs(active) do
+    local SNUB_FOR = 900 -- a snubbed holder busy elsewhere may be free again after a while
+    local function Snubbed(who)
+        local at = Share.snubbed[who]
+        return at ~= nil and now - at < SNUB_FOR
+    end
+    -- snubbed holders take one ask at a time, so they never fill the slots the others answer in
+    local snubbedBusy = 0
+    for who, a in pairs(active) do
         busy = busy + 1
         onChannel = onChannel or a.channel
+        if Snubbed(who) then snubbedBusy = snubbedBusy + 1 end
     end
     -- everyone on the channel hears each piece, so only one source is asked for there at a time
     local last, skipped = false, false
     local function Free(h)
-        if h.silent and not last and Gone(h.t, h.target) then
+        local snubbed = Snubbed(h.who)
+        if not last and (h.silent and Gone(h.t, h.target) or snubbed) then
             skipped = true
             return false
         end
         return not active[h.who] and Reachable(h) and not (onChannel and Gone(h.t, h.target))
-            and (not h.askedAt or now - h.askedAt >= REASK)
+            and (not h.askedAt or now - h.askedAt >= REASK) and not (snubbed and snubbedBusy > 0)
     end
     dtBatch = true
-    -- a second pass only when the channel stays free and silent holders were passed over
+    -- a second pass only when silent or snubbed holders were passed over; a silent one waits for a free channel there
     for pass = 1, 2 do
         if pass == 2 then
-            if onChannel or not skipped then break end
+            if not skipped then break end
             last = true
         end
         for count = 1, HOLDERS do
@@ -1882,6 +1892,7 @@ function Share:PullNext()
                                 self:Ask(job, h)
                                 busy = busy + 1
                                 onChannel = onChannel or active[h.who].channel
+                                if Snubbed(h.who) then snubbedBusy = snubbedBusy + 1 end
                                 break
                             end
                         end
@@ -1943,6 +1954,9 @@ function Share:PullEnd(who, tries)
     if not a then return end
     active[who], a.job.active = nil, nil
     a.h.tries = a.h.tries + tries
+    -- silent through a whole wait: their other sources go to other holders first, as libtorrent does with a snubbed
+    -- peer, until they send anything or a hello; asked anyway when nobody else is free
+    if tries > 0 and not a.got and not a.channel then Share.snubbed[who] = GetTime() end
     if a.h.tries >= TRIES and a.channel and not a.got then
         -- our channel asks may not reach them: they stay, asked when no other channel ask can go
         a.h.tries, a.h.silent = 0, true
@@ -2062,6 +2076,8 @@ function Share:OnMessage(msg, chatType, sender, bnAccount)
     -- Battle.net messages carry an account number, not a name
     local who = sender or ("bn:" .. tostring(bnAccount))
     if kind == "H" then
+        -- hellos go out at login: a holder who left mid-ask may be back, as a reconnect clears libtorrent's snub
+        Share.snubbed[who] = nil
         -- a same-faction hello on the channel from someone whispers reach, by this session or by ruleset: back online
         if chatType == "CHANNEL" and rest == MyFaction() and (reached[sender] or sameRuleset[sender]) then
             CS.Reachable(sender)
@@ -2184,6 +2200,7 @@ function Share:OnMessage(msg, chatType, sender, bnAccount)
         if not key or not i or not n or n > RELAY_MAX_PARTS or i < 1 or i > n or not ValidKey(key) then return end
         -- any piece from a holder shows they are still sending
         if active[who] then active[who].at, active[who].got = GetTime(), true end
+        Share.snubbed[who] = nil
         local text = Assemble("y" .. key, who, stamp, kind, i, n, chunk)
         if not text then return end
         text = Unpack(text)
