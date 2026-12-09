@@ -295,16 +295,16 @@ function CS:ReagentIndex(done)
     end
     if index and not (stale and GetTime() - builtAt > REBUILD_AFTER) then return index end
     stale = false -- counts that arrive from here on may miss the new index and ask for another
+    -- every reagent; those with no recipe to show are passed over in the build: checked here, after a change to what
+    -- is shown, they stalled the window's opening for up to 76 ms
     local items = {}
-    for itemID in pairs(self.usedIn) do
-        if self:GetUses(itemID) then items[#items + 1] = itemID end
-    end
+    for itemID in pairs(self.usedIn) do items[#items + 1] = itemID end
     building = { items = items, at = 0, ways = {}, any = {}, done = done }
     npcZones, nodeZones = {}, {}
     local job, lastProgress = building, 0
     local work = coroutine.create(function()
         for i, itemID in ipairs(items) do
-            job.ways[itemID], job.any[itemID] = ItemWays(itemID)
+            if self:GetUses(itemID) then job.ways[itemID], job.any[itemID] = ItemWays(itemID) end
             job.at = i
             Pause()
         end
