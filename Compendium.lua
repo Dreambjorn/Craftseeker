@@ -214,7 +214,7 @@ local function NpcZones(npc)
     if hit then return hit end
     local zones = CS:GetPlaces(npc)
     if #zones == 0 then zones = CS:NpcZones(npc) or {} end
-    hit = CS.JoinZones(CS:SeenNpc(npc).zones, zones)
+    hit = CS.JoinZones(CS:SeenNpcZones(npc), zones)
     npcZones[npc] = hit
     return hit
 end

@@ -212,23 +212,23 @@ end
 -- lowest (sureLo) and highest (sureHi) level that we or two players saw.
 -- Kept until players' data changes or we learn the creature again: a table can ask for hundreds of creatures per redraw.
 -- An arrival forgets only the creatures whose texts it changed, by what was last read of each install
-local seenCache, seenVersion = {}, nil
+local seenCache, seenZones, seenVersion = {}, {}, nil
 local seenNpcsOf, seenWho, seenLean = {}, {}, nil
 
 -- nil forgets every creature
 function CS:ForgetSeenNpc(npc)
-    if npc then seenCache[npc] = nil else wipe(seenCache) end
+    if npc then seenCache[npc], seenZones[npc] = nil, nil else wipe(seenCache) wipe(seenZones) end
 end
 
 local NONE = {}
 local function Forget(old, new, all)
-    if not next(seenCache) then return end
+    if not next(seenCache) and not next(seenZones) then return end
     old, new = old or NONE, new or NONE
     for npc, text in pairs(old) do
-        if all or new[npc] ~= text then seenCache[npc] = nil end
+        if all or new[npc] ~= text then seenCache[npc], seenZones[npc] = nil, nil end
     end
     for npc, text in pairs(new) do
-        if all or old[npc] ~= text then seenCache[npc] = nil end
+        if all or old[npc] ~= text then seenCache[npc], seenZones[npc] = nil, nil end
     end
 end
 
@@ -298,6 +298,36 @@ function CS:SeenNpc(npc)
         rank = SEEN_RANK[rank or 0], faction = faction, sureLo = sureLo, sureHi = sureHi }
     seenCache[npc] = hit
     return hit
+end
+
+-- SeenNpc(npc).zones, reading only each text's zones: the compendium asks this of thousands of creatures, and whole
+-- reads took twice the time. Kept and forgotten with SeenNpc's answers
+function CS:SeenNpcZones(npc)
+    local version = self.sourceVersion and self.sourceVersion.shared or 0
+    if seenVersion ~= version then
+        SeenChanged(self)
+        seenVersion = version
+    end
+    local hit = seenCache[npc]
+    if hit then return hit.zones end
+    local zones = seenZones[npc]
+    if zones then return zones end
+    local own = self.data.npcs[npc]
+    local times = {}
+    for zone, n in pairs(own and own.z or {}) do times[zone] = n end
+    local function Add(text)
+        for zone, n in pairs(self.ReadNpcZones(text)) do times[zone] = (times[zone] or 0) + n end
+    end
+    for _, peer in pairs(self.data.peers) do
+        local text = peer.npcs and peer.npcs[npc]
+        if text then Add(text) end
+    end
+    for _, text in (self:GetModule("Share").LeanNpcs()[npc] or ""):gmatch("([^\n]*)\t([^\n]*)") do Add(text) end
+    zones = {}
+    for zone in pairs(times) do zones[#zones + 1] = zone end
+    table.sort(zones, function(a, b) return times[a] > times[b] end)
+    seenZones[npc] = zones
+    return zones
 end
 
 -- Players' name for a creature, else the game's

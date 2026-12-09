@@ -104,12 +104,9 @@ end
 -- A creature's text as the table our own have, or nil for none. reuse: one kept table refilled, good until the next
 -- such read; a page reads thousands, each used and dropped at once
 do
-    local kept, keptZones, keptPin = {}, {}, {}
-    function CS.ReadNpc(text, reuse)
-        if not text then return nil end
-        local name, lo, hi, pin, zones, rank, faction = text:match("^([^,]*),([^,]*),([^,]*),([^,;]*)([^;]*);?([^,]*),?(.*)$")
-        local z, at = reuse and wipe(keptZones) or {}, 1
-        zones = zones or ""
+    local kept, keptZones, keptPin, onlyZones = {}, {}, {}, {}
+    local function ReadZones(zones, z)
+        local at = 1
         while true do
             local _, last, zone, n = zones:find(",([^,:]+):(%d+)", at)
             if not last then break end
@@ -117,10 +114,22 @@ do
             at = last + 1
         end
         z[""], z["?"] = nil, nil
+        return z
+    end
+
+    function CS.ReadNpc(text, reuse)
+        if not text then return nil end
+        local name, lo, hi, pin, zones, rank, faction = text:match("^([^,]*),([^,]*),([^,]*),([^,;]*)([^;]*);?([^,]*),?(.*)$")
+        local z = ReadZones(zones or "", reuse and wipe(keptZones) or {})
         local e = reuse and kept or {}
         e.n, e.lo, e.hi, e.p, e.z, e.r, e.f = name and Unescape(name), Known(lo), Known(hi), ParsePin(pin, reuse and keptPin),
             z, Known(rank), Known(faction)
         return e
+    end
+
+    -- Only a creature's zones, { [zone] = times }, one kept table refilled by the next such read: in half ReadNpc's time
+    function CS.ReadNpcZones(text)
+        return ReadZones(text:match("^[^,]*,[^,]*,[^,]*,[^,;]*([^;]*)") or "", wipe(onlyZones))
     end
 end
 
