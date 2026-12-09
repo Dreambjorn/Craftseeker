@@ -38,7 +38,7 @@ local channelId, channelOk, pingToken
 local replies = {}         -- GetTime() of recent data replies
 local requests = {}        -- GetTime() of recent data requests
 local REQUESTS = 3         -- data requests per minute: a busy channel answers with many hellos at once
-local BROADCAST_EVERY = 1800 -- our data on the channel, for the opposite faction, at most this often
+local BROADCAST_EVERY = 1800 -- our data on the channel, for the opposite faction and other rulesets, at most this often
 local lastBroadcast = -BROADCAST_EVERY
 local greeted = {}         -- [install] = true once they heard our hello this session
 local GREET_GAP = 300      -- our hello on the channel, answering the opposite faction, at most this often
@@ -2167,7 +2167,7 @@ function Share:OnMessage(msg, chatType, sender, bnAccount)
             and now - lastBroadcast > BROADCAST_EVERY then
             lastBroadcast = now
             heard.broadcasts = heard.broadcasts + 1
-            CS:Debug("broadcasting our counts on the channel for the opposite faction")
+            CS:Debug("sending our counts on the channel, for players a whisper can't reach")
             -- ",d": the asker reads relays, so ours goes uncut as one; older askers get the cut broadcast
             if rest:find(",d", 1, true) then
                 Push("CHANNEL", channelId, "c:" .. CS.data.install)
