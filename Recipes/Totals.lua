@@ -486,6 +486,7 @@ local sharedGather, dtGather, fdGather, ownGather, ownGatherFor
 local sharedTries, dtTries, fdTries, ownTries
 local gatherStamp = 0 -- grows whenever any gathering index is rebuilt or changes
 local disenchantStamp = 0 -- the same for the two that hold disenchants, ours and other Craftseeker users'
+local disenchants, disenchantsFor, SumDisenchants -- the warm-up sums them too
 local gatherFor = {} -- [source] = the version its index was built for
 local builtinGather, builtinSkins, liveSkinItems -- built-in index, most skins per creature, live skins over it
 local GATHER_PROF = { "Skinning", "Mining", "Herbalism", "Chest", "Cultivation" }
@@ -859,6 +860,11 @@ function CS:WarmUp()
         end)
         coroutine.yield()
         BuildGather(self)
+        if not disenchants then
+            local stamp = disenchantStamp
+            local sum = SumDisenchants(self, Hold(function() return disenchants ~= nil or disenchantStamp ~= stamp end))
+            if sum and not disenchants and disenchantStamp == stamp then disenchants, disenchantsFor = sum, stamp end
+        end
         -- each of these in a frame of its own; the finds over several
         coroutine.yield()
         self:WarmFinds()
@@ -966,12 +972,10 @@ function CS:OwnMisses(pause)
 end
 
 -- Disenchants counted by us and other Craftseeker users: [itemID] = { k, own, items = { [material] = times } }. The
--- index above holds an item only under what it gave, so its chances leave out the disenchants that gave something else
-local disenchants, disenchantsFor
-function CS:Disenchants()
-    BuildGather(self)
-    if disenchants and disenchantsFor == disenchantStamp then return disenchants end
-    disenchants, disenchantsFor = {}, disenchantStamp
+-- index above holds an item only under what it gave, so its chances leave out the disenchants that gave something else.
+-- pause, if given, is called between installs; nil once it says the sum is no longer wanted
+function SumDisenchants(self, pause)
+    local disenchants = {}
     local function Add(gather, misses, own)
         -- one player's disenchants of an item can come apart; they are weighed together, as above
         local all = {}
@@ -1004,6 +1008,21 @@ function CS:Disenchants()
     for _, peer in ipairs(self:Installs()) do
         local _, gather, misses = LootView(peer, pool, "gather")
         Add(gather, misses, false)
+        if pause and pause() then return nil end
+    end
+    return disenchants
+end
+
+-- Built in one go only the first time: later, after new counts, the old sum answers while the new one is built in the
+-- background, as totals are. In one go every rebuild stalled a frame up to 26 ms
+function CS:Disenchants()
+    BuildGather(self)
+    if disenchants and disenchantsFor == disenchantStamp then return disenchants end
+    disenchantsFor = disenchantStamp
+    if disenchants then
+        Refresh(self, "disenchants", nil, SumDisenchants, function(sum) disenchants = sum end)
+    else
+        disenchants = SumDisenchants(self)
     end
     return disenchants
 end
