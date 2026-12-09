@@ -16,6 +16,11 @@ local HELD_MAX = 1200  -- messages a boss fight may hold back: one source has up
 local LOCKED_TRIES = 5 -- times a message the game refused in lockdown is held again
 local held, flushing = {}, false
 local Transmit
+-- A channel's own limit is unpublished: past it the game refuses messages there. As ChatThrottleLib does with a refused
+-- prefix, only that channel waits, the refused message first in line and requests before data. Each refusal doubles
+-- the wait, jittered as players refused together would retry together, and each message sent shortens it
+local CHANNEL_GAP_MAX, CHANNEL_GAP_STEP, CHANNEL_CALM, CHANNEL_REQUESTS = 8, 0.1, 60, 100
+local channels = {} -- [channel number] = { gap, fullAt, timer, high = requests, low = data }, once one was refused
 
 -- Whispers the server answers with "No player named ...": offline, or the other faction, which a shared channel also
 -- holds and nothing tells apart beforehand. As other Forever addons do, we whisper, hide that line for our own
@@ -173,16 +178,67 @@ local function Hold(m)
     end
 end
 
+local function Gap(c)
+    if GetTime() - c.fullAt > CHANNEL_CALM then c.gap = 0 end
+    return c.gap
+end
+
+local Release
+local function Schedule(c)
+    if c.timer then return end
+    c.timer = true
+    C_Timer.After(Gap(c) * (0.5 + math.random() / 2), function() Release(c) end)
+end
+
+function Release(c)
+    c.timer = false
+    local q = c.high[1] and c.high or c.low
+    local m = table.remove(q, 1)
+    if not m then return end
+    q.front = math.max(q.front - 1, 0)
+    Transmit(m, true)
+    if c.high[1] or c.low[1] then Schedule(c) end
+end
+
+-- Waits its channel's turn; one refused goes before those that never went out
+local function Pace(m, refused)
+    local c = channels[m.target]
+    local q = m.prio == "BULK" and c.low or c.high
+    if refused then
+        q.front = q.front + 1
+        table.insert(q, q.front, m)
+    elseif #q < (q == c.high and CHANNEL_REQUESTS or HELD_MAX) then
+        q[#q + 1] = m
+    elseif m.onSent then
+        -- dropped: a relay moves on to the next
+        m.onSent(false)
+    end
+    Schedule(c)
+end
+
 local function Sent(m, didSend, result)
+    local full = CHANNEL_FULL and result == CHANNEL_FULL
+    local c = m.chatType == "CHANNEL" and channels[m.target]
+    if full and not c then
+        c = { gap = 0, fullAt = 0, high = { front = 0 }, low = { front = 0 } }
+        channels[m.target] = c
+    end
+    if full then
+        -- those queued before the first refusal are refused with it: only it and each released one double the wait
+        if Gap(c) == 0 or m.released then c.gap = math.min(math.max(c.gap * 2, 1), CHANNEL_GAP_MAX) end
+        c.fullAt = GetTime()
+    elseif c and didSend then
+        c.gap = math.max(c.gap - CHANNEL_GAP_STEP, 0)
+    end
     -- queued before the lockdown, refused in it: without this piece its whole transfer would be lost
-    if not didSend and (LOCKED and result == LOCKED or CHANNEL_FULL and result == CHANNEL_FULL)
-        and (m.locked or 0) < LOCKED_TRIES then
-        if result == CHANNEL_FULL and GetTime() - channelFullAt >= 60 then
-            channelFullAt = GetTime()
-            CS:Debug("sharing channel %s is busy; its messages are sent again", select(2, GetChannelName(m.target)) or m.target)
-        end
+    if not didSend and (LOCKED and result == LOCKED or full) and (m.locked or 0) < LOCKED_TRIES then
         m.locked = (m.locked or 0) + 1
-        return Hold(m)
+        if not full then return Hold(m) end
+        if GetTime() - channelFullAt >= 60 then
+            channelFullAt = GetTime()
+            CS:Debug("sharing channel %s is busy; its messages are sent again, slower", select(2, GetChannelName(m.target)) or m.target)
+        end
+        return Pace(m, true)
     end
     if m.onSent then m.onSent(didSend) end
     if didSend and m.chatType == "WHISPER" then Remember(m) end
@@ -197,9 +253,13 @@ local function Sent(m, didSend, result)
     end
 end
 
-function Transmit(m)
+-- release: its channel's turn came
+function Transmit(m, release)
     if m.chatType == "WHISPER" and CS.IsUnreachable(m.target) then return end
     if CS.MessagingBlocked() then return Hold(m) end
+    local c = m.chatType == "CHANNEL" and not release and channels[m.target]
+    if c and (Gap(c) > 0 or c.high[1] or c.low[1]) then return Pace(m) end
+    m.released = release
     if m.chatType == "BN" then
         CTL:BNSendGameData(m.prio, m.prefix, m.msg, "WHISPER", m.target, nil, Sent, m)
     else
