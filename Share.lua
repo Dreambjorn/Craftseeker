@@ -854,6 +854,12 @@ local ReadLean
 do
     local readFrom = {} -- [install] = the CS.data.lean entry its copy in leanFull was read from
     local lightOf       -- the leanFull the kept details were made from
+    local preread = setmetatable({}, { __mode = "k" }) -- [entry] = its copy, read as it arrived
+
+    -- A compact copy that arrived read: its entry's text reads the same, but for the order of some names
+    function Share.PreRead(entry, copy)
+        preread[entry] = copy
+    end
 
     function ReadLean()
         if leanReading == leanVersion then return end
@@ -909,6 +915,13 @@ do
                         -- an entry is replaced, never changed: one read before is read again only when replaced
                         if lastFrom[install] == l and last[install] then
                             out[install], from[install] = last[install], l
+                        elseif preread[l] then
+                            local copy = preread[l]
+                            preread[l] = nil
+                            copy.stamp, copy.at, copy.from, copy.relayed = l.stamp, l.at, l.from, l.relayed
+                            if not Kept(l) then l.loot = Lists(copy) end
+                            copy.counts, copy.gather, copy.misses = nil, nil, nil
+                            out[install], from[install] = copy, l
                         else
                             local text = Unpack(l.packed)
                             local peer = { stamp = l.stamp, at = l.at, from = l.from, relayed = l.relayed }
@@ -1770,7 +1783,9 @@ do
             if kind == "c" then
                 StorePeer(id, read, solo)
             elseif kind == "l" then
-                StoreLean(id, read, { stamp = stamp, at = time(), relayed = sender }, solo, more)
+                local copy = { stamp = stamp, at = time(), relayed = sender }
+                Share.PreRead(copy, read)
+                StoreLean(id, read, copy, solo, more)
             else
                 CS:GetModule("Listener").StoreFD(id, stamp, read, more)
             end
