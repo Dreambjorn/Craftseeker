@@ -9,6 +9,11 @@ local FACTION_CODE = { Alliance = 1, Horde = 2 }
 local AceEvent = LibStub("AceEvent-3.0")
 local lowerNames = {} -- [itemID] or [-recipeID] = lower-case name, for search; a number key makes no string
 
+-- An install's counts, gathering and misses; Share.lua loads after this file
+local function LootView(peer, pool, part)
+    return CS:GetModule("Share").LootView(peer, pool, part)
+end
+
 local function AddIndex(index, key, recipeID)
     local list = index[key]
     if not list then
@@ -29,6 +34,8 @@ end
 
 function CS:IndexRecipe(recipeID, rec)
     self:VisibilityChanged()
+    -- which items are counted changes only here and in RebuildIndex
+    self.indexVersion = (self.indexVersion or 0) + 1
     -- a built-in record indexes from its flat list, so its reagent tables are only made when something reads them
     local flat = rawget(rec, "rl")
     if flat then
@@ -77,6 +84,7 @@ function CS:RebuildIndex()
     for recipeID, s in pairs(self.BUILTIN_SOURCES or {}) do
         if s[4] > 0 then AddIndex(self.recipeItems, s[4], recipeID) end
     end
+    self.indexVersion = (self.indexVersion or 0) + 1
 end
 
 -- A window's recipe the built-in data already holds as is: no need to save a copy
@@ -269,7 +277,7 @@ end
 function CS:Installs()
     local out, held, me = {}, {}, self.data.install
     for install, peer in pairs(self.data.peers) do held[install] = peer end
-    for install, l in pairs(self:GetModule("Share").LeanCopies()) do held[install] = held[install] or l end
+    for install, l in pairs(self:GetModule("Share").LeanLoot()) do held[install] = held[install] or l end
     local bakedNow = self:BakedInstalls()
     for install, peer in pairs(held) do
         local b = bakedNow[install]
@@ -478,9 +486,9 @@ local function EachPlayer(self, kind, field, count, pause)
 end
 
 local function SumShared(self, pause)
-    local totals, from = {}, {}
+    local totals, from, pool = {}, {}, {}
     for _, peer in ipairs(self:Installs()) do
-        AddCounts(totals, from, peer.counts or {}, false)
+        AddCounts(totals, from, LootView(peer, pool, "counts") or {}, false)
         if pause and pause() then return nil end
     end
     return totals, from
@@ -744,8 +752,8 @@ end
 -- Another Craftseeker user's gathering. A source's empty tries, and disenchants saved as containers, come apart from
 -- its finds, so the player's tries of each source are added up and weighed together
 local playerTries = {}
-local function AddPlayer(index, tries, peer)
-    local gather, misses = peer.gather or {}, peer.misses
+local function AddPlayer(index, tries, gather, misses)
+    gather = gather or {}
     wipe(playerTries)
     for kind, book in pairs(gather) do
         for id, e in pairs(book) do
@@ -836,9 +844,10 @@ local function SumBuiltinGather(self, pause)
 end
 
 local function SumSharedGather(self, pause)
-    local index, tries = {}, {}
+    local index, tries, pool = {}, {}, {}
     for _, peer in ipairs(self:Installs()) do
-        AddPlayer(index, tries, peer)
+        local _, gather, misses = LootView(peer, pool, "gather")
+        AddPlayer(index, tries, gather, misses)
         if pause and pause() then return nil end
     end
     return index, tries
@@ -1133,8 +1142,10 @@ function CS:OwnMisses(pause)
     if left == 0 then return out end
     pause()
     -- copies are replaced whole, never changed, so one held is safe to read after a pause
+    local pool = {}
     for _, peer in ipairs(self:Installs()) do
-        Look(peer.gather)
+        local _, gather = LootView(peer, pool, "gather")
+        Look(gather)
         pause()
     end
     -- ours, then the built-in players' below: a record of ours the same as theirs is not held. Listed first: one may
@@ -1205,7 +1216,11 @@ function CS:Disenchants()
         end
     end
     Add(self.data.gather, nil, true)
-    for _, peer in ipairs(self:Installs()) do Add(peer.gather, peer.misses, false) end
+    local pool = {}
+    for _, peer in ipairs(self:Installs()) do
+        local _, gather, misses = LootView(peer, pool, "gather")
+        Add(gather, misses, false)
+    end
     return disenchants
 end
 
@@ -1425,15 +1440,18 @@ end
 -- each copy's finds stay with it: copies are replaced whole, so a change reads only the copies it brought
 local findsOf, findsVis = setmetatable({}, { __mode = "k" }), nil
 local function FreshFinds(self)
-    -- the counted items follow the recipes
-    if findsVis ~= self.visVersion then findsOf, findsVis = setmetatable({}, { __mode = "k" }), self.visVersion end
+    -- the counted items follow the recipe index, not what is shown: a looted pattern redid every copy in one frame
+    if findsVis ~= self.indexVersion then findsOf, findsVis = setmetatable({}, { __mode = "k" }), self.indexVersion end
 end
 
+local findsPool = {}
 local function CopyFinds(peer)
     local f = findsOf[peer]
     if f then return f end
-    local npcs, nodes, gather = {}, {}, peer.gather or {}
-    for id, c in pairs(peer.counts or {}) do
+    local counts, gather = LootView(peer, findsPool)
+    local npcs, nodes = {}, {}
+    gather = gather or {}
+    for id, c in pairs(counts or {}) do
         if Counted(c.items) then npcs[#npcs + 1] = id end
     end
     for id, e in pairs(gather.k or {}) do
@@ -1464,12 +1482,6 @@ local function ReadPeerFinds(self, spread)
         if Next and Next() then return end
     end
     peerFinds, peerNodes, peerFindsFor = npcs, nodes, version
-end
-
--- Works out a copy's finds ahead, as the compact copies' read does: the list after it then only joins them
-function CS:CopyFinds(copy)
-    FreshFinds(self)
-    CopyFinds(copy)
 end
 
 -- In the warm-up's coroutine only

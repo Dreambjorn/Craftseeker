@@ -131,9 +131,11 @@ function CS:PrefetchNames()
             pause()
         end
         -- taken first: copies are replaced whole, never changed
+        local pool = {}
         for _, copy in ipairs(self:Installs()) do
-            for npc in pairs(copy.counts or {}) do Add(npc) end
-            for npc in pairs(copy.gather and copy.gather.k or {}) do Add(npc) end
+            local counts, gather = self:GetModule("Share").LootView(copy, pool)
+            for npc in pairs(counts or {}) do Add(npc) end
+            for npc in pairs(gather and gather.k or {}) do Add(npc) end
             pause()
         end
         for npc in pairs(self.data.counts) do Add(npc) end

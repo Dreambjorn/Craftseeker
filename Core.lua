@@ -162,7 +162,11 @@ end
 function CS:OnEnable()
     C_Timer.After(5, function()
         self:LoadGathered(self.data.gather)
-        for _, peer in ipairs(self:Installs()) do self:LoadGathered(peer.gather) end
+        local pool = {}
+        for _, peer in ipairs(self:Installs()) do
+            local _, gather = self:GetModule("Share").LootView(peer, pool, "gather")
+            self:LoadGathered(gather)
+        end
     end)
     C_Timer.After(60, function() self:PrefetchNames() end)
     -- the window's first page is built a little each frame once the loading screen is gone; later if it never says so

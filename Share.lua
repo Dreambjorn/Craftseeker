@@ -719,28 +719,114 @@ function Share.Compact()
 end
 
 -- Loot-only copies: CS.data.lean[install] = { stamp, at, text, from or relayed }, never one we hold whole
-local leanVersion, leanUsed, leanSpare, leanAt = 0, nil, nil, nil
+local leanVersion, leanAt = 0, nil
 local function LeanChanged()
     leanVersion, leanAt = leanVersion + 1, nil
     CS:CountsChanged(false, "shared")
 end
 
-local function LeanFits(size, freeOnly)
-    if not leanAt or GetTime() - leanAt > 60 then
-        leanAt, leanUsed, leanSpare = GetTime(), 0, 0
-        for install, l in pairs(CS.data.lean) do
-            leanUsed = leanUsed + #l.packed
-            if time() - (l.at or 0) > PEER_SILENT or CS.data.solo["l:" .. install] then leanSpare = leanSpare + #l.packed end
+local LeanFits
+do
+    local leanUsed, leanSpare
+    function LeanFits(size, freeOnly)
+        if not leanAt or GetTime() - leanAt > 60 then
+            leanAt, leanUsed, leanSpare = GetTime(), 0, 0
+            for install, l in pairs(CS.data.lean) do
+                leanUsed = leanUsed + #l.packed
+                if time() - (l.at or 0) > PEER_SILENT or CS.data.solo["l:" .. install] then leanSpare = leanSpare + #l.packed end
+            end
         end
+        return leanUsed - (freeOnly and 0 or leanSpare) + size <= LEAN_MAX
     end
-    return leanUsed - (freeOnly and 0 or leanSpare) + size <= LEAN_MAX
 end
 
--- Loot-only copies read as whole ones are: { [install] = copy }. Read, they take nearly a whole copy's memory, so they go
--- after LEAN_HELD seconds unused; read LEAN_MS of each frame, the last read standing meanwhile. One copy took 12 ms,
--- so each pauses mid-read
-local LEAN_HELD, LEAN_MS = 300, 3
-local leanFull, leanFullFor, leanUsedAt, leanReading, leanShort, leanLight, leanNpcs, leanLightFor
+-- Loot-only copies read for their details: { [install] = copy }, less their loot, which their entries keep as lists. Read
+-- LEAN_MS of each frame, the last read standing meanwhile. One copy took 12 ms, so each pauses mid-read
+local LEAN_MS = 3
+local leanFull, leanFullFor, leanReading, leanShort, leanLight, leanNpcs, leanLightFor
+
+-- A compact copy's loot as flat lists in its entry, so totals never read it again; names follow the client's language.
+-- c: npc, opened, n, then n item and drops pairs; g: kind, id, profession, tries, name, n, then n pairs
+local Lists, Kept
+do
+    local LOOT_FORMAT = 1
+    function Lists(read)
+        local c, g, nc, ng = {}, {}, 0, 0
+        for npc, r in pairs(read.counts or {}) do
+            local at = nc + 3
+            c[nc + 1], c[nc + 2], c[at] = npc, r.opened or false, 0
+            nc = at
+            for item, drops in pairs(r.items or {}) do
+                c[nc + 1], c[nc + 2] = item, drops
+                nc, c[at] = nc + 2, c[at] + 1
+            end
+        end
+        for kind, book in pairs(read.gather or {}) do
+            for id, e in pairs(book) do
+                local at = ng + 6
+                g[ng + 1], g[ng + 2], g[ng + 3], g[ng + 4], g[ng + 5], g[at] = kind, id, e.p or false, e.k or false,
+                    e.n or false, 0
+                ng = at
+                for item, drops in pairs(e.i or {}) do
+                    g[ng + 1], g[ng + 2] = item, drops
+                    ng, g[at] = ng + 2, g[at] + 1
+                end
+            end
+        end
+        return { v = LOOT_FORMAT, locale = GetLocale(), c = c, g = g, m = read.misses }
+    end
+
+    function Kept(l)
+        local loot = l.loot
+        return type(loot) == "table" and loot.v == LOOT_FORMAT and loot.locale == GetLocale()
+    end
+end
+
+-- An install's counts, gathering and misses as a whole copy holds them. A compact copy's lists are spread into pool's
+-- tables, which its next call refills: done with them before another, never across a pause. part "counts" or "gather"
+-- spreads only that one and leaves the other empty: all 472 copies took 14 ms, their gathering alone 4
+function Share.LootView(peer, pool, part)
+    local loot = peer.loot
+    if not loot then return peer.counts, peer.gather, peer.misses end
+    local counts, gather = pool.counts, pool.gather
+    if counts then
+        wipe(counts)
+        for _, book in pairs(gather) do wipe(book) end
+    else
+        counts, gather, pool.cr, pool.gr = {}, {}, {}, {}
+        pool.counts, pool.gather = counts, gather
+    end
+    -- the part not asked for is walked from past its end
+    local cr, gr, c, g, used = pool.cr, pool.gr, loot.c, loot.g, 0
+    local i = part == "gather" and #c + 1 or 1
+    while c[i] do
+        used = used + 1
+        local r = cr[used]
+        if r then wipe(r.items) else r = { items = {} } cr[used] = r end
+        r.opened = c[i + 1] or nil
+        local last = i + 2 + 2 * c[i + 2]
+        for j = i + 3, last, 2 do r.items[c[j]] = c[j + 1] end
+        counts[c[i]] = r
+        i = last + 1
+    end
+    used, i = 0, part == "counts" and #g + 1 or 1
+    while g[i] do
+        used = used + 1
+        local e = gr[used]
+        if e then wipe(e.i) else e = { i = {} } gr[used] = e end
+        e.p, e.k, e.n = g[i + 2] or nil, g[i + 3] or nil, g[i + 4] or nil
+        local last = i + 5 + 2 * g[i + 5]
+        for j = i + 6, last, 2 do e.i[g[j]] = g[j + 1] end
+        local book = gather[g[i]]
+        if not book then
+            book = {}
+            gather[g[i]] = book
+        end
+        book[g[i + 1]] = e
+        i = last + 1
+    end
+    return counts, gather, loot.m
+end
 
 -- A read copy's details as LeanDetails keeps them, its creatures' texts added to lines: [npc] = { "who<tab>text", ... }
 local function AddLight(install, copy, copies, lines)
@@ -757,12 +843,7 @@ end
 local ReadLean
 do
     local readFrom = {} -- [install] = the CS.data.lean entry its copy in leanFull was read from
-
-    local function Release()
-        local idle = GetTime() - leanUsedAt
-        if idle < LEAN_HELD then return C_Timer.After(LEAN_HELD - idle + 1, Release) end
-        leanFull, leanFullFor, readFrom = nil, nil, {}
-    end
+    local lightOf       -- the leanFull the kept details were made from
 
     function ReadLean()
         if leanReading == leanVersion then return end
@@ -771,6 +852,11 @@ do
         -- then LeanDetails' details, unless kept for this version: in one go they took 21 ms of a frame
         local light = leanLightFor ~= version or not leanLight
         local copies, lines, npcs, names = {}, {}, {}, {}
+        -- Details kept from the last read are redone only for the copies that changed since: redoing all of them took
+        -- 40 ms and 6.7 MB for each copy that arrived. A creature's text is joined again only when a changed copy has it
+        local baseLight, baseNpcs = leanLight, leanNpcs
+        local since = light and baseLight and baseNpcs and leanFull and lightOf == leanFull
+        local changed, dirty = {}, {}
         -- the copy being read: errors end it as pcall would, and it can pause, which pcall can't
         local stop, reader, readerAt, readerFrom
         local function Pause()
@@ -779,10 +865,9 @@ do
         leanReading = version
         for install in pairs(CS.data.lean) do list[#list + 1] = install end
         local function Done()
-            local first = not leanFull
             leanFull, leanFullFor, leanReading, readFrom = out, version, nil, from
             if light then leanLight, leanNpcs, leanLightFor = copies, npcs, version end
-            if first then C_Timer.After(LEAN_HELD, Release) end
+            lightOf = light and out or nil
             -- only when something was built without this read
             if leanShort then
                 leanShort = false
@@ -797,7 +882,11 @@ do
                 if reader then
                     local ok, copy = coroutine.resume(reader)
                     if not ok or coroutine.status(reader) == "dead" then
-                        if ok then out[readerAt], from[readerAt] = copy, readerFrom end
+                        if ok then
+                            if not Kept(readerFrom) then readerFrom.loot = Lists(copy) end
+                            copy.counts, copy.gather, copy.misses = nil, nil, nil
+                            out[readerAt], from[readerAt] = copy, readerFrom
+                        end
                         reader = nil
                     end
                 elseif phase == "read" then
@@ -805,7 +894,7 @@ do
                     local install = list[i]
                     local l = install and CS.data.lean[install]
                     if not install then
-                        phase, i = "finds", 0
+                        phase, i = light and "details" or "done", 0
                     elseif l and not CS.data.peers[install] then
                         -- an entry is replaced, never changed: one read before is read again only when replaced
                         if lastFrom[install] == l and last[install] then
@@ -819,23 +908,57 @@ do
                             end
                         end
                     end
-                elseif phase == "finds" then
-                    -- each copy's finds, so the list of them redone once the read is in only joins them
-                    i = i + 1
-                    local install = list[i]
-                    if not install then
-                        phase, i = light and "details" or "done", 0
-                    elseif out[install] then
-                        CS:CopyFinds(out[install])
-                    end
                 elseif phase == "details" then
                     i = i + 1
                     local install = list[i]
+                    local copy = install and out[install]
                     if not install then
-                        phase, i = "join", 0
-                        for npc in pairs(lines) do names[#names + 1] = npc end
-                    elseif out[install] then
-                        AddLight(install, out[install], copies, lines)
+                        phase, i = since and "dirty" or "join", 0
+                        if since then
+                            -- copies gone or replaced: their creatures' texts change too
+                            for old, c in pairs(last) do
+                                if out[old] ~= c then changed[#changed + 1] = c end
+                            end
+                        else
+                            for npc in pairs(lines) do names[#names + 1] = npc end
+                        end
+                    elseif not since then
+                        if copy then AddLight(install, copy, copies, lines) end
+                    elseif copy then
+                        if copy == last[install] and baseLight[install] then
+                            copies[install] = baseLight[install]
+                        else
+                            AddLight(install, copy, copies, {})
+                            changed[#changed + 1] = copy
+                        end
+                    end
+                elseif phase == "dirty" then
+                    i = i + 1
+                    local copy = changed[i]
+                    if copy then
+                        for npc in pairs(copy.npcs or {}) do dirty[npc] = true end
+                    elseif not next(dirty) then
+                        npcs, phase = baseNpcs, "done"
+                    else
+                        phase, i = "rejoin", 0
+                        -- a new table: the creature cache tells what changed by comparing it with the last
+                        for npc, text in pairs(baseNpcs) do npcs[npc] = text end
+                        for npc in pairs(dirty) do names[#names + 1] = npc end
+                    end
+                elseif phase == "rejoin" then
+                    -- in the order the full join takes
+                    i = i + 1
+                    local npc = names[i]
+                    if npc then
+                        local parts = {}
+                        for _, install in ipairs(list) do
+                            local copy = out[install]
+                            local text = copy and copy.npcs and copy.npcs[npc]
+                            if text then parts[#parts + 1] = (copy.from or install) .. "\t" .. text end
+                        end
+                        npcs[npc] = parts[1] and table.concat(parts, "\n") or nil
+                    else
+                        phase = "done"
                     end
                 else
                     i = i + 1
@@ -850,8 +973,20 @@ do
     end
 end
 
+-- Compact copies whose loot is kept, by install. One without (saved by an older version, or in another language) is read
+-- in the background, and the totals redone once it is
+function Share.LeanLoot()
+    local out, peers, missing = {}, CS.data.peers, false
+    for install, l in pairs(CS.data.lean) do
+        if not peers[install] then
+            if Kept(l) then out[install] = l else missing = true end
+        end
+    end
+    if missing then Share.LeanCopies() end
+    return out
+end
+
 function Share.LeanCopies()
-    leanUsedAt = GetTime()
     if not next(CS.data.lean) then return {} end
     if leanFullFor ~= leanVersion then ReadLean() end
     if leanFullFor ~= leanVersion then leanShort = true end
