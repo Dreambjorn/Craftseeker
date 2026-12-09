@@ -28,5 +28,7 @@ Share\Format.lua
 Share\Copies.lua
 Share\Relay.lua
 Listener.lua
-Browser.lua
+Browser\List.lua
+Browser\Detail.lua
+Browser\Window.lua
 Options.lua
