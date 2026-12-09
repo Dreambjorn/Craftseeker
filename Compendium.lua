@@ -235,6 +235,8 @@ local function ItemWays(itemID)
     if CS:GetMakers(itemID) or (CS.BUILTIN_DEVICES and CS.BUILTIN_DEVICES[itemID]) then any.Crafting = true end
     if CS.DISENCHANT_RULES[itemID] then any.Disenchanting = true end
     if CS.ABILITY_SOURCES[itemID] then any["Class abilities"] = true end
+    -- each source lookup below may take several ms, so the frame's share is checked before it too
+    Pause()
     for _, g in ipairs(CS:GetGatherRates(itemID) or {}) do
         if g.kind == "k" then
             Note(ways, NpcZones(g.id), g.p or "Skinning", any)
@@ -247,6 +249,7 @@ local function ItemWays(itemID)
         end
         Pause()
     end
+    Pause()
     local ids = CS:ItemSourceIds(itemID)
     for _, id in ipairs(ids.objects) do
         local how = id == CS.FISHING_BOBBER and "Fishing" or CS:NodeProf(id)
@@ -254,6 +257,7 @@ local function ItemWays(itemID)
         Pause()
     end
     local npcs, listed = {}, {}
+    Pause()
     for _, r in ipairs(CS:GetDropRates(itemID) or {}) do
         npcs[#npcs + 1], listed[r.npc] = r.npc, true
     end
@@ -265,15 +269,20 @@ local function ItemWays(itemID)
         Note(ways, NpcZones(npc), "Drops", any)
         Pause()
     end
+    Pause()
     for _, z in ipairs(CS:FishZones(itemID)) do Note(ways, { z.zone }, "Fishing", any) end
     for _, npc in ipairs(ids.vendors) do
         Note(ways, NpcZones(npc), "Vendors", any)
         Pause()
     end
+    Pause()
     for _, v in ipairs(CS:GetVendors(itemID) or {}) do Note(ways, { v.zone }, "Vendors", any) end
+    Pause()
+    -- seen is made for this call alone, so its walk may pause
     local seen, own = CS:SeenPrices(itemID)
     for npc in pairs(seen) do
         if CS:CanBuyFrom(npc, own[npc] ~= nil) then Note(ways, NpcZones(npc), "Vendors", any) end
+        Pause()
     end
     if #ids.containers > 0 then any.Containers = true end
     return ways, any
