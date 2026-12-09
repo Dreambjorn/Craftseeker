@@ -380,13 +380,36 @@ function CS:SeenObjectPin(objectID)
     return p and { p[1], p[2] / 1000, p[3] / 1000 } or nil
 end
 
--- Zones an object was looted in, by us and other Craftseeker users, most loots first
+-- Other players' loots of an object, kept until their copies change: { order = zones as first read, n = { [zone] =
+-- times } }. A page of nodes read every copy for each node, up to 26 ms
+local objectTimes, objectTimesFor = {}, nil
+local function SharedObjectTimes(self, objectID)
+    local version = self.sourceVersion and self.sourceVersion.shared or 0
+    if objectTimesFor ~= version then
+        wipe(objectTimes)
+        objectTimesFor = version
+    end
+    local hit = objectTimes[objectID]
+    if hit then return hit end
+    hit = { order = {}, n = {} }
+    for _, peer in pairs(self:Copies()) do
+        for zone, n in pairs(peer.objects and peer.objects[objectID] or {}) do
+            if not hit.n[zone] then hit.order[#hit.order + 1] = zone end
+            hit.n[zone] = (hit.n[zone] or 0) + n
+        end
+    end
+    objectTimes[objectID] = hit
+    return hit
+end
+
+-- Zones an object was looted in, by us and other Craftseeker users, most loots first. Ours are read live: a loot
+-- adds to them in place
 function CS:SeenObjectZones(objectID)
     local times = {}
     for zone, n in pairs(self.data.objects[objectID] or {}) do times[zone] = n end
-    for _, peer in pairs(self:Copies()) do
-        for zone, n in pairs(peer.objects and peer.objects[objectID] or {}) do times[zone] = (times[zone] or 0) + n end
-    end
+    -- zones added in the order the copies gave them, so ties sort as they did
+    local shared = SharedObjectTimes(self, objectID)
+    for _, zone in ipairs(shared.order) do times[zone] = (times[zone] or 0) + shared.n[zone] end
     local out = {}
     for zone in pairs(times) do out[#out + 1] = zone end
     table.sort(out, function(a, b) return times[a] > times[b] end)
