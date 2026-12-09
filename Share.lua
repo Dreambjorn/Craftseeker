@@ -1050,39 +1050,80 @@ local function Fits(size, freeOnly)
     return used - (freeOnly and 0 or spare) + size <= PEERS_MAX
 end
 
--- Over PEERS_MAX, makes compact those only one player vouched for and those silent the longest, but never keep, the one
--- just stored: relaying could otherwise slow every login and logout. However long silent, none goes before that
-function Share.Trim(keep)
-    local peers, now, list, total, converted = CS.data.peers, time(), {}, 0, false
-    for install, peer in pairs(peers) do
-        peer.at, peer.size = peer.at or now, peer.size or Bytes(peer)
-        list[#list + 1], total = install, total + peer.size
-    end
-    if total > PEERS_MAX then
+do
+    -- Whole copies in the order Trim makes them compact, and the bytes they take
+    local function TrimOrder()
+        local peers, now, list, total = CS.data.peers, time(), {}, 0
+        for install, peer in pairs(peers) do
+            peer.at, peer.size = peer.at or now, peer.size or Bytes(peer)
+            list[#list + 1], total = install, total + peer.size
+        end
         local solo = CS.data.solo
         table.sort(list, function(a, b)
             local sa, sb = solo["c:" .. a] ~= nil, solo["c:" .. b] ~= nil
             if sa ~= sb then return sa end
             return peers[a].at < peers[b].at
         end)
+        return list, total
+    end
+
+    -- Compact texts made ahead, a few ms a frame, by the whole copy they were made from: copies are replaced, never changed
+    local precompacted = setmetatable({}, { __mode = "k" })
+    local unpackable = setmetatable({}, { __mode = "k" }) -- whole copies that failed to be made compact: tried once
+
+    -- Before a whole copy of size is stored for keep, makes compact, with pauses, those its Trim will: in one go, a big one
+    -- took 5 ms of a frame
+    function Share.Precompact(keep, size, pause)
+        local peers = CS.data.peers
+        local list, total = TrimOrder()
+        total = total + size - (peers[keep] and peers[keep].size or 0)
         for _, install in ipairs(list) do
-            if total <= PEERS_MAX then break end
-            if install ~= keep then
-                -- kept compact, so nothing of it goes
-                local peer = peers[install]
-                local ok, packed = pcall(Share.Compacted, peer)
-                if ok and packed then
-                    CS.data.lean[install] = { stamp = peer.stamp, at = peer.at, packed = packed, from = peer.from,
-                        relayed = peer.relayed }
+            if total <= PEERS_MAX then return end
+            local peer = peers[install]
+            if install ~= keep and peer and not unpackable[peer] then
+                -- its own coroutine stands in for pcall: one that fails is left to Trim, as before
+                local co, ok, packed = coroutine.create(function() return Share.Compacted(peer, coroutine.yield) end)
+                while not precompacted[peer] do
+                    ok, packed = coroutine.resume(co)
+                    if not ok or coroutine.status(co) == "dead" then
+                        precompacted[peer] = ok and packed or nil
+                        break
+                    end
+                    pause()
                 end
-                total, peers[install] = total - peer.size, nil
-                converted = true
+                total = total - peer.size
             end
         end
     end
-    usedAt = nil
-    if converted then Share.TrimLean() end
-    CS:CountsChanged(false, "shared")
+
+    -- Over PEERS_MAX, makes compact those only one player vouched for and those silent the longest, but never keep, the one
+    -- just stored: relaying could otherwise slow every login and logout. However long silent, none goes before that
+    function Share.Trim(keep)
+        local peers, converted = CS.data.peers, false
+        local list, total = TrimOrder()
+        if total > PEERS_MAX then
+            for _, install in ipairs(list) do
+                if total <= PEERS_MAX then break end
+                local peer = peers[install]
+                if install ~= keep and not unpackable[peer] then
+                    -- kept compact, so nothing of it goes; one that can't be stays whole, over the room
+                    local ok, packed = precompacted[peer] ~= nil, precompacted[peer]
+                    if not ok then ok, packed = pcall(Share.Compacted, peer) end
+                    if ok and packed then
+                        CS.data.lean[install] = { stamp = peer.stamp, at = peer.at, packed = packed, from = peer.from,
+                            relayed = peer.relayed }
+                        total, peers[install] = total - peer.size, nil
+                        converted = true
+                    else
+                        unpackable[peer] = true
+                    end
+                end
+            end
+        end
+        usedAt = nil
+        if converted then Share.TrimLean() end
+        CS:CountsChanged(false, "shared")
+    end
 end
 
 -- Stores an install's copy. A new one needs room: free, or also what a new one may push out unless freeOnly. One too
@@ -1617,8 +1658,8 @@ local function RelayText(key, pause)
 end
 
 -- A copy we read, compressed as compact copies keep it
-function Share.Compacted(peer)
-    return Pack(SerializeSource(peer, false, RELAY_MAX_TEXT))
+function Share.Compacted(peer, pause)
+    return Pack(SerializeSource(peer, false, RELAY_MAX_TEXT, pause))
 end
 
 -- Sends one source, as text if already built (false: nothing); onSent runs once its last piece is out. Returns how
@@ -1776,6 +1817,7 @@ do
             end
             -- no "from": the data is the install's own, so two relays of it never pass for two players
             local read = ReadPeer(text, { stamp = stamp, relayed = sender, at = time() }, pause)
+            if kind == "c" and Newer() then Share.Precompact(id, read.size, pause) end
             -- a compact one is read as we keep a whole copy, so its names are in our language
             return read, kind == "l" and Pack(SerializeSource(read, false, RELAY_MAX_TEXT, pause)) or nil
         end, function(read, more)
