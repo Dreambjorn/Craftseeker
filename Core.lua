@@ -158,7 +158,7 @@ function CS:OnInitialize()
     self:RegisterChatCommand("craftseeker", "SlashCommand")
 end
 
--- What other players share later loads as it arrives (Share.lua)
+-- What other players share later loads as it arrives (Share\)
 function CS:OnEnable()
     C_Timer.After(5, function()
         self:LoadGathered(self.data.gather)

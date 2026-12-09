@@ -1,0 +1,617 @@
+-- Craftseeker: trades loot counts with every other Craftseeker user: a hidden channel, the guild, the group, friends
+local _, CS = ...
+local Share = CS:NewModule("Share", "AceEvent-3.0", "AceTimer-3.0", "AceBucket-3.0")
+-- What the Share files use of each other's; each binds a name at load, so only one an earlier file set
+local private = {}
+Share.private = private
+
+local CHUNK = 200          -- addon messages carry 255 bytes; the rest is the header
+local MAX_TIMES = 1000000  -- more corpses or tries than this in one record are made up
+local MAX_SEEN = 300       -- the most times one install may have seen something in a zone
+local MAX_PROVEN = 1000    -- proven recipes one install sends or we keep
+local MAX_MISSES = 1000    -- sources one install tried and found nothing counted in, sent or kept
+local Deflate = LibStub("LibDeflate")
+
+local GATHER_PROFS = { Skinning = true, Mining = true, Herbalism = true, Cultivation = true, Chest = true, Container = true,
+    Disenchanting = true }
+
+-- Zone names travel with the game's area ids ("w,zone:id,..."), so each client shows them in its own language; ours are
+-- read from the game a few thousand a frame after login. Older versions skip the entry
+local AREA_IDS = 20000
+local areaOf = {}               -- [zone name in our language] = its lowest area id
+
+local function ScanAreas(from)
+    for id = from, math.min(from + 1999, AREA_IDS) do
+        local ok, name = pcall(C_Map.GetAreaInfo, id)
+        if ok and name and not CS.IsSecret(name) and name ~= "" and not areaOf[name] then areaOf[name] = id end
+    end
+    if from + 2000 <= AREA_IDS then C_Timer.After(0, function() ScanAreas(from + 2000) end) end
+end
+
+-- British and American English clients name everything alike
+local function Language(locale)
+    return locale == "enGB" and "enUS" or locale
+end
+
+-- Zone names can hold the separators, so ",", ";", ":" and "%" travel as %XX
+local function Escape(text)
+    return (text:gsub("[%%,;:]", function(c) return ("%%%02X"):format(c:byte()) end))
+end
+
+-- Text from other players never carries "|" codes into our window
+local Unescape
+do
+    -- one function for every call: a function written inline is a new closure each time
+    local function Hex(h) return string.char(tonumber(h, 16)) end
+    function Unescape(text)
+        if text:find("%", 1, true) then text = text:gsub("%%(%x%x)", Hex) end
+        if text == "" or #text > 60 or text:find("|", 1, true) then return nil end
+        return text
+    end
+end
+
+-- into: a table to fill in place of a new one
+local function ParsePin(field, into)
+    local m, x, y = (field or ""):match("^@(%d+):(%d+):(%d+)$")
+    m, x, y = tonumber(m), tonumber(x), tonumber(y)
+    if m and x > 0 and x < 1000 and y > 0 and y < 1000 then
+        if not into then return { m, x, y } end
+        into[1], into[2], into[3] = m, x, y
+        return into
+    end
+end
+
+local function ParseZones(fields, from, cap)
+    local out = {}
+    for i = from, #fields do
+        local zone, n = fields[i]:match("^(.+):(%d+)$")
+        zone, n = zone and Unescape(zone), tonumber(n)
+        if zone and zone ~= "?" and n and n > 0 then out[zone] = math.min(n, cap) end
+    end
+    return out
+end
+
+-- A player's creatures and prices are kept as texts: as tables they took five times the memory
+--   npcs[npc] = "name,lo,hi,@map:x:y,zone:times,...;rank,faction", as they travel; no ";" when neither is known
+--   prices[itemID] = "npc:copper:stack:at:copper:...,npc:...", at = standing * 10 + Bartering rank; "L" ends one
+--   whose stock sells out
+local function NpcText(e)
+    local fields = { Escape(e.n or ""), e.lo or 0, e.hi or 0,
+        e.p and ("@%d:%d:%d"):format(e.p[1], e.p[2], e.p[3]) or "@" }
+    for zone, n in pairs(e.z or {}) do fields[#fields + 1] = Escape(zone) .. ":" .. n end
+    local text = table.concat(fields, ",")
+    return (e.r or e.f) and text .. ";" .. (e.r or 0) .. "," .. (e.f or 0) or text
+end
+
+local function PriceListText(vendors)
+    local list = {}
+    for npc, p in pairs(vendors) do
+        local fields = { npc, p[1], p[2] }
+        for at, copper in pairs(p.s or {}) do
+            fields[#fields + 1] = at
+            fields[#fields + 1] = copper
+        end
+        list[#list + 1] = table.concat(fields, ":") .. (p.l and "L" or "")
+    end
+    return table.concat(list, ",")
+end
+
+local function Known(text)
+    local n = tonumber(text)
+    return n ~= 0 and n or nil
+end
+
+-- A creature's text as the table our own have, or nil for none. reuse: one kept table refilled, good until the next
+-- such read; a page reads thousands, each used and dropped at once
+do
+    local kept, keptZones, keptPin = {}, {}, {}
+    function CS.ReadNpc(text, reuse)
+        if not text then return nil end
+        local name, lo, hi, pin, zones, rank, faction = text:match("^([^,]*),([^,]*),([^,]*),([^,;]*)([^;]*);?([^,]*),?(.*)$")
+        local z, at = reuse and wipe(keptZones) or {}, 1
+        zones = zones or ""
+        while true do
+            local _, last, zone, n = zones:find(",([^,:]+):(%d+)", at)
+            if not last then break end
+            z[Unescape(zone) or ""] = tonumber(n)
+            at = last + 1
+        end
+        z[""], z["?"] = nil, nil
+        local e = reuse and kept or {}
+        e.n, e.lo, e.hi, e.p, e.z, e.r, e.f = name and Unescape(name), Known(lo), Known(hi), ParsePin(pin, reuse and keptPin),
+            z, Known(rank), Known(faction)
+        return e
+    end
+end
+
+-- A price text as { [npc] = { copper per stack, stack, s = { [at] = copper }, l = stock sells out } }, empty for none.
+-- Read entry by entry from a position: a pattern iterator is a new closure each time
+function CS.ReadPrices(text)
+    local out, at = {}, 1
+    text = text or ""
+    while at <= #text do
+        local _, last, npc, copper, stack, rest = text:find("^(%d+):(%d+):(%d+)([^,]*),?", at)
+        if last then
+            local p = { tonumber(copper), tonumber(stack) }
+            if rest ~= "" then
+                for when, paid in rest:gmatch(":(%d+):(%d+)") do
+                    p.s = p.s or {}
+                    p.s[tonumber(when)] = tonumber(paid)
+                end
+                if rest:sub(-1) == "L" then p.l = true end
+            end
+            out[tonumber(npc)] = p
+            at = last + 1
+        else
+            -- not an entry: on to the next
+            local comma = text:find(",", at, true)
+            if not comma then break end
+            at = comma + 1
+        end
+    end
+    return out
+end
+
+-- Our counts as text: "npc,opened,item:drops,...;" for creatures that matter to drop rates
+-- Receivers take at most 200 chunks, so the text stops short of that, most useful entries first
+local MAX_TEXT = 200 * CHUNK - 1000
+-- a relayed source has no 200-piece limit to fit, only a sane ceiling; parts fit that text at 2:1 (measured 2.0-2.6)
+local RELAY_MAX_TEXT, RELAY_MAX_PARTS = 300000, 1000
+
+-- Relays and digests are compressed by the game: LibDeflate in Lua stalls frames on a source of hundreds of KB.
+-- Only its addon-channel escaping is used, which costs little and adds about 1%, where Base64 would add a third.
+local function Pack(text)
+    local packed = C_EncodingUtil.CompressString(text)
+    return packed and Deflate:EncodeForWoWAddonChannel(packed)
+end
+
+-- the game's decompression takes no output limit: a text past any real source's is a crafted one, dropped unread.
+-- It raises an error on data it can't read, where nil sends the transfer to the next holder
+local function Unpack(data)
+    local raw = Deflate:DecodeForWoWAddonChannel(data)
+    local ok, text = pcall(C_EncodingUtil.DecompressString, raw or "")
+    if ok and raw and type(text) == "string" and #text <= RELAY_MAX_TEXT then return text end
+end
+
+-- One source's data (counts, prices, gather, npcs and the rest) as text: ours (own = true) in the shapes Parse returns,
+-- less creatures that matter to nothing; another install's as we keep it
+local function SerializeSource(src, own, cap, pause)
+    local parts, size, limit, zones = {}, 0, cap or MAX_TEXT, {}
+    local function Add(fields)
+        local entry = table.concat(fields, ",")
+        if pause then pause() end
+        if size + #entry + 1 > limit then return end
+        parts[#parts + 1] = entry
+        size = size + #entry + 1
+    end
+    -- the language its names are in, as "l<locale>" (older versions skip it)
+    local locale = own and GetLocale() or src.locale
+    if locale then Add({ "l" .. locale }) end
+    for npc, c in pairs(src.counts or {}) do
+        -- ours go out without what was skinned; other players' as they came, for the readers to clean
+        local opened = c.opened or 0
+        if own then opened = CS.LootedCorpses(opened, c.items) end
+        if opened > 0 and (not own or c.items or CS:CountsEmpty(npc)) then
+            local fields = { npc, opened }
+            for item, n in pairs(c.items or {}) do
+                if not (own and CS.SKINS[item]) then fields[#fields + 1] = item .. ":" .. n end
+            end
+            Add(fields)
+        end
+    end
+    -- vendor prices as "v<npc>,item:copper:stack,...": older versions skip an entry that doesn't start with a number
+    -- and what each depends on as "s<npc>,item:standing * 10 + Bartering rank:copper,..." (older versions skip it),
+    -- and wares whose stock sells out as "u<npc>,item,..." (older versions skip it)
+    local byNpc, standings, limited = {}, {}, {}
+    for item, vendors in pairs(src.prices or {}) do
+        for npc, p in pairs(own and vendors or CS.ReadPrices(vendors)) do
+            byNpc[npc] = byNpc[npc] or { "v" .. npc }
+            table.insert(byNpc[npc], item .. ":" .. p[1] .. ":" .. p[2])
+            for at, copper in pairs(p.s or {}) do
+                standings[npc] = standings[npc] or { "s" .. npc }
+                table.insert(standings[npc], item .. ":" .. at .. ":" .. copper)
+            end
+            if p.l then
+                limited[npc] = limited[npc] or { "u" .. npc }
+                table.insert(limited[npc], item)
+            end
+        end
+        if pause then pause() end
+    end
+    for _, fields in pairs(byNpc) do Add(fields) end
+    for _, fields in pairs(standings) do Add(fields) end
+    for _, fields in pairs(limited) do Add(fields) end
+    -- what vendors ask besides money as "x<npc>,item:stack:i<item>:count:c<currency>:count,..." (older versions skip)
+    local asks = {}
+    for item, vendors in pairs(src.costs or {}) do
+        for npc, c in pairs(vendors) do
+            asks[npc] = asks[npc] or { "x" .. npc }
+            local field = { item, c.stack }
+            for i = 1, #c, 3 do field[#field + 1] = c[i] .. c[i + 1] .. ":" .. c[i + 2] end
+            table.insert(asks[npc], table.concat(field, ":"))
+        end
+    end
+    for _, fields in pairs(asks) do Add(fields) end
+    -- recipes a game proved, as "pr,<recipe>,..." (older versions skip it); ours the built-in data hides go here
+    local hidden, confirmed = {}, {}
+    for id in pairs(src.proven or {}) do
+        local list = (not own or CS:NeedsProof(id)) and hidden or confirmed
+        list[#list + 1] = id
+    end
+    local sentProven = 0
+    local function AddProven(list)
+        table.sort(list)
+        local n = math.min(#list, MAX_PROVEN - sentProven)
+        for i = 1, n, 40 do Add({ "pr", table.concat(list, ",", i, math.min(i + 39, n)) }) end
+        sentProven = sentProven + math.max(n, 0)
+    end
+    -- gathering as "k<npc>,profession,times,,item:drops,..." (corpses), "g<object>,profession,times,name,..." (nodes) and
+    -- "c<item>,Container,times,,..." (containers) and "e<item>,Disenchanting,times,,..." (older versions skip both)
+    for kind, book in pairs(src.gather or {}) do
+        for id, e in pairs(book) do
+            if (e.k or 0) > 0 and e.i and next(e.i) then
+                local fields = { kind .. id, e.p or "", e.k, Escape(e.n or "") }
+                for item, n in pairs(e.i) do fields[#fields + 1] = item .. ":" .. n end
+                Add(fields)
+            end
+        end
+    end
+    -- object places as "o<object>,@map:x:y,zone:times,...", zone names escaped
+    for id, places in pairs(src.objects or {}) do
+        local pin = src.objectPins and src.objectPins[id]
+        local fields = { "o" .. id, pin and ("@%d:%d:%d"):format(pin[1], pin[2], pin[3]) or "@" }
+        for zone, n in pairs(places) do
+            zones[zone] = true
+            fields[#fields + 1] = Escape(zone) .. ":" .. n
+        end
+        Add(fields)
+    end
+    -- fishing as "h<item>,zone:catches,...", zone names escaped (older versions skip it)
+    for item, places in pairs(src.fish or {}) do
+        if next(places) then
+            local fields = { "h" .. item }
+            for zone, n in pairs(places) do
+                zones[zone] = true
+                fields[#fields + 1] = Escape(zone) .. ":" .. n
+            end
+            Add(fields)
+        end
+    end
+    -- trainers as "t<npc>,recipe:copper,..." (older versions skip it)
+    for npc, book in pairs(src.trainers or {}) do
+        local fields = { "t" .. npc }
+        for id, copper in pairs(book) do fields[#fields + 1] = id .. ":" .. copper end
+        if #fields > 1 then Add(fields) end
+    end
+    -- and their prices by standing as "p<npc>,recipe:standing:copper,..." (older versions skip it)
+    for npc, book in pairs(src.trainerPrices or {}) do
+        local fields = { "p" .. npc }
+        for id, prices in pairs(book) do
+            for standing, copper in pairs(prices) do fields[#fields + 1] = id .. ":" .. standing .. ":" .. copper end
+        end
+        if #fields > 1 then Add(fields) end
+    end
+    -- quests as "q<quest>,name,giver,factions,item,...", for quests rewarding reagents or recipe items
+    for id, q in pairs(src.quests or {}) do
+        local fields = { "q" .. id, Escape(q.n or ""), q.g or 0, q.s or 0 }
+        for item in pairs(q.i) do fields[#fields + 1] = item end
+        Add(fields)
+    end
+    AddProven(hidden)
+    -- creatures as "n<npc>,name,lo,hi,@map:x:y,zone:times,..."
+    for npc, e in pairs(src.npcs or {}) do
+        local seen, ranked = (own and NpcText(e) or e):match("^([^;]*);?(.*)$")
+        for zone in seen:gmatch(",([^,:@]+):%d+") do zones[Unescape(zone) or ""] = true end
+        Add({ "n" .. npc, seen })
+        -- rank and faction in an entry of their own ("f<npc>,rank,faction"), which 1.0.0 skips
+        if ranked ~= "" then Add({ "f" .. npc, ranked }) end
+    end
+    -- the area id of each zone named, where the game knows it
+    local ids = {}
+    for zone in pairs(zones) do
+        if areaOf[zone] then ids[#ids + 1] = Escape(zone) .. ":" .. areaOf[zone] end
+    end
+    table.sort(ids)
+    for i = 1, #ids, 40 do Add({ "w", table.concat(ids, ",", i, math.min(i + 39, #ids)) }) end
+    -- ours the built-in data confirms after the creatures, so a full text loses them first: older releases still hide them
+    AddProven(confirmed)
+    -- tries that gave nothing counted as "z<kind>,<profession of corpses>,id:times,..." (older versions skip it). Last, so
+    -- a full text loses these first, and the most tried first: those change a rate most
+    local misses, missed = {}, src.misses or {}
+    for key in pairs(missed) do
+        if key:find("^[kgce]%d+:?%a*$") then misses[#misses + 1] = key end
+    end
+    table.sort(misses, function(a, b)
+        if missed[a] ~= missed[b] then return missed[a] > missed[b] end
+        return a < b
+    end)
+    for i = 1, math.min(#misses, MAX_MISSES), 40 do
+        local heads, byHead = {}, {}
+        for j = i, math.min(i + 39, #misses, MAX_MISSES) do
+            local kind, id, prof = misses[j]:match("^([kgce])(%d+):?(%a*)$")
+            local head = "z" .. kind .. "," .. prof
+            if not byHead[head] then
+                byHead[head] = { head }
+                heads[#heads + 1] = head
+            end
+            table.insert(byHead[head], id .. ":" .. missed[misses[j]])
+        end
+        for _, head in ipairs(heads) do Add(byHead[head]) end
+    end
+    return table.concat(parts, ";")
+end
+
+-- Paused, it walks copies of our tables: a loot between two frames may add a key, which a walk can't take midway
+function Share:Serialize(cap, pause)
+    local d, fish = CS.data, {}
+    for item, s in pairs(d.sources) do
+        if s.fish then fish[item] = s.fish end
+    end
+    local function Keep(t)
+        if not pause or not t then return t end
+        local copy = {}
+        for k, v in pairs(t) do copy[k] = v end
+        return copy
+    end
+    local gather = d.gather
+    if pause then
+        gather = {}
+        for kind, book in pairs(d.gather) do gather[kind] = Keep(book) end
+    end
+    return SerializeSource({ counts = Keep(d.counts), prices = Keep(d.prices), gather = gather,
+        objects = Keep(d.objects), objectPins = d.objectPins, fish = fish, quests = Keep(d.quests), proven = d.proven,
+        npcs = Keep(d.npcs), trainers = Keep(d.trainers), trainerPrices = Keep(d.trainerPrices), costs = d.costs,
+        -- the cut replies go to older versions, which can't read these
+        misses = cap and CS:OwnMisses(pause) or nil }, true, cap, pause)
+end
+
+-- Their counts and vendor prices back, checked: whole numbers only, drops never above corpses, at most MAX_TIMES
+-- corpses each, prices below 10,000 gold. Counts stay as sent, so passing them on changes nothing; the rates weigh them.
+-- pause(), if given, is called between entries
+function Share.Parse(text, pause)
+    local counts, prices, objects, objectPins, npcs, gather, quests = {}, {}, {}, {}, {}, { k = {}, g = {}, c = {}, e = {} }, {}
+    local proven, nProven, fish, locale, trainers = {}, 0, {}, nil, {}
+    local standings, taught, trainerPrices = {}, {}, {}
+    local misses, nMisses, areas, costs, limits = {}, 0, {}, {}, {}
+    for entry in text:gmatch("[^;]+") do
+        local fields = { strsplit(",", entry) }
+        locale = locale or fields[1]:match("^l(%a%a%a%a)$")
+        for i = 2, fields[1] == "w" and #fields or 0 do
+            local zone, id = fields[i]:match("^(.+):(%d+)$")
+            zone, id = zone and Unescape(zone), tonumber(id)
+            if zone and id and id > 0 and id <= AREA_IDS then areas[zone] = id end
+        end
+        if fields[1] == "pr" then
+            for i = 2, #fields do
+                local id = tonumber(fields[i])
+                if id and id > 0 and id < 2 ^ 31 and id == math.floor(id) and nProven < MAX_PROVEN and not proven[id] then
+                    proven[id], nProven = true, nProven + 1
+                end
+            end
+        end
+        local gkind, gid = fields[1]:match("^([kgce])(%d+)$")
+        local times = tonumber(fields[3])
+        gid = tonumber(gid)
+        if gkind and gid and GATHER_PROFS[fields[2]] and times and times > 0 and times <= MAX_TIMES
+            and times == math.floor(times) then
+            local e = { p = fields[2], k = times, n = fields[4] and Unescape(fields[4]), i = {} }
+            for i = 5, #fields do
+                local item, n = fields[i]:match("^(%d+):(%d+)$")
+                item, n = tonumber(item), tonumber(n)
+                if item and n and n <= times then e.i[item] = n end
+            end
+            gather[gkind][gid] = e
+        end
+        local missed = fields[1]:match("^z([kgce])$")
+        if missed and (missed ~= "k" or GATHER_PROFS[fields[2]]) then
+            for i = 3, #fields do
+                local id, n = fields[i]:match("^(%d+):(%d+)$")
+                id, n = tonumber(id), tonumber(n)
+                if id and id > 0 and id < 2 ^ 31 and n > 0 and n <= MAX_TIMES and nMisses < MAX_MISSES then
+                    local key = missed .. id .. (missed == "k" and ":" .. fields[2] or "")
+                    if not misses[key] then misses[key], nMisses = n, nMisses + 1 end
+                end
+            end
+        end
+        local object = tonumber(fields[1]:match("^o(%d+)$"))
+        if object then
+            objectPins[object] = ParsePin(fields[2])
+            objects[object] = ParseZones(fields, 3, MAX_SEEN)
+        end
+        local fished = tonumber(fields[1]:match("^h(%d+)$"))
+        if fished then fish[fished] = ParseZones(fields, 2, MAX_SEEN) end
+        local npc = tonumber(fields[1]:match("^n(%d+)$"))
+        if npc and #fields >= 5 then
+            local lo, hi = tonumber(fields[3]), tonumber(fields[4])
+            local e = npcs[npc] or {}
+            npcs[npc] = e
+            e.n, e.lo = Unescape(fields[2]), lo and lo > 0 and lo <= 100 and lo % 1 == 0 and lo or nil
+            e.hi, e.p, e.z = hi and hi > 0 and hi <= 100 and hi % 1 == 0 and hi or nil, ParsePin(fields[5]), ParseZones(fields, 6, MAX_SEEN)
+        end
+        local quest = tonumber(fields[1]:match("^q(%d+)$"))
+        if quest and #fields >= 5 then
+            local giver, sides = tonumber(fields[3]), tonumber(fields[4])
+            local q = { n = Unescape(fields[2]), g = giver and giver > 0 and giver or nil,
+                s = sides and sides >= 1 and sides <= 3 and sides or nil, i = {} }
+            for i = 5, math.min(#fields, 20) do
+                local item = tonumber(fields[i])
+                if item and item > 0 then q.i[item] = true end
+            end
+            -- one whose name another language dropped still names its giver and rewards
+            if q.s and next(q.i) then quests[quest] = q end
+        end
+        local trainer = tonumber(fields[1]:match("^t(%d+)$"))
+        for i = 2, trainer and math.min(#fields, 400) or 0 do
+            local id, copper = fields[i]:match("^(%d+):(%d+)$")
+            id, copper = tonumber(id), tonumber(copper)
+            if id and id < 2 ^ 31 and copper and copper < 1e8 then
+                trainers[trainer] = trainers[trainer] or {}
+                trainers[trainer][id] = copper
+            end
+        end
+        local teacher = tonumber(fields[1]:match("^p(%d+)$"))
+        for i = 2, teacher and math.min(#fields, 1200) or 0 do
+            local id, standing, copper = fields[i]:match("^(%d+):([1-8]):(%d+)$")
+            id, standing, copper = tonumber(id), tonumber(standing), tonumber(copper)
+            if id and copper > 0 and copper < 1e8 then taught[#taught + 1] = { teacher, id, standing, copper } end
+        end
+        local ranked = tonumber(fields[1]:match("^f(%d+)$"))
+        if ranked then
+            local rank, faction = tonumber(fields[2]), tonumber(fields[3])
+            npcs[ranked] = npcs[ranked] or { z = {} }
+            npcs[ranked].r = rank and rank >= 1 and rank <= 4 and rank or nil
+            npcs[ranked].f = faction and faction >= 1 and faction <= 3 and faction or nil
+        end
+        local vendor = tonumber(fields[1]:match("^v(%d+)$"))
+        for i = 2, vendor and #fields or 0 do
+            local item, copper, stack = fields[i]:match("^(%d+):(%d+):(%d+)$")
+            item, copper, stack = tonumber(item), tonumber(copper), tonumber(stack)
+            if item and copper and copper > 0 and copper < 1e8 and stack and stack >= 1 and stack <= 1000 then
+                prices[item] = prices[item] or {}
+                prices[item][vendor] = { copper, stack }
+            end
+        end
+        local asker = tonumber(fields[1]:match("^x(%d+)$"))
+        for i = 2, asker and #fields or 0 do
+            local item, stack, rest = fields[i]:match("^(%d+):(%d+)(.*)$")
+            item, stack = tonumber(item), tonumber(stack)
+            local c, parts = { stack = stack }, 0
+            rest = (rest or "x"):gsub(":([ic])(%d+):(%d+)", function(kind, id, count)
+                id, count, parts = tonumber(id), tonumber(count), parts + 1
+                if id > 0 and id < 2 ^ 31 and count > 0 and count < 1e7 then
+                    c[#c + 1], c[#c + 2], c[#c + 3] = kind, id, count
+                end
+                return ""
+            end)
+            if item and item < 2 ^ 31 and stack >= 1 and stack <= 1000 and rest == "" and parts >= 1 and parts <= 3
+                and #c == parts * 3 then
+                costs[item] = costs[item] or {}
+                costs[item][asker] = c
+            end
+        end
+        local seller = tonumber(fields[1]:match("^s(%d+)$"))
+        for i = 2, seller and #fields or 0 do
+            local item, at, copper = fields[i]:match("^(%d+):([1-8][0-2]):(%d+)$")
+            item, at, copper = tonumber(item), tonumber(at), tonumber(copper)
+            if item and copper > 0 and copper < 1e8 then standings[#standings + 1] = { item, seller, at, copper } end
+        end
+        local stocked = tonumber(fields[1]:match("^u(%d+)$"))
+        for i = 2, stocked and #fields or 0 do
+            local item = tonumber(fields[i])
+            if item then limits[#limits + 1] = { item, stocked } end
+        end
+        local npc, opened = tonumber(fields[1]), tonumber(fields[2])
+        if npc and opened and opened > 0 and opened <= MAX_TIMES and opened == math.floor(opened) then
+            local c = { opened = opened, items = {} }
+            for i = 3, #fields do
+                local item, n = fields[i]:match("^(%d+):(%d+)$")
+                item, n = tonumber(item), tonumber(n)
+                if item and n and n <= opened then c.items[item] = n end
+            end
+            counts[npc] = c
+        end
+        if pause then pause() end
+    end
+    for _, e in ipairs(standings) do
+        local p = prices[e[1]] and prices[e[1]][e[2]]
+        if p then
+            p.s = p.s or {}
+            p.s[e[3]] = e[4]
+        end
+    end
+    for _, e in ipairs(limits) do
+        local p = prices[e[1]] and prices[e[1]][e[2]]
+        if p then p.l = true end
+    end
+    for _, e in ipairs(taught) do
+        local npc, id = e[1], e[2]
+        if trainers[npc] and trainers[npc][id] then
+            trainerPrices[npc] = trainerPrices[npc] or {}
+            trainerPrices[npc][id] = trainerPrices[npc][id] or {}
+            trainerPrices[npc][id][e[3]] = e[4]
+        end
+    end
+    return counts, prices, objects, objectPins, npcs, gather, quests, proven, fish, locale, trainers, trainerPrices,
+        next(misses) and misses or nil, next(areas) and areas or nil, next(costs) and costs or nil
+end
+
+-- Zones sent with their area ids come in our language; other text in another or an unknown one is dropped, unless
+-- keep(text) allows it: counts stay, and rows fall back to QuestieDB's or the built-in names
+local function KeepNames(peer, keep, areas, pause)
+    local same = Language(peer.locale) == Language(GetLocale())
+    if same and not areas then return peer end
+    keep = keep or function() return same end
+    local function Zones(t)
+        local out = {}
+        for zone, n in pairs(t or {}) do
+            local id = areas and areas[zone]
+            local name = id and C_Map.GetAreaInfo(id)
+            if not name or CS.IsSecret(name) or name == "" then name = keep(zone) and zone or nil end
+            if name then out[name] = math.min((out[name] or 0) + n, MAX_SEEN) end
+        end
+        return out
+    end
+    for _, book in pairs(peer.gather or {}) do
+        for _, e in pairs(book) do
+            if e.n and not keep(e.n) then e.n = nil end
+        end
+        if pause then pause() end
+    end
+    for _, e in pairs(peer.npcs or {}) do
+        if e.n and not keep(e.n) then e.n = nil end
+        e.z = Zones(e.z)
+        if pause then pause() end
+    end
+    for id, zones in pairs(peer.objects or {}) do
+        peer.objects[id] = Zones(zones)
+        if pause then pause() end
+    end
+    for item, zones in pairs(peer.fish or {}) do peer.fish[item] = Zones(zones) end
+    for _, q in pairs(peer.quests or {}) do
+        if q.n and not keep(q.n) then q.n = nil end
+    end
+    -- what is left is in our language, and is passed on as such
+    if not same then peer.locale = GetLocale() end
+    return peer
+end
+
+-- About how many bytes a value takes in 64-bit Lua 5.1, where a table's slots double as it grows
+local function Bytes(v, pause)
+    if type(v) == "string" then return 32 + #v end
+    if type(v) ~= "table" then return 0 end
+    if pause then pause() end
+    local n, size, slots = 0, 64, 1
+    for _, x in pairs(v) do n, size = n + 1, size + Bytes(x, pause) end
+    while slots < n do slots = slots * 2 end
+    return size + (n == 0 and 0 or slots * (v[1] ~= nil and v[n] ~= nil and 16 or 40))
+end
+
+-- Turns an install's creatures and prices into texts, and notes how much memory it takes
+function Share.PackPeer(peer, pause)
+    for npc, e in pairs(peer.npcs or {}) do
+        peer.npcs[npc] = NpcText(e)
+        if pause then pause() end
+    end
+    for item, vendors in pairs(peer.prices or {}) do peer.prices[item] = PriceListText(vendors) end
+    peer.size = Bytes(peer, pause)
+    return peer
+end
+
+-- An install's text added to what is known of it (stamp, at and who brought it), as we keep it. Paused, it calls the
+-- functions themselves: the profiler's wrapped copies would count the frames between as their work
+local ReadPeer
+do
+    local Parse, PackPeer = Share.Parse, Share.PackPeer
+    function ReadPeer(text, peer, pause)
+        local areas
+        peer.counts, peer.prices, peer.objects, peer.objectPins, peer.npcs, peer.gather, peer.quests, peer.proven,
+            peer.fish, peer.locale, peer.trainers, peer.trainerPrices, peer.misses, areas, peer.costs =
+            (pause and Parse or Share.Parse)(text, pause)
+        return (pause and PackPeer or Share.PackPeer)(KeepNames(peer, nil, areas, pause), pause)
+    end
+end
+
+-- for the other Share files
+private.CHUNK, private.RELAY_MAX_TEXT, private.RELAY_MAX_PARTS = CHUNK, RELAY_MAX_TEXT, RELAY_MAX_PARTS
+private.Deflate, private.Pack, private.Unpack, private.ScanAreas = Deflate, Pack, Unpack, ScanAreas
+private.SerializeSource, private.KeepNames, private.Bytes, private.ReadPeer = SerializeSource, KeepNames, Bytes, ReadPeer

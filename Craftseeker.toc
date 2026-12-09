@@ -24,7 +24,9 @@ Recorder.lua
 Comms.lua
 Inventory.lua
 Compendium.lua
-Share.lua
+Share\Format.lua
+Share\Copies.lua
+Share\Relay.lua
 Listener.lua
 Browser.lua
 Options.lua
