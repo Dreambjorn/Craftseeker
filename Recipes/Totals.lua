@@ -842,6 +842,17 @@ function CS:WarmUp()
     if warmed then return end
     warmed = true
     local work = coroutine.create(function()
+        -- the window's first page lists reagents with their recipes: first, as it needs none of the sums below and a
+        -- window opened in the first seconds read them all in one frame, 25 ms
+        self:CountRecipes()
+        local reagents = {}
+        for itemID in pairs(self.usedIn) do reagents[#reagents + 1] = itemID end
+        local Next = Hold(function() return false end)
+        for _, itemID in ipairs(reagents) do
+            self:GetUses(itemID)
+            Next()
+        end
+        coroutine.yield()
         Warm(self, totalsFor, "shared", SumShared, function(t, f) sharedTotals, sharedFrom = t, f end)
         Warm(self, totalsFor, "fd", SumFD, function(t, f) fdTotals, fdFrom = t, f end)
         coroutine.yield()
@@ -880,15 +891,6 @@ function CS:WarmUp()
         self:IsSourceNpc(0)
         coroutine.yield()
         self:WarmTrainers()
-        coroutine.yield()
-        self:CountRecipes()
-        local reagents = {}
-        for itemID in pairs(self.usedIn) do reagents[#reagents + 1] = itemID end
-        local Next = Hold(function() return false end)
-        for _, itemID in ipairs(reagents) do
-            self:GetUses(itemID)
-            Next()
-        end
     end)
     local ticker
     -- profiled by name, so its slices show in /cs profiler
