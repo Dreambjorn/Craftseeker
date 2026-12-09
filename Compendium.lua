@@ -1,5 +1,6 @@
 -- Craftseeker: the reagent compendium's index, which zones each reagent comes from and how
 local _, CS = ...
+local ServesMe, MapName = CS.private.ServesMe, CS.private.MapName
 
 -- Compendium sections, alphabetical with Other last: { trade goods subclass or nil, title, item IDs placed there by hand }
 CS.REAGENT_TYPES = {
@@ -286,7 +287,12 @@ local function ItemWays(itemID)
         Pause()
     end
     Pause()
-    for _, v in ipairs(CS:GetVendors(itemID) or {}) do Note(ways, { v.zone }, "Vendors", any) end
+    -- GetVendors' walk with a pause per vendor: an item 177 vendors sell took 27 ms in one go
+    local list, mine = CS.BUILTIN_VENDORS and CS.BUILTIN_VENDORS[itemID], CS.PlayerFaction()
+    for i = 1, list and #list or 0, 6 do
+        if ServesMe(list[i], list[i + 2], mine) then Note(ways, { MapName(list[i + 3]) }, "Vendors", any) end
+        Pause()
+    end
     Pause()
     -- seen is made for this call alone, so its walk may pause
     local seen, own = CS:SeenPrices(itemID)

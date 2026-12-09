@@ -692,3 +692,6 @@ function CS:IsObtainable(recipeID)
 end
 
 CS.missingNames = {} -- [itemID] = true: shown before the client had its name
+
+-- for the compendium
+private.ServesMe, private.MapName = ServesMe, MapName
