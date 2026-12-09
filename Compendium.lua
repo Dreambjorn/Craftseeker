@@ -96,6 +96,16 @@ function CS:DisenchantTier(itemID)
     return tier or nil, tierClass[itemID]
 end
 
+-- Reads an item's tier ahead only when that asks the server nothing: the warm-up's, as a gear page's first draw read
+-- every disenchanted item's, 14 ms
+function CS:WarmDisenchantTier(itemID)
+    if tierOf[itemID] ~= nil then return end
+    local class = select(6, C_Item.GetItemInfoInstant(itemID))
+    if C_Item.IsItemDataCachedByID(itemID) or (class == 2 or class == 4) and BakedGear(self, itemID) then
+        self:DisenchantTier(itemID)
+    end
+end
+
 -- The same, and nothing for gear the game's data says can't be disenchanted
 function CS:CanDisenchant(itemID)
     local tier, class = self:DisenchantTier(itemID)

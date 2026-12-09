@@ -865,6 +865,14 @@ function CS:WarmUp()
             local sum = SumDisenchants(self, Hold(function() return disenchants ~= nil or disenchantStamp ~= stamp end))
             if sum and not disenchants and disenchantStamp == stamp then disenchants, disenchantsFor = sum, stamp end
         end
+        if disenchants then
+            local ids, Next = {}, Hold(function() return false end)
+            for id in pairs(disenchants) do ids[#ids + 1] = id end
+            for i, id in ipairs(ids) do
+                self:WarmDisenchantTier(id)
+                if i % 50 == 0 then Next() end
+            end
+        end
         -- each of these in a frame of its own; the finds over several
         coroutine.yield()
         self:WarmFinds()
