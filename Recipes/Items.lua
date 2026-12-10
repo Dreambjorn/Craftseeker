@@ -48,18 +48,48 @@ end
 -- A cached item's name never changes in a session; searches and list sorts ask for thousands. nameEpoch moves with
 -- each name learned, and named[epoch] is that item, so a search's kept matches look again at those alone
 local nameCache, nameEpoch, named = {}, 0, {}
+-- Items the client had no name for, asked again once their data arrives or the window opens: each search asked for
+-- some 2,500 of them, 7-12 ms
+local noName = {}
 function CS:ItemName(itemID, quiet)
     local name = nameCache[itemID]
     if name then return name end
-    name = C_Item.GetItemNameByID(itemID)
-    if name then
-        nameCache[itemID], nameEpoch = name, nameEpoch + 1
-        named[nameEpoch] = itemID
-        return name
+    if not noName[itemID] then
+        name = C_Item.GetItemNameByID(itemID)
+        if name then
+            nameCache[itemID], nameEpoch = name, nameEpoch + 1
+            named[nameEpoch] = itemID
+            return name
+        end
+        noName[itemID] = true
     end
     if not quiet then self.missingNames[itemID] = true end
     local baked = Baked(self, itemID)
     return baked and baked[1]
+end
+
+function CS:NameArrived(itemID)
+    noName[itemID] = nil
+end
+
+-- A name that arrived without an event, read again a few a frame: forgetting them all made the next search ask for
+-- every one, 11.7 ms
+local rechecking = false
+function CS:RecheckNoNames()
+    if rechecking or not next(noName) then return end
+    rechecking = true
+    local ids = {}
+    for id in pairs(noName) do ids[#ids + 1] = id end
+    self:InFrames("Item names", function(pause)
+        for _, id in ipairs(ids) do
+            if noName[id] then
+                noName[id] = nil
+                self:ItemName(id, true)
+            end
+            pause()
+        end
+        rechecking = false
+    end)
 end
 
 -- kept per name, not per key: a built-in name read before the client cached the item gives way to the client's own

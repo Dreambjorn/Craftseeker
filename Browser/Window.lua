@@ -1109,8 +1109,12 @@ function Browser:Show(query, fromTyping, spot)
             CS.indexHurry = false
             Browser:SaveLastPage()
         end)
-        -- every opening starts with the sections folded again, unless it reopens the window as it was left
-        state.f:HookScript("OnShow", function() if not Browser.reopening then wipe(collapsed) end end)
+        -- every opening asks again, in the background, for names the client lacked, and starts with the sections folded
+        -- again unless it reopens the window as it was left
+        state.f:HookScript("OnShow", function()
+            CS:RecheckNoNames()
+            if not Browser.reopening then wipe(collapsed) end
+        end)
         CS:ReagentIndex(Browser.IndexReady)
     end
     state.f:Show()
@@ -1262,7 +1266,9 @@ end
 -- every time it is asked, and some answer yet stay nameless: each item counts once a session.
 local redrawSoon, arrivedNames, placed = nil, {}, {}
 function Browser:ItemDataArrived(_, itemID, success)
-    if CS.IsSecret(itemID, success) or success == false or not CS.missingNames[itemID] or placed[itemID] then return end
+    if CS.IsSecret(itemID, success) or success == false then return end
+    CS:NameArrived(itemID)
+    if not CS.missingNames[itemID] or placed[itemID] then return end
     CS.missingNames[itemID] = nil
     placed[itemID], arrivedNames[itemID] = true, true
     if redrawSoon then return end
