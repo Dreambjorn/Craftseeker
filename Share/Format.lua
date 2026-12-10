@@ -161,6 +161,23 @@ function CS.ReadPrices(text)
     return out
 end
 
+-- The vendors of a price text, as ReadPrices finds them, into out as false unless already there
+function CS.ReadPriceNpcs(text, out)
+    local at = 1
+    while at <= #text do
+        local _, last, npc = text:find("^(%d+):%d+:%d+[^,]*,?", at)
+        if last then
+            npc = tonumber(npc)
+            if out[npc] == nil then out[npc] = false end
+            at = last + 1
+        else
+            local comma = text:find(",", at, true)
+            if not comma then break end
+            at = comma + 1
+        end
+    end
+end
+
 -- Our counts as text: "npc,opened,item:drops,...;" for creatures that matter to drop rates
 -- Receivers take at most 200 chunks, so the text stops short of that, most useful entries first
 local MAX_TEXT = 200 * CHUNK - 1000

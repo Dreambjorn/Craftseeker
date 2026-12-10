@@ -393,7 +393,7 @@ local function SharedObjectTimes(self, objectID)
     if hit then return hit end
     hit = { order = {}, n = {} }
     for _, peer in pairs(self:Copies()) do
-        for zone, n in pairs(peer.objects and peer.objects[objectID] or {}) do
+        for zone, n in pairs(peer.objects and peer.objects[objectID] or NONE) do
             if not hit.n[zone] then hit.order[#hit.order + 1] = zone end
             hit.n[zone] = (hit.n[zone] or 0) + n
         end
@@ -429,7 +429,7 @@ function CS:FishZones(itemID)
         if zone ~= "?" then times[zone] = (times[zone] or 0) + n end
     end
     for _, peer in pairs(self:Copies()) do
-        for zone, n in pairs(peer.fish and peer.fish[itemID] or {}) do times[zone] = (times[zone] or 0) + n end
+        for zone, n in pairs(peer.fish and peer.fish[itemID] or NONE) do times[zone] = (times[zone] or 0) + n end
     end
     local out = {}
     for zone, n in pairs(times) do out[#out + 1] = { zone = zone, n = n, own = own[zone] or 0 } end
@@ -635,6 +635,18 @@ function CS:SeenPrices(itemID)
         for npc, p in pairs(CopyPrices(self, peer, itemID) or NONE) do out[npc] = out[npc] or p end
     end
     return out, own
+end
+
+-- The vendors players saw selling an item, [npc] = true where we did: SeenPrices' walk without reading each price,
+-- for the compendium, which asks it of every reagent
+function CS:SeenPriceNpcs(itemID)
+    local out = {}
+    for npc in pairs(self.data.prices[itemID] or NONE) do out[npc] = true end
+    for _, peer in pairs(self:Copies()) do
+        local text = peer.prices and peer.prices[itemID]
+        if text then self.ReadPriceNpcs(text, out) end
+    end
+    return out
 end
 
 -- The vendors the built-in data, we or another player saw with an item's stock limited, [npc] = true

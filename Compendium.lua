@@ -295,9 +295,8 @@ local function ItemWays(itemID)
     end
     Pause()
     -- seen is made for this call alone, so its walk may pause
-    local seen, own = CS:SeenPrices(itemID)
-    for npc in pairs(seen) do
-        if CS:CanBuyFrom(npc, own[npc] ~= nil) then Note(ways, NpcZones(npc), "Vendors", any) end
+    for npc, own in pairs(CS:SeenPriceNpcs(itemID)) do
+        if CS:CanBuyFrom(npc, own) then Note(ways, NpcZones(npc), "Vendors", any) end
         Pause()
     end
     if #ids.containers > 0 then any.Containers = true end
