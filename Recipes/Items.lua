@@ -281,26 +281,49 @@ local function Obtainable(self, list)
     return hit or nil
 end
 
+-- Each list by profession and name, kept until the index changes: sorted again after every visibility change, all
+-- reagents' lists took 26 ms of one frame. Equal names go by recipe ID, so their order no longer varies
+local byName, byNameFor = {}, nil
+local function ByName(self, list)
+    if byNameFor ~= self.indexVersion then wipe(byName) byNameFor = self.indexVersion end
+    local sorted = byName[list]
+    if sorted then return sorted end
+    sorted = {}
+    for i = 1, #list do sorted[i] = list[i] end
+    local recipes = self.recipes
+    table.sort(sorted, function(a, b)
+        local A, B = recipes[a], recipes[b]
+        local pa, pb = A and A.p or "", B and B.p or ""
+        if pa ~= pb then return pa < pb end
+        local na, nb = A and A.n or "", B and B.n or ""
+        if na ~= nb then return na < nb end
+        return a < b
+    end)
+    byName[list] = sorted
+    return sorted
+end
+
 function Sorted(self, list)
-    local out, rankOf = {}, {}
-    local rank = { me = 0, alt = 1 }
-    for i = 1, #list do
-        local id = list[i]
+    local out, alts, others = {}, nil, nil
+    local sorted = ByName(self, list)
+    for i = 1, #sorted do
+        local id = sorted[i]
         local who = self:WhoKnows(id)
         if self:Shown(id, who) then
-            out[#out + 1] = id
-            rankOf[id] = rank[who or ""] or 2
+            if who == "me" then
+                out[#out + 1] = id
+            elseif who == "alt" then
+                alts = alts or {}
+                alts[#alts + 1] = id
+            else
+                others = others or {}
+                others[#others + 1] = id
+            end
         end
     end
+    for i = 1, alts and #alts or 0 do out[#out + 1] = alts[i] end
+    for i = 1, others and #others or 0 do out[#out + 1] = others[i] end
     if #out == 0 then return nil end
-    local recipes = self.recipes
-    table.sort(out, function(a, b)
-        local ra, rb = rankOf[a], rankOf[b]
-        if ra ~= rb then return ra < rb end
-        local A, B = recipes[a], recipes[b]
-        if A.p ~= B.p then return (A.p or "") < (B.p or "") end
-        return (A.n or "") < (B.n or "")
-    end)
     return out
 end
 
