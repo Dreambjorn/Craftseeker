@@ -761,7 +761,8 @@ end
 -- After login, out of combat, what the window's first page needs is built WARM_MS of each frame, as the compendium's
 -- index is: in one go it stalled the first opening. A lookup meanwhile builds as before, and the warm-up drops its copy
 local WARM_MS, WARM_TRIES = 3, 3
-local warmUntil, warmed = 0, false
+local HURRY_MS = 12 -- while the player waits on the compendium, which waits on the warm-up
+local warmUntil, warmed, warming = 0, false, nil
 
 -- Holds the work to the next frame once this one's share is used; true when gone() says it is no longer wanted
 local function Hold(gone)
@@ -894,9 +895,10 @@ function CS:WarmUp()
     end)
     local ticker
     -- profiled by name, so its slices show in /cs profiler
+    warming = work
     ticker = C_Timer.NewTicker(0, CS.Profile("Warm-up", function()
         if UnitAffectingCombat("player") then return end
-        warmUntil = debugprofilestop() + WARM_MS
+        warmUntil = debugprofilestop() + (CS.indexHurry and HURRY_MS or WARM_MS)
         local ok, err = coroutine.resume(work)
         if not ok then
             ticker:Cancel()
@@ -905,6 +907,11 @@ function CS:WarmUp()
             ticker:Cancel()
         end
     end))
+end
+
+-- True while the warm-up still has sums to build: a lookup meanwhile builds them all in one go
+function CS:WarmingUp()
+    return warming ~= nil and coroutine.status(warming) ~= "dead"
 end
 
 -- Our tries that gave nothing counted, to share: [source key] = times. Only of sources someone found something in, or

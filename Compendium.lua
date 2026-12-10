@@ -328,6 +328,10 @@ function CS:ReagentIndex(done)
     npcZones, nodeZones = {}, {}
     local job, lastProgress = building, 0
     local work = coroutine.create(function()
+        -- its lookups need every sum: opened in the first seconds, before the warm-up was done, they were built in one
+        -- frame of 785 ms. So the warm-up starts now if it hadn't, and the index waits on it
+        self:WarmUp()
+        while self:WarmingUp() do coroutine.yield() end
         for i, itemID in ipairs(items) do
             if self:GetUses(itemID) then job.ways[itemID], job.any[itemID] = ItemWays(itemID) end
             job.at = i
