@@ -2,6 +2,14 @@
 local ADDON, ns = ...
 local CS = LibStub("AceAddon-3.0"):NewAddon(ns, ADDON, "AceConsole-3.0")
 _G.Craftseeker = CS
+local loadedAt = debugprofilestop() -- for the profiler: how long the loading screen lasted after this
+-- For the profiler: whether frames update behind the loading screen, where timers wait for it to go
+CS.loadingUpdates = 0
+local updates = CreateFrame("Frame")
+updates:SetScript("OnUpdate", function(frame)
+    if CS.loadingMs or debugprofilestop() - loadedAt > 60000 then return frame:SetScript("OnUpdate", nil) end
+    CS.loadingUpdates = CS.loadingUpdates + 1
+end)
 
 local defaults = {
     global = {
@@ -175,7 +183,9 @@ function CS:OnEnable()
     C_Timer.After(60, function() self:PrefetchNames() end)
     -- behind the loading screen, where a long frame shows nothing: what the first creature under the mouse and the first
     -- reply ask for (unpacked later, up to 44 ms of a frame); data and built-in tables are ready since ADDON_LOADED
+    local since = debugprofilestop()
     self:IsSourceNpc(0)
+    self.listsMs = debugprofilestop() - since
     -- the window's first page is built from login: a piece behind the loading screen, the rest a little each frame
     self:WarmUp()
     local loading = CreateFrame("Frame")
@@ -189,6 +199,7 @@ function CS:OnEnable()
             return
         end
         frame:UnregisterAllEvents()
+        self.loadingMs = debugprofilestop() - loadedAt
         if self.unread then C_Timer.After(3, function() self:WarnUnread() end) end
     end)
 end

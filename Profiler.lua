@@ -207,6 +207,13 @@ function Profiler:ReportLines()
         ("Craftseeker Lua avg %.3f ms/frame, peak %.1f ms, %d frames over %d ms; allocated %.1f MB, %.0f KB/s"):format(
             s.avg, s.peak, s.busy, BUSY_MS, s.totalKB / 1024, s.totalKB / s.seconds),
     }
+    local loadingMs, ended, there = CS:WarmLoading()
+    lines[#lines + 1] = ("Warm-up behind the loading screen: %.0f ms, %s; %s"):format(loadingMs,
+        not ended and "still running" or there and "finished there" or "finished after it",
+        CS.loadingMs and ("the loading screen lasted %.0f ms after Craftseeker loaded"):format(CS.loadingMs)
+            or "the loading screen's end wasn't seen")
+    lines[#lines + 1] = ("Behind the loading screen: %d frame updates, creature lists %.0f ms"):format(
+        CS.loadingUpdates or 0, CS.listsMs or 0)
     -- one fact after another, never padded columns: the copy box and chat both use proportional fonts
     local function Rows(title, key)
         lines[#lines + 1] = title
