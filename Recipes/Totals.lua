@@ -766,6 +766,7 @@ end
 local WARM_MS, WARM_TRIES = 3, 3
 local HURRY_MS = 12 -- while the player waits on the compendium, which waits on the warm-up
 local warmUntil, warmed, warming = 0, false, nil
+local waitingSums = {} -- [done] = true: what CS:SumsPending runs once the warm-up is done
 
 -- Holds the work to the next frame once this one's share is used; true when gone() says it is no longer wanted
 local function Hold(gone)
@@ -897,17 +898,23 @@ function CS:WarmUp()
         self:WarmTrainers()
     end)
     local ticker
+    local function Done()
+        ticker:Cancel()
+        local list = waitingSums
+        waitingSums = {}
+        for done in pairs(list) do done() end
+    end
     -- profiled by name, so its slices show in /cs profiler
     warming = work
     ticker = C_Timer.NewTicker(0, CS.Profile("Warm-up", function()
         if UnitAffectingCombat("player") then return end
-        warmUntil = debugprofilestop() + (CS.indexHurry and HURRY_MS or WARM_MS)
+        warmUntil = debugprofilestop() + ((CS.indexHurry or next(waitingSums)) and HURRY_MS or WARM_MS)
         local ok, err = coroutine.resume(work)
         if not ok then
-            ticker:Cancel()
+            Done()
             geterrorhandler()(err)
         elseif coroutine.status(work) == "dead" then
-            ticker:Cancel()
+            Done()
         end
     end))
 end
@@ -915,6 +922,19 @@ end
 -- True while the warm-up still has sums to build: a lookup meanwhile builds them all in one go
 function CS:WarmingUp()
     return warming ~= nil and coroutine.status(warming) ~= "dead"
+end
+
+-- True until the loot counts are added up, starting the warm-up if it hadn't, hurried while done waits: a lookup in
+-- the first seconds after login added them all up in one frame, 817 ms. done() runs once the warm-up ends
+function CS:SumsPending(done)
+    if sharedTotals and fdTotals and dtTotals and builtinGather and sharedGather and fdGather and disenchants then
+        return false
+    end
+    -- an ended warm-up left them to the lookups, as before
+    if warming and coroutine.status(warming) == "dead" then return false end
+    if done then waitingSums[done] = true end
+    self:WarmUp()
+    return true
 end
 
 -- Our tries that gave nothing counted, to share: [source key] = times. Only of sources someone found something in, or

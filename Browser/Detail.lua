@@ -737,6 +737,17 @@ local function TierLevels(low, high)
     return low <= 0 and ("up to about level %d"):format(high) or ("about level %d to %d"):format(low, high)
 end
 
+-- Before the warm-up has added up the loot counts, a note where they go and the page drawn again once they are
+function private.SumsReady()
+    if state.f and state.f:IsShown() then private.Render(true) end
+end
+
+local function SumsPending()
+    if not CS:SumsPending(private.SumsReady) then return false end
+    AddText(GREY .. "Adding up loot counts...|r")
+    return true
+end
+
 local AddDisenchants, AddDisenchantsInto
 do
     -- "Green armor", and the levels it is for
@@ -829,6 +840,7 @@ do
     function AddDisenchantsInto(itemID)
         if not CS:MayDisenchant(itemID) then return end
         AddSection("What it disenchants into")
+        if SumsPending() then return end
         local tier, class = CS:CanDisenchant(itemID)
         local pools = CS:DisenchantPools()
         if not (tier and pools) then return AddLoading() end
@@ -1355,6 +1367,7 @@ local function AddLearn(recipeID, rec)
         return
     end
     local how = info.how
+    if info.teach > 0 and SumsPending() then return end
     if info.teach > 0 and not CS:TrainerInstead(info.teach) then
         local name = CS:ItemName(info.teach) or "Recipe item"
         local tq = QualityColor(info.teach)
@@ -1768,6 +1781,10 @@ local function DrawItemPage(itemID)
     local makers = CS:GetMakers(itemID)
     if makers then AddMakers(itemID, makers) end
     AddSection("Where to get it")
+    if SumsPending() then
+        content:SetHeight(-cursor + 12)
+        return
+    end
     local trained = CS:TrainerInstead(itemID)
     if trained then
         AddText(GREY .. "No source recorded for this item, but trainers teach its recipe:|r")

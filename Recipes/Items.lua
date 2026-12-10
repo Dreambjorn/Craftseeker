@@ -331,7 +331,8 @@ function CS:TrainerInstead(itemID)
     local have, alts = self:ItemCounts(itemID)
     if have > 0 or #alts > 0 or self.data.sources[itemID] or self.BUILTIN_AH and self.BUILTIN_AH[itemID]
         or self:GetItemSources(itemID) or next(self:VendorPrices(itemID)) or self:GetVendors(itemID)
-        or self:GetDropRates(itemID) or self:GetGatherRates(itemID) or #(self:SeenQuests(itemID) or {}) > 0 then
+        -- until the loot counts are added up, as having a source: the search shows it, and asks again after
+        or self:SumsPending() or self:GetDropRates(itemID) or self:GetGatherRates(itemID) or #(self:SeenQuests(itemID) or {}) > 0 then
         return nil
     end
     return taught[1]

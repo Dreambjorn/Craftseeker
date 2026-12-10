@@ -922,6 +922,8 @@ local function BuildView(query)
     if itemID then return ItemView(itemID) end
     local hits, uses = CS:SearchReagentsByName(query)
     local items, profs = CS:SearchRecipeItemsByName(query)
+    -- it keeps recipe items without a known source only once the loot counts are added up
+    CS:SumsPending(private.SumsReady)
     local recipes = CS:SearchRecipesByName(query)
     if #hits + #items == 1 and #recipes == 0 then return ItemView(hits[1] or items[1]) end
     state.picking = #recipes > 0
