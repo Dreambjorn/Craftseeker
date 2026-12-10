@@ -160,13 +160,17 @@ end
 
 -- What other players share later loads as it arrives (Share\)
 function CS:OnEnable()
+    -- a few installs a frame: all 590 in one took 19 ms
     C_Timer.After(5, function()
-        self:LoadGathered(self.data.gather)
-        local pool = {}
-        for _, peer in ipairs(self:Installs()) do
-            local _, gather = self:GetModule("Share").LootView(peer, pool, "gather")
-            self:LoadGathered(gather)
-        end
+        self:InFrames("Gathered items", function(pause)
+            self:LoadGathered(self.data.gather)
+            local pool = {}
+            for _, peer in ipairs(self:Installs()) do
+                local _, gather = self:GetModule("Share").LootView(peer, pool, "gather")
+                self:LoadGathered(gather)
+                pause()
+            end
+        end)
     end)
     C_Timer.After(60, function() self:PrefetchNames() end)
     -- the window's first page is built a little each frame once the loading screen is gone; later if it never says so
