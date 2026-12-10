@@ -21,6 +21,8 @@ local SKIP = { NewModule = true, GetModule = true, GetName = true, Enable = true
 SKIP.WarmFinds, SKIP.ReadFinds, SKIP.WarmTrainers, SKIP.WarmNames = true, true, true, true
 -- and the relay build's: they show under "Relay build", or under the sender that called them whole
 SKIP.Serialize, SKIP.OwnMisses = true, true
+-- and those that make room for a received copy: wrapped, one showed 19 ms of work in a 9 ms frame
+SKIP.Compacted, SKIP.Precompact = true, true
 
 -- This frame's work and the last one's: { at, ms, kb, self = { [label] = ms }, mem = all addons' KB as it began, done }.
 -- GetTime changes once a frame (Warcraft Wiki, API_GetTime), so it tells them apart
