@@ -1,19 +1,24 @@
 -- Craftseeker: creature, vendor, object and quest sources: built in, and read from QuestieDB when it is installed
-local _, CS = ...
+local addonName, CS = ...
 
-local CONTRACT = 4 -- QuestieDB public API version this file was written against
+local CONTRACT = 6 -- QuestieDB public API version this file was written against
+local OLD_CONTRACT = 4 -- the one a QuestieDB from before GetLibQuestieDB is checked for
 local RANK = { [1] = "Elite", [2] = "Rare Elite", [3] = "Boss", [4] = "Rare" }
-local available
+local QuestieDB, refused
 
 -- QuestieDB is optional; without it the browser falls back to the built-in data
 function CS:HasQuestieDB()
-    -- asked again until found: QuestieDB may load after Craftseeker
-    if not available then
-        local lib = _G.LibQuestieDB
-        available = lib and lib.RequireContract and lib.RequireContract(CONTRACT) and ItemDB and NpcDB
-            and QuestDB and ObjectDB and true or false
+    -- asked again until found; a refusal is kept, since QuestieDB already told the player why
+    if not (QuestieDB or refused) then
+        if GetLibQuestieDB then
+            QuestieDB = GetLibQuestieDB(CONTRACT, addonName)
+            refused = not QuestieDB
+        else
+            local lib = _G.LibQuestieDB
+            QuestieDB = lib and lib.RequireContract and lib.RequireContract(OLD_CONTRACT) and lib or nil
+        end
     end
-    return available
+    return QuestieDB ~= nil
 end
 
 -- QuestieDB's own ids for dungeon parts the client has no area for: Shadowforge City, Dire Maul's wings
@@ -62,15 +67,16 @@ end
 -- Questie's corrections empty the spawns of 24 herb and ore nodes in the shared QuestieDB, as it never maps them;
 -- the uncorrected base data still holds them
 local function ObjectSpawns(id)
-    local spawns = ObjectDB.Get(id, "spawns")
+    local spawns = QuestieDB.Object.Get(id, "spawns")
     if type(spawns) == "table" and next(spawns) then return spawns end
-    return ObjectDB.GetRaw and ObjectDB.GetRaw(id, "spawns") or spawns
+    return QuestieDB.Object.GetRaw and QuestieDB.Object.GetRaw(id, "spawns") or spawns
 end
 
 -- QuestieDB's name for a creature, or nil
 function CS:NpcName(npcID)
     if not npcID then return nil end
-    return self:HasQuestieDB() and NpcDB.Get(npcID, "name") or (self.BUILTIN_NAMES and self.BUILTIN_NAMES[npcID]) or nil
+    return self:HasQuestieDB() and QuestieDB.Npc.Get(npcID, "name")
+        or (self.BUILTIN_NAMES and self.BUILTIN_NAMES[npcID]) or nil
 end
 
 -- The game's own name for a creature, in the player's language, from a creature tooltip. One the client hasn't cached
@@ -163,7 +169,7 @@ end
 
 -- The reputation a creature belongs to, as the game's FactionData, or nil: QuestieDB knows its faction template
 function CS:NpcReputation(npcID)
-    local template = npcID and self:HasQuestieDB() and NpcDB.Get(npcID, "factionID")
+    local template = npcID and self:HasQuestieDB() and QuestieDB.Npc.Get(npcID, "factionID")
     local faction = template and self.BUILTIN_FACTIONS and self.BUILTIN_FACTIONS[template]
     return faction and C_Reputation.GetFactionDataByID(faction) or nil
 end
@@ -172,12 +178,12 @@ local SIDE = { A = 1, H = 2, AH = 3 }
 
 -- Which faction a creature serves by QuestieDB: 1 Alliance, 2 Horde, 3 both, or nil
 function CS:QuestieNpcSide(npcID)
-    return npcID and self:HasQuestieDB() and SIDE[NpcDB.Get(npcID, "friendlyToFaction")] or nil
+    return npcID and self:HasQuestieDB() and SIDE[QuestieDB.Npc.Get(npcID, "friendlyToFaction")] or nil
 end
 
 -- An item's name from QuestieDB, so a chest the client hasn't cached yet never shows as "Item 6353" first
 function CS:QuestieItemName(itemID)
-    return itemID and self:HasQuestieDB() and ItemDB.Get(itemID, "name") or nil
+    return itemID and self:HasQuestieDB() and QuestieDB.Item.Get(itemID, "name") or nil
 end
 
 -- Herb nodes only the tauren Cultivation opens (lock 4522, spell 1312650). Which lock a node has is server data, not
@@ -214,10 +220,10 @@ function CS:ObjectInfo(objectID)
     if not objectID then return nil end
     local hit = objectInfo[objectID]
     if hit then return hit[1], hit[2], hit[3] end
-    local name = self:HasQuestieDB() and ObjectDB.Get(objectID, "name")
+    local name = self:HasQuestieDB() and QuestieDB.Object.Get(objectID, "name")
     if name then
         local spawns = ObjectSpawns(objectID)
-        hit = { name, Zones(spawns, ObjectDB.Get(objectID, "zoneID")), SpawnPin(spawns) }
+        hit = { name, Zones(spawns, QuestieDB.Object.Get(objectID, "zoneID")), SpawnPin(spawns) }
         objectInfo[objectID] = hit
         return hit[1], hit[2], hit[3]
     end
@@ -229,7 +235,7 @@ end
 
 -- ObjectInfo's name alone, without reading the spawns
 function CS:ObjectName(objectID)
-    local name = objectID and self:HasQuestieDB() and ObjectDB.Get(objectID, "name")
+    local name = objectID and self:HasQuestieDB() and QuestieDB.Object.Get(objectID, "name")
     if name then return name end
     local o = objectID and self.BUILTIN_OBJECTS and self.BUILTIN_OBJECTS[objectID]
     return o and o[1] or nil
@@ -238,37 +244,37 @@ end
 -- QuestieDB's zones for a creature (dungeon bosses have a main zone but often no spawns), or nil
 function CS:NpcZones(npcID)
     if not npcID or not self:HasQuestieDB() then return nil end
-    local zones = Zones(NpcDB.Get(npcID, "spawns"), NpcDB.Get(npcID, "zoneID"))
+    local zones = Zones(QuestieDB.Npc.Get(npcID, "spawns"), QuestieDB.Npc.Get(npcID, "zoneID"))
     return #zones > 0 and zones or nil
 end
 
 local function Level(id)
-    local minL, maxL = NpcDB.Get(id, "minLevel"), NpcDB.Get(id, "maxLevel")
+    local minL, maxL = QuestieDB.Npc.Get(id, "minLevel"), QuestieDB.Npc.Get(id, "maxLevel")
     return minL and minL > 0 and (maxL and maxL > minL and (minL .. "-" .. maxL) or tostring(minL)) or nil
 end
 
 -- A creature's level range ("16-17") and rank, from QuestieDB or the built-in data, for rows from drop counts alone
 function CS:NpcLevel(npcID)
     if not npcID then return nil end
-    if self:HasQuestieDB() and Level(npcID) then return Level(npcID), RANK[NpcDB.Get(npcID, "rank")] end
+    if self:HasQuestieDB() and Level(npcID) then return Level(npcID), RANK[QuestieDB.Npc.Get(npcID, "rank")] end
     local l = self.BUILTIN_LEVELS and self.BUILTIN_LEVELS[npcID]
     if not l then return nil end
     return l[1] > 0 and (l[2] > l[1] and (l[1] .. "-" .. l[2]) or tostring(l[1])) or nil, RANK[l[3]]
 end
 
 local function NpcEntry(id)
-    local name = NpcDB.Get(id, "name")
+    local name = QuestieDB.Npc.Get(id, "name")
     if not name then return nil end
     local level = Level(id)
-    local spawns = NpcDB.Get(id, "spawns")
-    return { npc = id, name = name, level = level, rank = RANK[NpcDB.Get(id, "rank")],
-        zones = Zones(spawns, NpcDB.Get(id, "zoneID")), pin = SpawnPin(spawns) or CS:GetPin(id) }
+    local spawns = QuestieDB.Npc.Get(id, "spawns")
+    return { npc = id, name = name, level = level, rank = RANK[QuestieDB.Npc.Get(id, "rank")],
+        zones = Zones(spawns, QuestieDB.Npc.Get(id, "zoneID")), pin = SpawnPin(spawns) or CS:GetPin(id) }
 end
 
 local function NpcEntries(ids, onlyFriendly)
     local out = {}
     for _, id in ipairs(ids or {}) do
-        if not onlyFriendly or FriendlyToMe(NpcDB.Get(id, "friendlyToFaction")) then
+        if not onlyFriendly or FriendlyToMe(QuestieDB.Npc.Get(id, "friendlyToFaction")) then
             out[#out + 1] = NpcEntry(id)
         end
     end
@@ -280,8 +286,10 @@ end
 local function LightNpcs(ids)
     local out = {}
     for _, id in ipairs(ids or {}) do
-        local name = NpcDB.Get(id, "name")
-        if name then out[#out + 1] = { npc = id, name = name, main = ZoneName(NpcDB.Get(id, "zoneID")), lazy = true } end
+        local name = QuestieDB.Npc.Get(id, "name")
+        if name then
+            out[#out + 1] = { npc = id, name = name, main = ZoneName(QuestieDB.Npc.Get(id, "zoneID")), lazy = true }
+        end
     end
     return out
 end
@@ -290,15 +298,15 @@ end
 function CS:FillDropper(e)
     if not e.lazy then return end
     e.lazy = nil
-    local spawns = NpcDB.Get(e.npc, "spawns")
-    e.zones, e.pin = Zones(spawns, NpcDB.Get(e.npc, "zoneID")), SpawnPin(spawns) or CS:GetPin(e.npc)
-    e.level, e.rank = Level(e.npc), RANK[NpcDB.Get(e.npc, "rank")]
+    local spawns = QuestieDB.Npc.Get(e.npc, "spawns")
+    e.zones, e.pin = Zones(spawns, QuestieDB.Npc.Get(e.npc, "zoneID")), SpawnPin(spawns) or CS:GetPin(e.npc)
+    e.level, e.rank = Level(e.npc), RANK[QuestieDB.Npc.Get(e.npc, "rank")]
 end
 
 local function QuestForMe(id)
-    local races = QuestDB.Get(id, "requiredRaces")
+    local races = QuestieDB.Quest.Get(id, "requiredRaces")
     if not races or races == 0 then return true end
-    local masks = LibQuestieDB.Enum and LibQuestieDB.Enum.factionRaceMasks
+    local masks = QuestieDB.Enum and QuestieDB.Enum.factionRaceMasks
     local mine = masks and masks[UnitFactionGroup("player")]
     return not mine or bit.band(races, mine) ~= 0
 end
@@ -307,38 +315,38 @@ end
 -- drops and vendors: { npc, name, level, rank, zones }; objects: { name, zones }; quests: { name, level, zone };
 -- containers: { id } of the items that hold it when opened
 local function Lookup(self, itemID)
-    if not ItemDB.Exists(itemID) then return nil end
+    if not QuestieDB.Item.Exists(itemID) then return nil end
     local out = {
-        drops = LightNpcs(ItemDB.Get(itemID, "npcDrops")),
-        vendors = NpcEntries(ItemDB.Get(itemID, "vendors"), true),
+        drops = LightNpcs(QuestieDB.Item.Get(itemID, "npcDrops")),
+        vendors = NpcEntries(QuestieDB.Item.Get(itemID, "vendors"), true),
         objects = {},
         quests = {},
         containers = {},
     }
-    for _, id in ipairs(ItemDB.Get(itemID, "itemDrops") or {}) do out.containers[#out.containers + 1] = { id = id } end
-    for _, id in ipairs(ItemDB.Get(itemID, "objectDrops") or {}) do
-        local name = ObjectDB.Get(id, "name")
+    for _, id in ipairs(QuestieDB.Item.Get(itemID, "itemDrops") or {}) do out.containers[#out.containers + 1] = { id = id } end
+    for _, id in ipairs(QuestieDB.Item.Get(itemID, "objectDrops") or {}) do
+        local name = QuestieDB.Object.Get(id, "name")
         if name then
             local spawns = ObjectSpawns(id)
-            out.objects[#out.objects + 1] = { id = id, name = name, zones = Zones(spawns, ObjectDB.Get(id, "zoneID")),
+            out.objects[#out.objects + 1] = { id = id, name = name, zones = Zones(spawns, QuestieDB.Object.Get(id, "zoneID")),
                 pin = SpawnPin(spawns) }
         end
     end
     -- a list of our own: QuestieDB's tables are its own, and read-only
-    local quests = { unpack(ItemDB.Get(itemID, "questRewards") or {}) }
+    local quests = { unpack(QuestieDB.Item.Get(itemID, "questRewards") or {}) }
     local givers = {}
     for _, id in ipairs(quests) do
-        local starters = QuestDB.Get(id, "startedBy") -- { npcs, objects, items }
+        local starters = QuestieDB.Quest.Get(id, "startedBy") -- { npcs, objects, items }
         for _, npc in ipairs(starters and starters[1] or {}) do givers[npc] = true end
     end
-    local start = ItemDB.Get(itemID, "startQuest")
+    local start = QuestieDB.Item.Get(itemID, "startQuest")
     if start and start > 0 then quests[#quests + 1] = start end
     for _, id in ipairs(quests) do
-        local name = QuestDB.Get(id, "name")
+        local name = QuestieDB.Quest.Get(id, "name")
         if name and QuestForMe(id) then
-            local level = QuestDB.Get(id, "questLevel") or QuestDB.Get(id, "requiredLevel")
-            local sort = QuestDB.Get(id, "zoneOrSort") -- positive is a zone, negative a quest category
-            local starters = QuestDB.Get(id, "startedBy")
+            local level = QuestieDB.Quest.Get(id, "questLevel") or QuestieDB.Quest.Get(id, "requiredLevel")
+            local sort = QuestieDB.Quest.Get(id, "zoneOrSort") -- positive is a zone, negative a quest category
+            local starters = QuestieDB.Quest.Get(id, "startedBy")
             local giver = starters and starters[1] and starters[1][1] and NpcEntry(starters[1][1])
             out.quests[#out.quests + 1] = { quest = id, name = name, level = level and level > 0 and level or nil,
                 giver = giver and giver.name, zone = giver and giver.zones[1] or (sort and sort > 0 and ZoneName(sort)) or nil,
@@ -421,20 +429,21 @@ function CS:ItemSourceIds(itemID)
         for _, id in ipairs(src[3]) do Add("objects", id) end
         for _, id in ipairs(src[5] or {}) do Add("containers", id) end
     end
-    if self:HasQuestieDB() and ItemDB.Exists(itemID) then
-        for _, id in ipairs(ItemDB.Get(itemID, "npcDrops") or {}) do Add("drops", id) end
+    if self:HasQuestieDB() and QuestieDB.Item.Exists(itemID) then
+        for _, id in ipairs(QuestieDB.Item.Get(itemID, "npcDrops") or {}) do Add("drops", id) end
         local givers = {}
-        for _, q in ipairs(ItemDB.Get(itemID, "questRewards") or {}) do
-            local starters = QuestDB.Get(q, "startedBy")
+        for _, q in ipairs(QuestieDB.Item.Get(itemID, "questRewards") or {}) do
+            local starters = QuestieDB.Quest.Get(q, "startedBy")
             for _, npc in ipairs(starters and starters[1] or {}) do givers[npc] = true end
         end
-        for _, id in ipairs(ItemDB.Get(itemID, "vendors") or {}) do
-            if FriendlyToMe(NpcDB.Get(id, "friendlyToFaction")) and not (givers[id] and self:StoreLacks(id, itemID)) then
+        for _, id in ipairs(QuestieDB.Item.Get(itemID, "vendors") or {}) do
+            if FriendlyToMe(QuestieDB.Npc.Get(id, "friendlyToFaction"))
+                and not (givers[id] and self:StoreLacks(id, itemID)) then
                 Add("vendors", id)
             end
         end
-        for _, id in ipairs(ItemDB.Get(itemID, "objectDrops") or {}) do Add("objects", id) end
-        for _, id in ipairs(ItemDB.Get(itemID, "itemDrops") or {}) do Add("containers", id) end
+        for _, id in ipairs(QuestieDB.Item.Get(itemID, "objectDrops") or {}) do Add("objects", id) end
+        for _, id in ipairs(QuestieDB.Item.Get(itemID, "itemDrops") or {}) do Add("containers", id) end
     end
     return out
 end
