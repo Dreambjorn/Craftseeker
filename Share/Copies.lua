@@ -108,6 +108,34 @@ do
     end
 end
 
+-- A read copy also kept as the game's CBOR: decoding 482 took 38 ms, reading their texts 1.7 s. A new language or release
+-- reads the text again; READ_FORMAT goes up whenever ReadPeer's copies change shape
+local Saved, Save
+do
+    local READ_FORMAT = 1
+    local function Key()
+        return READ_FORMAT .. ":" .. GetLocale() .. ":" .. (C_AddOns.GetAddOnMetadata("Craftseeker", "Version") or "?")
+    end
+    local function Decode(data)
+        return C_EncodingUtil.DeserializeCBOR(C_EncodingUtil.DecompressString(data))
+    end
+
+    function Save(l, copy)
+        local ok, data = pcall(C_EncodingUtil.SerializeCBOR, copy)
+        data = ok and data and C_EncodingUtil.CompressString(data)
+        l.read = data and { key = Key(), data = data } or nil
+    end
+
+    -- the copy, or nil when its text must be read: none kept, an old one, or one that won't decode
+    function Saved(l)
+        local read = l.read
+        if type(read) ~= "table" or read.key ~= Key() or type(read.data) ~= "string" then return nil end
+        local ok, copy = pcall(Decode, read.data)
+        if ok and type(copy) == "table" then return copy end
+        l.read = nil
+    end
+end
+
 -- An install's counts, gathering and misses as a whole copy holds them. A compact copy's lists are spread into pool's
 -- tables, which its next call refills: done with them before another, never across a pause. part "counts" or "gather"
 -- spreads only that one and leaves the other empty: all 472 copies took 14 ms, their gathering alone 4
@@ -217,6 +245,7 @@ do
                         if ok then
                             if not Kept(readerFrom) then readerFrom.loot = Lists(copy) end
                             copy.counts, copy.gather, copy.misses = nil, nil, nil
+                            Save(readerFrom, copy)
                             out[readerAt], from[readerAt] = copy, readerFrom
                         end
                         reader = nil
@@ -237,13 +266,21 @@ do
                             copy.stamp, copy.at, copy.from, copy.relayed = l.stamp, l.at, l.from, l.relayed
                             if not Kept(l) then l.loot = Lists(copy) end
                             copy.counts, copy.gather, copy.misses = nil, nil, nil
+                            Save(l, copy)
                             out[install], from[install] = copy, l
                         else
-                            local text = Unpack(l.packed)
-                            local peer = { stamp = l.stamp, at = l.at, from = l.from, relayed = l.relayed }
-                            if text then
-                                reader = coroutine.create(function() return ReadPeer(text, peer, Pause) end)
-                                readerAt, readerFrom = install, l
+                            -- the kept form lacks counts, so only beside kept loot lists
+                            local copy = Kept(l) and Saved(l)
+                            if copy then
+                                copy.stamp, copy.at, copy.from, copy.relayed = l.stamp, l.at, l.from, l.relayed
+                                out[install], from[install] = copy, l
+                            else
+                                local text = Unpack(l.packed)
+                                local peer = { stamp = l.stamp, at = l.at, from = l.from, relayed = l.relayed }
+                                if text then
+                                    reader = coroutine.create(function() return ReadPeer(text, peer, Pause) end)
+                                    readerAt, readerFrom = install, l
+                                end
                             end
                         end
                     end
