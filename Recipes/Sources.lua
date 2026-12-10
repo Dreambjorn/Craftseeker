@@ -493,12 +493,33 @@ end
 -- other users'. One saved before standings were kept has no tier, and counts only where no other price is known
 function CS:VendorPrices(itemID)
     local out, Add = PriceBook()
-    local stacks, old = {}, {}
+    local stacks, old, keys = {}, {}, {}
+    -- only the standings a price holds, lowest first as the first of each kind stays: trying all 24 took 4-9 ms an item
     local function AddSeen(prices)
         for npc, p in pairs(prices or {}) do
-            if not p.s then old[#old + 1] = { npc, p } end
-            for standing = 1, p.s and 8 or 0 do
-                for rank = 0, 2 do Add(npc, p.s[standing * 10 + rank], p[2], PriceTier(standing), rank) end
+            local s = p.s
+            if not s then
+                old[#old + 1] = { npc, p }
+            else
+                local n = 0
+                for at in pairs(s) do
+                    if type(at) == "number" and at % 1 == 0 and at >= 10 and at < 90 and at % 10 <= 2 then
+                        n = n + 1
+                        keys[n] = at
+                    end
+                end
+                for a = 2, n do
+                    local v, b = keys[a], a - 1
+                    while b >= 1 and keys[b] > v do
+                        keys[b + 1] = keys[b]
+                        b = b - 1
+                    end
+                    keys[b + 1] = v
+                end
+                for k = 1, n do
+                    local at = keys[k]
+                    Add(npc, s[at], p[2], PriceTier(math.floor(at / 10)), at % 10)
+                end
             end
         end
     end
