@@ -857,6 +857,7 @@ function CS:WarmUp()
             self:GetUses(itemID)
             Next()
         end
+        self:WarmNames(Next)
         coroutine.yield()
         Warm(self, totalsFor, "shared", SumShared, function(t, f) sharedTotals, sharedFrom = t, f end)
         Warm(self, totalsFor, "fd", SumFD, function(t, f) fdTotals, fdFrom = t, f end)

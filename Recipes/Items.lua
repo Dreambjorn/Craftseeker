@@ -449,6 +449,19 @@ local function ItemHas(self, itemID, text)
     return l ~= nil and l:find(text, 1, true) ~= nil
 end
 
+-- The names every search looks at, read ahead a few a frame: the session's first search read some 4,500, 12 ms.
+-- A look at the clock every 32, as each name takes microseconds
+function CS:WarmNames(pause)
+    local ids = {}
+    for _, pool in ipairs({ self.usedIn, self.recipeItems or {}, self.madeBy }) do
+        for itemID in pairs(pool) do ids[#ids + 1] = itemID end
+    end
+    for i, itemID in ipairs(ids) do
+        Lower(itemID, nameCache[itemID] or self:ItemName(itemID, true))
+        if i % 32 == 0 then pause() end
+    end
+end
+
 -- Recipes whose name or crafted item matches, as the reagent search does for reagents
 local recipeMemo = {}
 function CS:SearchRecipesByName(text)

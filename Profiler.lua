@@ -18,7 +18,7 @@ local SKIP = { NewModule = true, GetModule = true, GetName = true, Enable = true
     CancelTimer = true, CancelAllTimers = true, TimeLeft = true, RegisterChatCommand = true, UnregisterChatCommand = true,
     GetArgs = true, Profile = true, IsSecret = true }
 -- Methods that pause the warm-up mid-call: wrapped, the frames between would count as their work
-SKIP.WarmFinds, SKIP.ReadFinds, SKIP.WarmTrainers = true, true, true
+SKIP.WarmFinds, SKIP.ReadFinds, SKIP.WarmTrainers, SKIP.WarmNames = true, true, true, true
 -- and the relay build's: they show under "Relay build", or under the sender that called them whole
 SKIP.Serialize, SKIP.OwnMisses = true, true
 
