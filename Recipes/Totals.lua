@@ -208,12 +208,14 @@ end
 
 -- A player built into this release (BUILTIN_PLAYERS), as one we'd hold, or nil. Its records count where we hold none
 -- of our own (Listener.lua)
-local function ReadList(text)
-    local list, n = {}, 0
+-- into: a table to fill instead, read up to the nil after this list's end
+local function ReadList(text, into)
+    local list, n = into or {}, 0
     for v in text:gmatch("[^,]+") do
         n = n + 1
         list[n] = tonumber(v) or v
     end
+    list[n + 1] = nil
     return list
 end
 
@@ -236,7 +238,8 @@ local PAUSE_EVERY = 16 -- records between looks at the clock
 -- meanwhile goes through CountFD or FDChanged, so a paused walk gives up. Returns true, or nil when given up
 local function EachPlayer(self, kind, field, count, pause)
     local head, held, n = self.FD_HEAD[kind], self.data.bridges.fdSaved, 0
-    local lists, overs = {}, {}
+    -- one table refilled for each built-in list: a new one each took 30 MB of garbage a session
+    local lists, overs, buffer = {}, {}, {}
     for origin, b in pairs(self.BUILTIN_PLAYERS or {}) do
         local at = #lists + 1
         lists[at], overs[at] = b[field], held[origin] and held[origin][kind]
@@ -255,7 +258,7 @@ local function EachPlayer(self, kind, field, count, pause)
         else
             over = nil
         end
-        if type(list) == "string" then list = ReadList(list) end
+        if type(list) == "string" then list = ReadList(list, buffer) end
         local i = 1
         while list[i] do
             if not over or not (kind == "creatures" and over[list[i]] or kind == "gathered" and over[list[i]][list[i + 1]]) then
