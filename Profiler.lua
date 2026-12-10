@@ -406,8 +406,12 @@ local function Build()
     win:SetTitle("Craftseeker profiler")
     win:SetPortraitToAsset("Interface\\Icons\\INV_Misc_PocketWatch_01")
     tinsert(UISpecialFrames, "CraftseekerProfiler")
-    -- as for the browser window: the template's X does nothing in combat
-    win.CloseButton:SetScript("OnClick", function() win:Hide() end)
+    -- as for the browser window: the template's X does nothing in combat. The X alone stops the measuring
+    local stopOnHide = false
+    win.CloseButton:SetScript("OnClick", function()
+        stopOnHide = true
+        win:Hide()
+    end)
 
     local toggle = CreateFrame("Button", nil, win, "UIPanelButtonTemplate")
     toggle:SetSize(BUTTON_W, 22)
@@ -483,10 +487,7 @@ local function Build()
     hide:SetSize(BUTTON_W, 22)
     hide:SetPoint("RIGHT", report, "LEFT", -6, 0)
     hide:SetText("Hide")
-    hide:SetScript("OnClick", function()
-        win.keepMeasuring = true
-        win:Hide()
-    end)
+    hide:SetScript("OnClick", function() win:Hide() end)
     win.HideButton = hide
     ButtonTip(hide, function() return "Hide the window and keep measuring; Shift-click the minimap button or /cs profiler shows it again" end)
 
@@ -505,7 +506,7 @@ local function Build()
     win.Status:SetWordWrap(false)
     win.Status:SetTextColor(0.7, 0.7, 0.7)
 
-    -- live numbers while measuring, once a second; closing the window stops the measuring
+    -- live numbers while measuring, once a second; Escape and Hide only hide the window, so a stray Escape stops nothing
     local elapsed = 0
     win:SetScript("OnUpdate", function(_, dt)
         elapsed = elapsed + dt
@@ -515,8 +516,8 @@ local function Build()
         end
     end)
     win:SetScript("OnHide", function()
-        if not win.keepMeasuring then Profiler:Stop() end
-        win.keepMeasuring = nil
+        if stopOnHide then Profiler:Stop() end
+        stopOnHide = false
     end)
 
     -- the title bar's minimize button, as the profession window has; minimized, only the live numbers stay
