@@ -624,15 +624,42 @@ function Share.PackPeer(peer, pause)
 end
 
 -- An install's text added to what is known of it (stamp, at and who brought it), as we keep it. Paused, it calls the
--- functions themselves: the profiler's wrapped copies would count the frames between as their work
+-- functions themselves: the profiler's wrapped copies would count the frames between as their work. Given the install,
+-- a newer copy of it keeps what the one we hold has and it lacks (Fill)
 local ReadPeer
 do
     local Parse, PackPeer = Share.Parse, Share.PackPeer
-    function ReadPeer(text, peer, pause)
+
+    -- An install's counts only grow, but copies passed on by other players have arrived short of some: the creatures
+    -- and sources the copy we hold has and this one lacks stay. Where both have one, this newer copy's record counts
+    local function Fill(peer, install, pause)
+        local held, counts, gather = CS.data.peers[install], nil, nil
+        if held then
+            counts, gather = held.counts, held.gather
+        else
+            local l = CS.data.lean[install]
+            local text = l and type(l.packed) == "string" and Unpack(l.packed)
+            if not text then return end
+            local _
+            counts, _, _, _, _, gather = (pause and Parse or Share.Parse)(text, pause)
+        end
+        for npc, c in pairs(counts or {}) do
+            if peer.counts[npc] == nil then peer.counts[npc] = c end
+        end
+        for kind, book in pairs(gather or {}) do
+            local mine = peer.gather[kind]
+            for id, e in pairs(mine and book or {}) do
+                if mine[id] == nil then mine[id] = e end
+            end
+        end
+    end
+
+    function ReadPeer(text, peer, pause, install)
         local areas
         peer.counts, peer.prices, peer.objects, peer.objectPins, peer.npcs, peer.gather, peer.quests, peer.proven,
             peer.fish, peer.locale, peer.trainers, peer.trainerPrices, peer.misses, areas, peer.costs =
             (pause and Parse or Share.Parse)(text, pause)
+        if install and install ~= CS.data.install then Fill(peer, install, pause) end
         return (pause and PackPeer or Share.PackPeer)(KeepNames(peer, nil, areas, pause), pause)
     end
 end

@@ -727,7 +727,7 @@ do
                 return counts, gather
             end
             -- no "from": the data is the install's own, so two relays of it never pass for two players
-            local read = ReadPeer(text, { stamp = stamp, relayed = sender, at = time() }, pause)
+            local read = ReadPeer(text, { stamp = stamp, relayed = sender, at = time() }, pause, id)
             if kind == "c" and Newer() then Share.Precompact(id, read.size, pause) end
             -- a compact one is read as we keep a whole copy, so its names are in our language
             return read, kind == "l" and Pack(SerializeSource(read, false, RELAY_MAX_TEXT, pause)) or nil
@@ -1382,7 +1382,7 @@ function Share:OnMessage(msg, chatType, sender, bnAccount)
             CS:Debug("counts received from %s (%s)", CS:DebugSender(who), chatType)
             CS.data.solo["c:" .. install], requested[install] = nil, nil  -- its owner sent it: vouched for
             Share.arriving.Read("c:" .. install, stamp, function(pause)
-                return ReadPeer(text, { stamp = stamp, from = sender, at = time() }, pause)
+                return ReadPeer(text, { stamp = stamp, from = sender, at = time() }, pause, install)
             end, function(read)
                 if stamp > HeldStamp("c:" .. install) then StorePeer(install, read) end
             end)
