@@ -110,7 +110,8 @@ local function Build()
     box:SetAutoFocus(false)
     box:SetFontObject("GameFontHighlight")
     box:SetWidth(CONTENT_W)
-    box:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+    -- the text is selected from the start, so Escape closes at once rather than first leaving the box
+    box:SetScript("OnEscapePressed", function() win:Hide() end)
     -- for copying only: any typing, cutting or pasting puts the report back
     box:SetScript("OnTextChanged", function(self, userInput)
         if userInput and self.report then
