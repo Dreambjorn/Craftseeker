@@ -95,12 +95,13 @@ local function KeepHitch(hitch)
     local least = 1
     for i = 2, #list do
         local a, b = list[i], list[least]
-        if a.ms < b.ms or (a.ms == b.ms and a.frame < b.frame) then least = i end
+        if a.ms < b.ms or (a.ms == b.ms and (a.frame or 0) < (b.frame or 0)) then least = i end
     end
     table.remove(list, least)
 end
 
--- Counts a finished frame once; its length in ms is known only when the next one begins, never for the one Stop ends
+-- Counts a finished frame once; its length in ms is known only when the next one begins, never for the one Stop ends.
+-- Listed when it was long, or when Craftseeker alone took a frame's budget: so the frame Stop ends shows too
 local function CloseFrame(f, length)
     if f.done then return end
     f.done = true
@@ -108,7 +109,7 @@ local function CloseFrame(f, length)
     Profiler.frameSum = Profiler.frameSum + f.ms
     if f.ms > Profiler.framePeak then Profiler.framePeak = f.ms end
     if f.ms >= BUSY_MS then Profiler.busy = Profiler.busy + 1 end
-    if not length or length < HITCH_MS then return end
+    if (not length or length < HITCH_MS) and f.ms < BUSY_MS then return end
     local top = {}
     for label, ms in pairs(f.self) do top[#top + 1] = { label, ms } end
     table.sort(top, function(a, b) return a[2] > b[2] end)
@@ -216,10 +217,11 @@ function Profiler:ReportLines()
     end
     Rows("Most time", "self")
     Rows("Most garbage", "kb")
-    lines[#lines + 1] = ("Frames of %d ms or more (the %d Craftseeker worked longest in)"):format(HITCH_MS, HITCH_MAX)
+    lines[#lines + 1] = ("Frames of %d ms or more, or with %d ms of Craftseeker work (the %d it worked longest in)"):format(
+        HITCH_MS, BUSY_MS, HITCH_MAX)
     for _, h in ipairs(self.hitches) do
-        lines[#lines + 1] = ("- at %.1f s: frame %.0f ms, Craftseeker %.1f ms and %.0f KB, all addons %s; busiest: %s"):format(
-            h.at, h.frame, h.ms, h.kb, h.grown < 0 and ("gc freed " .. math.floor(-h.grown) .. " KB")
+        lines[#lines + 1] = ("- at %.1f s: %s, Craftseeker %.1f ms and %.0f KB, all addons %s; busiest: %s"):format(
+            h.at, h.frame and ("frame %.0f ms"):format(h.frame) or "frame length unknown", h.ms, h.kb, h.grown < 0 and ("gc freed " .. math.floor(-h.grown) .. " KB")
             or ("+" .. math.floor(h.grown) .. " KB"), h.top)
     end
     return lines
@@ -359,14 +361,14 @@ function Profiler:Refresh()
     Section("Most garbage")
     Table(s.list, "kb")
 
-    Section(("Slow frames, %d ms or more"):format(HITCH_MS))
+    Section(("Slow frames, %d ms or more, or %d ms of Craftseeker work"):format(HITCH_MS, BUSY_MS))
     if #self.hitches == 0 then
         Line(GREY .. "None|r")
     else
         Row({ "At", "Frame", "Craftseeker", "All addons", "Craftseeker ran" }, "GameFontDisable", SLOW_COLUMNS)
     end
     for _, h in ipairs(self.hitches) do
-        Row({ ("%.1f s"):format(h.at), ("%.0f ms"):format(h.frame), ("%.1f ms"):format(h.ms),
+        Row({ ("%.1f s"):format(h.at), h.frame and ("%.0f ms"):format(h.frame) or "unknown", ("%.1f ms"):format(h.ms),
             h.grown < 0 and ("%d KB freed"):format(math.floor(-h.grown)) or ("+%d KB"):format(math.floor(h.grown)), h.top }, nil, SLOW_COLUMNS)
     end
     content:SetHeight(-cursor + 10)
