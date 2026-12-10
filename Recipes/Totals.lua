@@ -57,7 +57,7 @@ function CS:LeanNpc(npc)
 end
 
 -- Every other Craftseeker install once, so none count twice: its copy, whole or loot-only, or the baked one when that is
--- newer or we never heard from it. Ours is counted apart, live
+-- as new or newer, as the bake fills in what passed-on copies lost, or we never heard from it. Ours is counted apart, live
 function CS:Installs()
     local out, held, me = {}, {}, self.data.install
     for install, peer in pairs(self.data.peers) do held[install] = peer end
@@ -65,7 +65,7 @@ function CS:Installs()
     local bakedNow = self:BakedInstalls()
     for install, peer in pairs(held) do
         local b = bakedNow[install]
-        out[#out + 1] = b and (peer.stamp or 0) < b.stamp and b or peer
+        out[#out + 1] = b and (peer.stamp or 0) <= b.stamp and b or peer
     end
     for install, b in pairs(bakedNow) do
         if install ~= me and not held[install] then out[#out + 1] = b end
