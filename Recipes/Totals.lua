@@ -765,7 +765,11 @@ end
 -- index is: in one go it stalled the first opening. A lookup meanwhile builds as before, and the warm-up drops its copy
 local WARM_MS, WARM_TRIES = 3, 3
 local HURRY_MS = 12 -- while the player waits on the compendium, which waits on the warm-up
-local warmUntil, warmed, warming = 0, false, nil
+-- Behind the loading screen a long frame only makes it last longer, but timers wait for it to go; the client stops a
+-- script that runs too long (about 200 ms where strictest, shared with other addons): 100 ms in one go there
+local LOGIN_MS = 100
+local warmUntil, warmed, warming, warmStep = 0, false, nil, nil
+local warmLoading = { ms = 0, ended = false, there = false } -- what the warm-up did behind the loading screen
 local waitingSums = {} -- [done] = true: what CS:SumsPending runs once the warm-up is done
 
 -- Holds the work to the next frame once this one's share is used; true when gone() says it is no longer wanted
@@ -905,19 +909,36 @@ function CS:WarmUp()
         waitingSums = {}
         for done in pairs(list) do done() end
     end
+    -- the work until untilMs; true once it has ended
+    local function Step(untilMs)
+        warmUntil = untilMs
+        local ok, err = coroutine.resume(work)
+        if ok and coroutine.status(work) ~= "dead" then return false end
+        warmStep, warmLoading.ended = nil, true
+        Done()
+        if not ok then geterrorhandler()(err) end
+        return true
+    end
     -- profiled by name, so its slices show in /cs profiler
-    warming = work
+    warming, warmStep = work, Step
     ticker = C_Timer.NewTicker(0, CS.Profile("Warm-up", function()
         if UnitAffectingCombat("player") then return end
-        warmUntil = debugprofilestop() + ((CS.indexHurry or next(waitingSums)) and HURRY_MS or WARM_MS)
-        local ok, err = coroutine.resume(work)
-        if not ok then
-            Done()
-            geterrorhandler()(err)
-        elseif coroutine.status(work) == "dead" then
-            Done()
-        end
+        Step(debugprofilestop() + ((CS.indexHurry or next(waitingSums)) and HURRY_MS or WARM_MS))
     end))
+end
+
+-- Behind the loading screen: the warm-up until LOGIN_MS after since, past the pauses that give its steps a frame each
+function CS:WarmNow(since)
+    if not warmStep or UnitAffectingCombat("player") then return end
+    local at, untilMs, ended = debugprofilestop(), since + LOGIN_MS, false
+    while not ended and debugprofilestop() < untilMs do ended = warmStep(untilMs) end
+    warmLoading.ms = warmLoading.ms + debugprofilestop() - at
+    warmLoading.there = ended
+end
+
+-- Milliseconds the warm-up worked behind the loading screen; whether it ended, and ended there
+function CS:WarmLoading()
+    return warmLoading.ms, warmLoading.ended, warmLoading.there
 end
 
 -- True while the warm-up still has sums to build: a lookup meanwhile builds them all in one go

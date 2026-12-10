@@ -173,23 +173,24 @@ function CS:OnEnable()
         end)
     end)
     C_Timer.After(60, function() self:PrefetchNames() end)
-    -- the window's first page is built a little each frame once the loading screen is gone; later if it never says so
+    -- behind the loading screen, where a long frame shows nothing: what the first creature under the mouse and the first
+    -- reply ask for (unpacked later, up to 44 ms of a frame); data and built-in tables are ready since ADDON_LOADED
+    self:IsSourceNpc(0)
+    -- the window's first page is built from login: a piece behind the loading screen, the rest a little each frame
+    self:WarmUp()
     local loading = CreateFrame("Frame")
     loading:RegisterEvent("PLAYER_ENTERING_WORLD")
     loading:RegisterEvent("LOADING_SCREEN_DISABLED")
     loading:SetScript("OnEvent", function(frame, event)
-        -- still behind the loading screen, where a long frame shows nothing: what the first creature under the mouse
-        -- and the first reply ask for. Unpacked later, it took up to 44 ms of a frame
+        -- still behind the loading screen, an event of its own apart from login's creature lists: 100 ms of the warm-up
         if event == "PLAYER_ENTERING_WORLD" then
             frame:UnregisterEvent(event)
-            self:IsSourceNpc(0)
+            self:WarmNow(debugprofilestop())
             return
         end
         frame:UnregisterAllEvents()
-        C_Timer.After(5, function() self:WarmUp() end)
         if self.unread then C_Timer.After(3, function() self:WarnUnread() end) end
     end)
-    C_Timer.After(30, function() self:WarmUp() end)
 end
 
 function CS:SlashCommand(input)
