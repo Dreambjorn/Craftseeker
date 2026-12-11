@@ -176,29 +176,8 @@ local function ColumnAt(row)
     return #row.edges
 end
 
--- One table row: columns are { text, width, justify }; tip is shown on hover; onClick gets the clicked column.
--- arrow = { column, reversed } marks a header's sorted column like the auction house does; item gives the row its tooltip.
-local function AddRow(columns, tip, font, onClick, arrow, item)
-    used.rows = used.rows + 1
-    local row = pool.rows[used.rows]
-    if not row then
-        row = CreateFrame("Button", nil, content)
-        row:SetSize(DETAIL_W, ROW)
-        local hl = row:CreateTexture(nil, "HIGHLIGHT")
-        hl:SetAtlas("Professions_Recipe_Hover")
-        hl:SetAllPoints()
-        hl:SetAlpha(0.4)
-        row.cols, row.edges = {}, {}
-        row.Arrow = row:CreateTexture(nil, "OVERLAY")
-        row.Arrow:SetAtlas("auctionhouse-ui-sortarrow", true)
-        row:SetScript("OnEnter", RowTooltip)
-        row:SetScript("OnLeave", HideRowTooltip)
-        row:SetScript("OnClick", function(self) if self.onClick then self.onClick(ColumnAt(self)) end end)
-        pool.rows[used.rows] = row
-    end
-    row:ClearAllPoints()
-    row:SetPoint("TOPLEFT", 0, cursor)
-    row.tip, row.onClick, row.item = tip, onClick, item
+-- A row's cells at the columns' widths, again when a later table of its group widens them
+local function PlaceColumns(row, columns, font, arrow)
     wipe(row.edges)
     row.Arrow:Hide()
     local x = 0
@@ -233,8 +212,35 @@ local function AddRow(columns, tip, font, onClick, arrow, item)
         if arrow[2] then row.Arrow:SetTexCoord(0, 1, 0, 1) else row.Arrow:SetTexCoord(0, 1, 1, 0) end
         row.Arrow:Show()
     end
+end
+
+-- One table row: columns are { text, width, justify }; tip is shown on hover; onClick gets the clicked column.
+-- arrow = { column, reversed } marks a header's sorted column like the auction house does; item gives the row its tooltip.
+local function AddRow(columns, tip, font, onClick, arrow, item)
+    used.rows = used.rows + 1
+    local row = pool.rows[used.rows]
+    if not row then
+        row = CreateFrame("Button", nil, content)
+        row:SetSize(DETAIL_W, ROW)
+        local hl = row:CreateTexture(nil, "HIGHLIGHT")
+        hl:SetAtlas("Professions_Recipe_Hover")
+        hl:SetAllPoints()
+        hl:SetAlpha(0.4)
+        row.cols, row.edges = {}, {}
+        row.Arrow = row:CreateTexture(nil, "OVERLAY")
+        row.Arrow:SetAtlas("auctionhouse-ui-sortarrow", true)
+        row:SetScript("OnEnter", RowTooltip)
+        row:SetScript("OnLeave", HideRowTooltip)
+        row:SetScript("OnClick", function(self) if self.onClick then self.onClick(ColumnAt(self)) end end)
+        pool.rows[used.rows] = row
+    end
+    row:ClearAllPoints()
+    row:SetPoint("TOPLEFT", 0, cursor)
+    row.tip, row.onClick, row.item = tip, onClick, item
+    PlaceColumns(row, columns, font, arrow)
     row:Show()
     cursor = cursor - ROW
+    return row
 end
 
 -- Table columns are as wide as their longest cell, measured here; the first column takes the room left over
@@ -275,7 +281,7 @@ end
 -- Tables of one group share column widths, so vendor, trainer, creature and object columns line up down the pane:
 -- name, level, zone, chance or price, count
 local SOURCE_COLUMNS = { nil, nil, nil, "RIGHT", "RIGHT" }
-local groupNeed, groupDrawn, needGrew = {}, {}, false
+local groupNeed, groupDrawn = {}, {} -- [group] = widest cells; the group's tables drawn: { n, justify, rows }
 
 -- header: column titles or nil; rows: { cells = { text, ... }, tip = { line, ... }, pin }; justify: per column.
 -- Long tables show their first rows and grow TABLE_MORE at a time, so a reagent dropped by hundreds of creatures
@@ -369,17 +375,29 @@ local function AddTable(header, rows, justify, key, group, total, columns)
     end
     for i = 1, shown do Measure(rows[i].cells, "GameFontHighlight") end
     measure:SetText("") -- the alpha alone does not hide it
+    local drawn
     if group then
-        local g = groupNeed[group] or {}
+        local g, grew = groupNeed[group] or {}, false
         groupNeed[group] = g
         for i = 1, #need do
-            if need[i] > (g[i] or 0) then
-                g[i] = need[i]
-                if groupDrawn[group] then needGrew = true end
-            end
+            if need[i] > (g[i] or 0) then g[i], grew = need[i], true end
             need[i] = g[i]
         end
-        groupDrawn[group] = true
+        drawn = groupDrawn[group] or {}
+        groupDrawn[group] = drawn
+        -- the group's earlier tables take the wider columns in place: drawing the page again for them was 45% of
+        -- its draws, as Blizzard's auction tables arrange their cells again (TableBuilderMixin:Arrange)
+        if grew then
+            for _, t in ipairs(drawn) do
+                local widths = ColumnWidths({ unpack(g, 1, t.n) })
+                for _, r in ipairs(t.rows) do
+                    local cols = {}
+                    for i = 1, t.n do cols[i] = { r.cells[i] or "", widths[i], t.justify and t.justify[i] } end
+                    PlaceColumns(r.row, cols, r.font, r.arrow)
+                end
+            end
+        end
+        drawn[#drawn + 1] = { n = #need, justify = justify, rows = {} }
     end
     local widths = ColumnWidths(need)
     local function Columns(cells)
@@ -387,12 +405,16 @@ local function AddTable(header, rows, justify, key, group, total, columns)
         for i = 1, #widths do cols[i] = { cells[i] or "", widths[i], justify and justify[i] } end
         return cols
     end
+    local function Track(row, cells, font, arrow)
+        if drawn then table.insert(drawn[#drawn].rows, { row = row, cells = cells, font = font, arrow = arrow }) end
+    end
     if header and columns then
         local column, descending = SortChoice(key, columns)
-        AddRow(Columns(header), SORT_TIP, "GameFontDisable", function(c) ClickSort(key, c, columns) end,
-            column and { column, descending })
+        local arrow = column and { column, descending }
+        Track(AddRow(Columns(header), SORT_TIP, "GameFontDisable", function(c) ClickSort(key, c, columns) end, arrow),
+            header, "GameFontDisable", arrow)
     elseif header then
-        AddRow(Columns(header), nil, "GameFontDisable")
+        Track(AddRow(Columns(header), nil, "GameFontDisable"), header, "GameFontDisable")
     end
     for i = 1, shown do
         local r = rows[i]
@@ -403,7 +425,7 @@ local function AddTable(header, rows, justify, key, group, total, columns)
         elseif r.lookup then
             click = function() Browser:Show("item:" .. r.lookup) end
         end
-        AddRow(Columns(r.cells), r.tip, nil, click, nil, r.item)
+        Track(AddRow(Columns(r.cells), r.tip, nil, click, nil, r.item), r.cells)
     end
     local left = total - shown
     if left > 0 then
@@ -1592,14 +1614,8 @@ function private.ShowDetail(keep)
     CS.Profiler:Tally("Page beside the list drawn", "Browser ShowDetail")
     if not keep or ShownKey() ~= shownRecipe then wipe(groupNeed) end
     wipe(groupDrawn)
-    needGrew = false
     private.DrawDetail(keep)
-    -- a later table of a group came out wider than an earlier one: draw once more with the group's widths
-    if needGrew then
-        wipe(groupDrawn)
-        needGrew = false
-        private.DrawDetail(true)
-    end
+    wipe(groupDrawn) -- holds the pane's row frames only while drawing
 end
 
 -- A recipe's reagents as the profession window shows them, two to a line, with what this character and its alts have
