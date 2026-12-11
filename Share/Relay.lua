@@ -664,10 +664,9 @@ local function Push(t, target, key)
     PushNext()
 end
 
--- A copy that arrived is read ARRIVE_MS of each frame, one at a time in order: a big one took 15 ms in one go.
+-- A copy that arrived is read in the frame share, one at a time in order: a big one took 15 ms in one go.
 -- Share.arriving.Read(key, stamp, read, store) runs read(pause), then store with what it returned, in one go
 do
-    local ARRIVE_MS = 3
     local queue, stamps, ticker = Share.arriving.queue, Share.arriving.stamps, nil
 
     local function Arrive()
@@ -677,7 +676,9 @@ do
             ticker = nil
             return
         end
-        a.stop = debugprofilestop() + ARRIVE_MS
+        local untilMs = CS:FrameShare("arrive")
+        if not untilMs then return end
+        a.stop = untilMs
         -- the coroutine stands in for pcall, which can't pause: an error ends this copy only
         local ok, err = coroutine.resume(a.co)
         if ok and coroutine.status(a.co) ~= "dead" then return end

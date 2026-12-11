@@ -188,7 +188,6 @@ function CS:ReagentType(itemID)
 end
 
 local MAX_DROPPERS = 300   -- creatures read per item: cloth drops from thousands, and their zones repeat
-local BUDGET_MS, HURRY_MS = 3, 12 -- index work per frame; more while the player waits on it
 local PROGRESS_EVERY = 0.5 -- seconds between progress calls
 local REBUILD_AFTER = 300  -- seconds a finished index serves before new counts may rebuild it
 
@@ -212,9 +211,9 @@ local function Note(ways, zones, how, any)
 end
 
 -- The index is built inside a coroutine that pauses whenever a frame's share of time is used, even mid-item
-local sliceStart = 0
+local sliceUntil = 0
 local function Pause()
-    if debugprofilestop() - sliceStart > (CS.indexHurry and HURRY_MS or BUDGET_MS) then coroutine.yield() end
+    if debugprofilestop() > sliceUntil then coroutine.yield() end
 end
 
 -- Many reagents share droppers (humanoids drop all the cloth) and nodes: each one's zones are read once a build
@@ -427,7 +426,12 @@ function CS:ReagentIndex(done)
     local ticker
     -- profiled by name, so its slices show in /cs profiler instead of as unexplained frame time
     ticker = C_Timer.NewTicker(0, CS.Profile("Compendium index", function()
-        sliceStart = debugprofilestop()
+        -- in combat only while the player waits on it, as the warm-up
+        if not CS.indexHurry and UnitAffectingCombat("player") then return end
+        -- in the frame share, more while the player waits on it
+        local untilMs = CS:FrameShare("index", CS.indexHurry)
+        if not untilMs then return end
+        sliceUntil = untilMs
         local ok, err = coroutine.resume(work)
         if not ok then
             ticker:Cancel()

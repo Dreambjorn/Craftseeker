@@ -761,16 +761,34 @@ function CS:GetGatherRates(itemID)
     return hit or nil
 end
 
--- After login, out of combat, what the window's first page needs is built WARM_MS of each frame, as the compendium's
--- index is: in one go it stalled the first opening. A lookup meanwhile builds as before, and the warm-up drops its copy
-local WARM_MS, WARM_TRIES = 3, 3
-local HURRY_MS = 12 -- while the player waits on the compendium, which waits on the warm-up
+-- After login, out of combat, what the window's first page needs is built in the frame share below, as the
+-- compendium's index is: in one go it stalled the first opening. A lookup meanwhile builds as before, and the warm-up
+-- drops its copy
+local WARM_TRIES = 3
+-- Background work (warm-up, refresh, index, copies read or built) shares SHARE_MS of each frame, HURRY_MS while the
+-- player waits on it: each with 3 ms of its own, they met in one frame at up to 11.5 ms
+local SHARE_MS, HURRY_MS = 4, 12
 -- Behind the loading screen a long frame only makes it last longer, but timers wait for it to go; the client stops a
 -- script that runs too long (about 200 ms where strictest, shared with other addons): 100 ms in one go there
 local LOGIN_MS = 100
 local warmUntil, warmed, warming, warmStep = 0, false, nil, nil
 local warmLoading = { ms = 0, ended = false, there = false } -- what the warm-up did behind the loading screen
 local waitingSums = {} -- [done] = true: what CS:SumsPending runs once the warm-up is done
+
+-- When job's work ends this frame; nil when others used the share up. GetTime changes once a frame; a job back again
+-- also means a new frame, as each runs at most once a frame
+local shareAt, shareStart, shareSeen = nil, 0, {}
+function CS:FrameShare(job, hurry)
+    local now = GetTime()
+    local fresh = now ~= shareAt or shareSeen[job]
+    if fresh then
+        shareAt, shareStart = now, debugprofilestop()
+        wipe(shareSeen)
+    end
+    shareSeen[job] = true
+    local untilMs = shareStart + (hurry and HURRY_MS or SHARE_MS)
+    if fresh or debugprofilestop() < untilMs then return untilMs end
+end
 
 -- Holds the work to the next frame once this one's share is used; true when gone() says it is no longer wanted
 local function Hold(gone)
@@ -801,7 +819,7 @@ local function Warm(self, built, source, sum, keep)
     end
 end
 
--- Rebuilds of sums already built, one at a time and WARM_MS of each frame, while the old sums answer: in one go,
+-- Rebuilds of sums already built, one at a time in the frame share, while the old sums answer: in one go,
 -- other players' new counts stalled a frame up to 45 ms. key names the sum; source "fd" also restarts on CountFD
 local refreshing, queue, refresher = {}, {}, nil
 function Refresh(self, key, source, sum, keep)
@@ -834,7 +852,9 @@ function Refresh(self, key, source, sum, keep)
     end)
     refresher = C_Timer.NewTicker(0, CS.Profile("Refresh", function()
         if UnitAffectingCombat("player") then return end
-        warmUntil = debugprofilestop() + WARM_MS
+        local untilMs = CS:FrameShare("refresh")
+        if not untilMs then return end
+        warmUntil = untilMs
         local ok, err = coroutine.resume(work)
         if ok and coroutine.status(work) ~= "dead" then return end
         refresher:Cancel()
@@ -923,7 +943,8 @@ function CS:WarmUp()
     warming, warmStep = work, Step
     ticker = C_Timer.NewTicker(0, CS.Profile("Warm-up", function()
         if UnitAffectingCombat("player") then return end
-        Step(debugprofilestop() + ((CS.indexHurry or next(waitingSums)) and HURRY_MS or WARM_MS))
+        local untilMs = CS:FrameShare("warm-up", CS.indexHurry or next(waitingSums) ~= nil)
+        if untilMs then Step(untilMs) end
     end))
 end
 
@@ -1193,12 +1214,14 @@ function CS:WarmFinds()
     self:GetModule("Listener").ReadFinds(Hold(function() return false end))
 end
 
--- work(pause) run WARM_MS of each frame, profiled as label: pause() between its steps holds it to the next frame
+-- work(pause) run in the frame share, profiled as label: pause() between its steps holds it to the next frame
 function CS:InFrames(label, work)
     local co = coroutine.create(function() work(Hold(function() return false end)) end)
     local ticker
     ticker = C_Timer.NewTicker(0, CS.Profile(label, function()
-        warmUntil = debugprofilestop() + WARM_MS
+        local untilMs = CS:FrameShare(co)
+        if not untilMs then return end
+        warmUntil = untilMs
         local ok, err = coroutine.resume(co)
         if ok and coroutine.status(co) ~= "dead" then return end
         ticker:Cancel()

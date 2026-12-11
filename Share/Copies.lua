@@ -67,8 +67,7 @@ do
 end
 
 -- Loot-only copies read for their details: { [install] = copy }, less their loot, which their entries keep as lists. Read
--- LEAN_MS of each frame, the last read standing meanwhile. One copy took 12 ms, so each pauses mid-read
-local LEAN_MS = 3
+-- in the frame share, the last read standing meanwhile. One copy took 12 ms, so each pauses mid-read
 local leanFull, leanFullFor, leanReading, leanShort, leanLight, leanNpcs, leanLightFor
 
 -- A compact copy's loot as flat lists in its entry, so totals never read it again; names follow the client's language.
@@ -237,7 +236,8 @@ do
         local Step
         Step = CS.Profile("Compact copies", function()
             if leanReading ~= version then return end
-            stop = debugprofilestop() + LEAN_MS
+            stop = CS:FrameShare("compact copies")
+            if not stop then return C_Timer.After(0, Step) end
             repeat
                 if reader then
                     local ok, copy = coroutine.resume(reader)
