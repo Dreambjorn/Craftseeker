@@ -11,6 +11,7 @@ end
 local sharedTotals, sharedFrom, fdTotals, fdFrom, dtTotals, dtFrom, dtGrowth, dtCopies
 local ownTotals, ownFrom, ownBuiltFor
 local totalsFor = {} -- [source] = the version it was built for
+local everything = 0  -- changes of everything at once (CountsChanged with no source): the shared sums add up again
 local SOURCES = { "shared", "fd", "dt" }
 
 -- The installs baked into this release (BUILTIN_INSTALLS), unpacked once into the shape a shared install has
@@ -57,20 +58,22 @@ function CS:LeanNpc(npc)
 end
 
 -- Every other Craftseeker install once, so none count twice: its copy, whole or loot-only, or the baked one when that is
--- as new or newer, as the bake fills in what passed-on copies lost, or we never heard from it. Ours is counted apart, live
+-- as new or newer, as the bake fills in what passed-on copies lost, or we never heard from it. Ours is counted apart, live.
+-- Also the same by install
 function CS:Installs()
-    local out, held, me = {}, {}, self.data.install
+    local out, by, held, me = {}, {}, {}, self.data.install
     for install, peer in pairs(self.data.peers) do held[install] = peer end
     for install, l in pairs(self:GetModule("Share").LeanLoot()) do held[install] = held[install] or l end
     local bakedNow = self:BakedInstalls()
     for install, peer in pairs(held) do
         local b = bakedNow[install]
-        out[#out + 1] = b and (peer.stamp or 0) <= b.stamp and b or peer
+        local pick = b and (peer.stamp or 0) <= b.stamp and b or peer
+        out[#out + 1], by[install] = pick, pick
     end
     for install, b in pairs(bakedNow) do
-        if install ~= me and not held[install] then out[#out + 1] = b end
+        if install ~= me and not held[install] then out[#out + 1], by[install] = b, b end
     end
-    return out
+    return out, by
 end
 
 -- own: only this account's loot changed; source: "shared", "fd" or "dt" when only that one did; counted: its totals
@@ -79,6 +82,7 @@ function CS:CountsChanged(own, source, counted)
     self.countsVersion = (self.countsVersion or 0) + 1
     -- this account's own counts changed (or everything did): own indexes rebuild on their own version
     if own or not source then self.ownVersion = (self.ownVersion or 0) + 1 end
+    if not own and not source then everything = everything + 1 end
     if not own then
         self.sourceVersion = self.sourceVersion or { shared = 0, fd = 0, dt = 0 }
         for _, s in ipairs(SOURCES) do
@@ -148,29 +152,43 @@ function CS.LootedCorpses(opened, items)
     return skins > 0 and math.max(opened - skins, most) or opened
 end
 
-local function AddCounts(into, from, counts, own)
+-- What is left of a sum once every part is out is rounding, far below the least one find can weigh (300 / 1,000,000)
+local NOTHING = 1e-6
+
+-- sign -1 takes another player's counts out again
+local function AddCounts(into, from, counts, own, sign)
+    sign = sign or 1
     for npc, c in pairs(counts) do
         local e, opened = Total(into, npc), CS.LootedCorpses(c.opened or 0, c.items)
         local tries = own and 0 or opened -- our own count in full
-        e.opened = e.opened + Weigh(opened, tries)
+        e.opened = e.opened + sign * Weigh(opened, tries)
         if own then e.own = e.own + opened end
         e.name = e.name or c.name
         for item, drops in pairs(c.items or {}) do
             if not SKINS[item] then
-                e.items[item] = (e.items[item] or 0) + Weigh(drops, tries)
-                from[item] = from[item] or {}
-                from[item][npc] = true
+                local n = (e.items[item] or 0) + sign * Weigh(drops, tries)
+                if sign > 0 or n > NOTHING then
+                    e.items[item] = n
+                    from[item] = from[item] or {}
+                    from[item][npc] = true
+                else
+                    e.items[item] = nil
+                    local npcs = from[item]
+                    if npcs then
+                        npcs[npc] = nil
+                        if not next(npcs) then from[item] = nil end
+                    end
+                end
             end
         end
+        if sign < 0 and e.opened <= NOTHING and not next(e.items) then into[npc] = nil end
     end
 end
 
 -- The fields before the items of a record in Listener.lua's lists, the last how many items follow, two numbers each
 CS.FD_HEAD = { creatures = 4, gathered = 6 }
 
--- One record of those lists into its totals, or out of them with sign -1. What is left of a sum once every part is out
--- is rounding, far below the least one find can weigh (300 / 1,000,000)
-local NOTHING = 1e-6
+-- One record of those lists into its totals, or out of them with sign -1
 local function CountCreature(list, i, sign, totals, from)
     local npc, k, last = list[i], list[i + 2], i + 2 + 2 * list[i + 3]
     for j = i + 4, last, 2 do
@@ -272,13 +290,57 @@ local function EachPlayer(self, kind, field, count, pause)
     return true
 end
 
+-- What a shared sum read of each install, by install: copies are replaced whole, never changed, so the tables read then
+-- still hold what was counted. Kept by the sum's table: { by = { [install] = part }, everything }
+local partsOf = setmetatable({}, { __mode = "k" })
+local function Part(peer)
+    return { loot = peer.loot, counts = peer.counts, gather = peer.gather, misses = peer.misses }
+end
+
+-- Installs whose copy changed since parts were read: out with what was counted then, in as they are now. Adding every
+-- player up again for each arrival made 2-5 MB of garbage a time; Auctionator writes each scan into its price table
+-- in place (Database/Mixin.lua), SilverDragon each synced mob. Paused between installs, never inside one
+local function Changed(self, parts, apply, pause)
+    local _, now = self:Installs()
+    for install, part in pairs(parts) do
+        local peer = now[install]
+        if not (peer and part.loot == peer.loot and part.counts == peer.counts and part.gather == peer.gather
+            and part.misses == peer.misses) then
+            apply(part, -1)
+            parts[install] = nil
+            if pause and pause() then return nil end
+        end
+    end
+    for install, peer in pairs(now) do
+        if not parts[install] then
+            apply(peer, 1)
+            parts[install] = Part(peer)
+            if pause and pause() then return nil end
+        end
+    end
+    return true
+end
+
 local function SumShared(self, pause)
-    local totals, from, pool = {}, {}, {}
-    for _, peer in ipairs(self:Installs()) do
+    local totals, from, pool, parts = {}, {}, {}, {}
+    local _, by = self:Installs()
+    for install, peer in pairs(by) do
         AddCounts(totals, from, LootView(peer, pool, "counts") or {}, false)
+        parts[install] = Part(peer)
         if pause and pause() then return nil end
     end
+    partsOf[totals] = { by = parts, everything = everything }
     return totals, from
+end
+
+-- The shared totals brought up to date in place, unlike the other sums: readers meanwhile see each install either
+-- before or after
+local function UpdateShared(self, pause)
+    local totals, from, pool = sharedTotals, sharedFrom, {}
+    local parts = partsOf[totals]
+    if not parts or parts.everything ~= everything then return SumShared(self, pause) end
+    local function Apply(peer, sign) AddCounts(totals, from, LootView(peer, pool, "counts") or {}, false, sign) end
+    if Changed(self, parts.by, Apply, pause) then return totals, from end
 end
 
 local function SumFD(self, pause)
@@ -394,7 +456,7 @@ function CS:BuildTotals()
     end
     if Stale(self, totalsFor, "shared") then
         local function Keep(t, f) sharedTotals, sharedFrom = t, f end
-        if sharedTotals then Refresh(self, "totals shared", "shared", SumShared, Keep) else Keep(SumShared(self)) end
+        if sharedTotals then Refresh(self, "totals shared", "shared", UpdateShared, Keep) else Keep(SumShared(self)) end
     end
     -- other loot addon players are added up once; from then on CountFD keeps them
     if Stale(self, totalsFor, "fd") then
@@ -540,9 +602,10 @@ local function SourceKey(kind, id, prof)
     return kind == "k" and kind .. id .. ":" .. (prof or "?") or kind .. id, kind, prof
 end
 
--- weighed: another player's tries of each source; without it the record counts in full
-local function AddGather(index, kind, id, e, tries, weighed)
+-- weighed: another player's tries of each source; without it the record counts in full. sign -1 takes it out again
+local function AddGather(index, kind, id, e, tries, weighed, sign)
     if not e or not e.k or e.k <= 0 then return end
+    sign = sign or 1
     local key, prof
     key, kind, prof = SourceKey(kind, id, e.p)
     local all = weighed and weighed[key] or 0
@@ -558,16 +621,25 @@ local function AddGather(index, kind, id, e, tries, weighed)
             t = { kind = kind, id = id, k = 0, drops = 0 }
             byKey[key] = t
         end
-        t.k, t.drops = t.k + Weigh(e.k, all), t.drops + Weigh(drops, all)
+        t.k, t.drops = t.k + sign * Weigh(e.k, all), t.drops + sign * Weigh(drops, all)
         t.p, t.n = Prof(t.p, prof), t.n or e.n
+        -- every record counted brings tries, so none left means none counts it
+        if t.k <= NOTHING then
+            byKey[key] = nil
+            if not next(byKey) then index[item] = nil end
+        end
     end
 end
 
 -- Another Craftseeker user's gathering. A source's empty tries, and disenchants saved as containers, come apart from
 -- its finds, so the player's tries of each source are added up and weighed together
 local playerTries = {}
-local function AddPlayer(index, tries, gather, misses)
-    gather = gather or {}
+local function AddTries(tries, key, n)
+    local all = (tries[key] or 0) + n
+    tries[key] = (n > 0 or all > NOTHING) and all or nil
+end
+local function AddPlayer(index, tries, gather, misses, sign)
+    gather, sign = gather or {}, sign or 1
     wipe(playerTries)
     for kind, book in pairs(gather) do
         for id, e in pairs(book) do
@@ -577,12 +649,12 @@ local function AddPlayer(index, tries, gather, misses)
             end
         end
     end
-    for key, n in pairs(playerTries) do tries[key] = (tries[key] or 0) + Weigh(n, n) end
+    for key, n in pairs(playerTries) do AddTries(tries, key, sign * Weigh(n, n)) end
     for key, n in pairs(misses or {}) do
-        if not playerTries[key] then tries[key] = (tries[key] or 0) + Weigh(n, n) end
+        if not playerTries[key] then AddTries(tries, key, sign * Weigh(n, n)) end
     end
     for kind, book in pairs(gather) do
-        for id, e in pairs(book) do AddGather(index, kind, id, e, nil, playerTries) end
+        for id, e in pairs(book) do AddGather(index, kind, id, e, nil, playerTries, sign) end
     end
 end
 
@@ -658,13 +730,28 @@ local function SumBuiltinGather(self, pause)
 end
 
 local function SumSharedGather(self, pause)
-    local index, tries, pool = {}, {}, {}
-    for _, peer in ipairs(self:Installs()) do
+    local index, tries, pool, parts = {}, {}, {}, {}
+    local _, by = self:Installs()
+    for install, peer in pairs(by) do
         local _, gather, misses = LootView(peer, pool, "gather")
         AddPlayer(index, tries, gather, misses)
+        parts[install] = Part(peer)
         if pause and pause() then return nil end
     end
+    partsOf[index] = { by = parts, everything = everything }
     return index, tries
+end
+
+-- As UpdateShared, for the shared gathering
+local function UpdateSharedGather(self, pause)
+    local index, tries, pool = sharedGather, sharedTries, {}
+    local parts = partsOf[index]
+    if not parts or parts.everything ~= everything then return SumSharedGather(self, pause) end
+    local function Apply(peer, sign)
+        local _, gather, misses = LootView(peer, pool, "gather")
+        AddPlayer(index, tries, gather, misses, sign)
+    end
+    if Changed(self, parts.by, Apply, pause) then return index, tries end
 end
 
 local function SumFDGather(self, pause)
@@ -690,7 +777,7 @@ local function BuildGather(self)
             sharedGather, sharedTries = index, tries
         end
         if sharedGather then
-            Refresh(self, "gather shared", "shared", SumSharedGather, Keep)
+            Refresh(self, "gather shared", "shared", UpdateSharedGather, Keep)
         else
             Keep(SumSharedGather(self))
         end
@@ -859,13 +946,23 @@ end
 -- Rebuilds of sums already built, one at a time in the frame share, while the old sums answer: in one go,
 -- other players' new counts stalled a frame up to 45 ms. key names the sum; source "fd" also restarts on CountFD
 local refreshing, queue, refresher = {}, {}, nil
+-- the sum being rebuilt, each resumed under its own name in /cs profiler: a wrapped sum would pause inside its wrapper
+local running, resumeAs = nil, {}
+local function ResumeAs(key)
+    local fn = resumeAs[key]
+    if not fn then
+        fn = CS.Profile("Refresh " .. key, coroutine.resume)
+        resumeAs[key] = fn
+    end
+    return fn
+end
 function Refresh(self, key, source, sum, keep)
     if refreshing[key] then
         refreshing[key] = "again"
         return
     end
     refreshing[key] = true
-    queue[#queue + 1] = function()
+    queue[#queue + 1] = { key = key, fn = function()
         for _ = 1, WARM_TRIES do
             local changes = fdChanges
             local function Gone() return refreshing[key] == "again" or source == "fd" and fdChanges ~= changes end
@@ -879,10 +976,17 @@ function Refresh(self, key, source, sum, keep)
         end
         keep(sum(self)) -- changing all along: in one go, as before
         refreshing[key] = nil
-    end
+    end }
     if refresher then return end
     local work = coroutine.create(function()
-        while queue[1] do table.remove(queue, 1)() end
+        while queue[1] do
+            local item = table.remove(queue, 1)
+            running = item.key
+            item.fn()
+            running = nil
+            -- the next sum starts on a frame of its own, so each one's time and garbage show apart
+            if queue[1] then coroutine.yield() end
+        end
         -- kept drop lists follow countsVersion
         self.countsVersion = (self.countsVersion or 0) + 1
         AceEvent:SendMessage("CRAFTSEEKER_COUNTS")
@@ -892,7 +996,7 @@ function Refresh(self, key, source, sum, keep)
         local untilMs = CS:FrameShare("refresh")
         if not untilMs then return end
         warmUntil = untilMs
-        local ok, err = coroutine.resume(work)
+        local ok, err = ResumeAs(running or queue[1] and queue[1].key or "redraw")(work)
         if ok and coroutine.status(work) ~= "dead" then return end
         refresher:Cancel()
         refresher = nil
