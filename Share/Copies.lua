@@ -181,17 +181,26 @@ function Share.LootView(peer, pool, part)
     return counts, gather, loot.m
 end
 
--- A read copy's details as LeanDetails keeps them, its creatures' texts added to lines: [npc] = { "who<tab>text", ... }
-local function AddLight(install, copy, copies, lines)
+-- A read copy's details as LeanDetails keeps them, its creatures' texts added to lines: [npc] = { "who<tab>text", ... }.
+-- Without lines, the details alone; pause is called as it goes: one copy's texts took 10.9 ms
+local function AddLight(install, copy, copies, lines, pause)
     copies[install] = { stamp = copy.stamp, from = copy.from, objects = copy.objects, objectPins = copy.objectPins,
         fish = copy.fish, prices = copy.prices, trainers = copy.trainers, trainerPrices = copy.trainerPrices,
         quests = copy.quests, proven = copy.proven, costs = copy.costs }
-    local who = copy.from or install
+    if not lines then return end
+    local who, n = copy.from or install, 0
     for npc, text in pairs(copy.npcs or {}) do
         lines[npc] = lines[npc] or {}
         table.insert(lines[npc], who .. "\t" .. text)
+        n = n + 1
+        if pause and n % 64 == 0 then pause() end
     end
 end
+
+-- Each runs whole for one copy, unpaused, so /cs profiler shows them apart
+local UnpackOne, SavedOne, SaveOne, ListsOne = CS.Profile("Copy unpack", Unpack), CS.Profile("Copy decode", Saved),
+    CS.Profile("Copy save", Save), CS.Profile("Copy lists", Lists)
+local ReadOne, WalkOne = CS.Profile("Copy read", coroutine.resume), CS.Profile("Copy walks", coroutine.resume)
 
 local ReadLean
 do
@@ -217,9 +226,20 @@ do
         local since = light and baseLight and baseNpcs and leanFull and lightOf == leanFull
         local changed, dirty = {}, {}
         -- the copy being read: errors end it as pcall would, and it can pause, which pcall can't
-        local stop, reader, readerAt, readerFrom
+        local stop, reader, readerAt, readerFrom, piece
         local function Pause()
             if debugprofilestop() >= stop then coroutine.yield() end
+        end
+        -- work over a whole list, run before the next step and paused as it goes: copying every creature's text in
+        -- one step took 12 ms. Its tables are this read's own, or ones no one changes meanwhile
+        local function Piece(fn)
+            local n = 0
+            piece = coroutine.create(function()
+                fn(function()
+                    n = n + 1
+                    if n % 256 == 0 then Pause() end
+                end)
+            end)
         end
         leanReading = version
         for install in pairs(CS.data.lean) do list[#list + 1] = install end
@@ -239,13 +259,19 @@ do
             stop = CS:FrameShare("compact copies")
             if not stop then return C_Timer.After(0, Step) end
             repeat
-                if reader then
-                    local ok, copy = coroutine.resume(reader)
+                if piece then
+                    local ok, err = WalkOne(piece)
+                    if not ok or coroutine.status(piece) == "dead" then
+                        piece = nil
+                        if not ok then geterrorhandler()(err) end
+                    end
+                elseif reader then
+                    local ok, copy = ReadOne(reader)
                     if not ok or coroutine.status(reader) == "dead" then
                         if ok then
-                            if not Kept(readerFrom) then readerFrom.loot = Lists(copy) end
+                            if not Kept(readerFrom) then readerFrom.loot = ListsOne(copy) end
                             copy.counts, copy.gather, copy.misses = nil, nil, nil
-                            Save(readerFrom, copy)
+                            SaveOne(readerFrom, copy)
                             out[readerAt], from[readerAt] = copy, readerFrom
                         end
                         reader = nil
@@ -264,18 +290,18 @@ do
                             local copy = preread[l]
                             preread[l] = nil
                             copy.stamp, copy.at, copy.from, copy.relayed = l.stamp, l.at, l.from, l.relayed
-                            if not Kept(l) then l.loot = Lists(copy) end
+                            if not Kept(l) then l.loot = ListsOne(copy) end
                             copy.counts, copy.gather, copy.misses = nil, nil, nil
-                            Save(l, copy)
+                            SaveOne(l, copy)
                             out[install], from[install] = copy, l
                         else
                             -- the kept form lacks counts, so only beside kept loot lists
-                            local copy = Kept(l) and Saved(l)
+                            local copy = Kept(l) and SavedOne(l)
                             if copy then
                                 copy.stamp, copy.at, copy.from, copy.relayed = l.stamp, l.at, l.from, l.relayed
                                 out[install], from[install] = copy, l
                             else
-                                local text = Unpack(l.packed)
+                                local text = UnpackOne(l.packed)
                                 local peer = { stamp = l.stamp, at = l.at, from = l.from, relayed = l.relayed }
                                 if text then
                                     reader = coroutine.create(function() return ReadPeer(text, peer, Pause) end)
@@ -290,21 +316,29 @@ do
                     local copy = install and out[install]
                     if not install then
                         phase, i = since and "dirty" or "join", 0
-                        if since then
-                            -- copies gone or replaced: their creatures' texts change too
-                            for old, c in pairs(last) do
-                                if out[old] ~= c then changed[#changed + 1] = c end
+                        Piece(function(pause)
+                            if since then
+                                -- copies gone or replaced: their creatures' texts change too
+                                for old, c in pairs(last) do
+                                    if out[old] ~= c then changed[#changed + 1] = c end
+                                    pause()
+                                end
+                            else
+                                for npc in pairs(lines) do
+                                    names[#names + 1] = npc
+                                    pause()
+                                end
                             end
-                        else
-                            for npc in pairs(lines) do names[#names + 1] = npc end
-                        end
+                        end)
                     elseif not since then
-                        if copy then AddLight(install, copy, copies, lines) end
+                        if copy then
+                            piece = coroutine.create(function() AddLight(install, copy, copies, lines, Pause) end)
+                        end
                     elseif copy then
                         if copy == last[install] and baseLight[install] then
                             copies[install] = baseLight[install]
                         else
-                            AddLight(install, copy, copies, {})
+                            AddLight(install, copy, copies)
                             changed[#changed + 1] = copy
                         end
                     end
@@ -318,8 +352,16 @@ do
                     else
                         phase, i = "rejoin", 0
                         -- a new table: the creature cache tells what changed by comparing it with the last
-                        for npc, text in pairs(baseNpcs) do npcs[npc] = text end
-                        for npc in pairs(dirty) do names[#names + 1] = npc end
+                        Piece(function(pause)
+                            for npc, text in pairs(baseNpcs) do
+                                npcs[npc] = text
+                                pause()
+                            end
+                            for npc in pairs(dirty) do
+                                names[#names + 1] = npc
+                                pause()
+                            end
+                        end)
                     end
                 elseif phase == "rejoin" then
                     -- in the order the full join takes
