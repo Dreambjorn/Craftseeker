@@ -314,6 +314,63 @@ CS.SLOT_FILTERS = { "Head", "Neck", "Shoulder", "Back", "Chest", "Shirt", "Tabar
     "Feet", "Finger", "Trinket", "One-Hand", "Two-Hand", "Off Hand", "Shield", "Ranged", "Ammo", "Bag", "Not equipment" }
 local slotCache = {}
 
+-- Requires and Quality, ticked like Sources: a recipe needing a hammer and an anvil shows while either is ticked
+CS.QUALITY_FILTERS = { { 0, "Poor" }, { 1, "Common" }, { 2, "Uncommon" }, { 3, "Rare" }, { 4, "Epic" },
+    { 5, "Legendary" }, { "none", "Not an item" } }
+local needsCache, requireFilters = {}, nil
+
+-- { [tool or station] = true } a recipe needs, or { none = true }, from the client's data a session never changes
+function CS:RecipeNeeds(recipeID)
+    local hit = needsCache[recipeID]
+    if hit then return hit end
+    hit = {}
+    for _, name in ipairs(self.BUILTIN_REQUIRES and self.BUILTIN_REQUIRES[recipeID] or {}) do hit[name] = true end
+    if not next(hit) then hit.none = true end
+    needsCache[recipeID] = hit
+    return hit
+end
+
+-- The Requires menu: Nothing, then each station and each tool any recipe needs, by name
+function CS:RequireFilters()
+    if requireFilters then return requireFilters end
+    local stations, tools, seen = {}, {}, {}
+    for _, names in pairs(self.BUILTIN_REQUIRES or {}) do
+        for _, name in ipairs(names) do
+            if not seen[name] then
+                seen[name] = true
+                table.insert(self.BUILTIN_STATIONS and self.BUILTIN_STATIONS[name] and stations or tools, name)
+            end
+        end
+    end
+    table.sort(stations)
+    table.sort(tools)
+    requireFilters = { { "none", "Nothing" }, { title = "Stations" } }
+    for _, name in ipairs(stations) do requireFilters[#requireFilters + 1] = { name, name } end
+    requireFilters[#requireFilters + 1] = { title = "Tools" }
+    for _, name in ipairs(tools) do requireFilters[#requireFilters + 1] = { name, name } end
+    return requireFilters
+end
+
+-- Known, or your rank reaches what learning it asks: a recipe on the profession you have
+function CS:CanLearnNow(recipeID)
+    local rec, me = self.recipes[recipeID], self.CharKey()
+    local rank = rec and self:SkillOf(me, rec.p)
+    return rank ~= nil and self:WhoKnows(recipeID) ~= "me" and rank >= self:SkillRange(recipeID)
+end
+
+-- A faction standing the recipe asks for, at its vendor or trainer
+function CS:NeedsReputation(recipeID)
+    local row = self:LearnRow(recipeID)
+    return row ~= nil and row[10] ~= nil and #row[10] > 0
+end
+
+local function Hides(hidden, shown)
+    for key in pairs(shown) do
+        if not hidden[key] then return false end
+    end
+    return true
+end
+
 function CS:RecipeSlot(recipeID)
     local rec = self.recipes[recipeID]
     local item = rec and rec.o
@@ -335,6 +392,8 @@ function CS:PassesFilters(recipeID)
     if filters.mine and not self:SkillOf(self.CharKey(), rec.p) then return false end
     if filters.skillUp and not self.SKILL_ATLAS[self:Difficulty(recipeID) or ""] then return false end
     if filters.unknown and self:WhoKnows(recipeID) == "me" then return false end
+    if filters.learnable and not self:CanLearnNow(recipeID) then return false end
+    if filters.reputation and not self:NeedsReputation(recipeID) then return false end
     if filters.materials and not self:HasMaterials(recipeID) then return false end
     local hidden = filters.sources
     if hidden and next(hidden) then
@@ -350,6 +409,8 @@ function CS:PassesFilters(recipeID)
         if all or (how ~= "" and not any) then return false end
     end
     if filters.slots and filters.slots[self:RecipeSlot(recipeID)] then return false end
+    if filters.requires and Hides(filters.requires, self:RecipeNeeds(recipeID)) then return false end
+    if filters.quality and filters.quality[rec.o and self:ItemQuality(rec.o) or "none"] then return false end
     return true
 end
 

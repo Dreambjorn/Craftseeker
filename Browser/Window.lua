@@ -136,9 +136,11 @@ local function Build()
     filterButton:SetPoint("TOPRIGHT", -8, -9)
     -- the reset button sits on the button's top-right corner, over the list border's top edge
     filterButton.ResetButton:SetFrameLevel(listBorder:GetFrameLevel() + 5)
-    -- Sources and Slots work like the profession window's: everything ticked, untick to hide
+    -- Sources and Slots work like the profession window's: everything ticked, untick to hide. A title entry heads a
+    -- group; a long list scrolls
     local function Submenu(root, title, key, entries)
         local sub = root:CreateButton(title)
+        if #entries > 24 then sub:SetScrollMode(480) end
         sub:CreateButton("Check all", function()
             CS.data.settings.filters[key] = nil
             private.Render(true)
@@ -146,21 +148,25 @@ local function Build()
         end)
         sub:CreateButton("Uncheck all", function()
             local hidden = {}
-            for _, e in ipairs(entries) do hidden[e[1]] = true end
+            for _, e in ipairs(entries) do if e[1] then hidden[e[1]] = true end end
             CS.data.settings.filters[key] = hidden
             private.Render(true)
             return MenuResponse.Refresh
         end)
         for _, e in ipairs(entries) do
-            sub:CreateCheckbox(e[2], function()
-                local hidden = CS.data.settings.filters[key]
-                return not (hidden and hidden[e[1]])
-            end, function()
-                local hidden = CS.data.settings.filters[key] or {}
-                hidden[e[1]] = not hidden[e[1]] or nil
-                CS.data.settings.filters[key] = next(hidden) and hidden or nil
-                private.Render(true)
-            end)
+            if e.title then
+                sub:CreateTitle(e.title)
+            else
+                sub:CreateCheckbox(e[2], function()
+                    local hidden = CS.data.settings.filters[key]
+                    return not (hidden and hidden[e[1]])
+                end, function()
+                    local hidden = CS.data.settings.filters[key] or {}
+                    hidden[e[1]] = not hidden[e[1]] or nil
+                    CS.data.settings.filters[key] = next(hidden) and hidden or nil
+                    private.Render(true)
+                end)
+            end
         end
     end
     local slots = {}
@@ -231,6 +237,8 @@ local function Build()
         root:CreateDivider()
         Submenu(root, "Sources", "sources", CS.SOURCE_FILTERS)
         Submenu(root, "Slots", "slots", slots)
+        Submenu(root, "Requires", "requires", CS:RequireFilters())
+        Submenu(root, "Quality", "quality", CS.QUALITY_FILTERS)
     end)
     filterButton:SetDefaultCallback(function()
         if state.compendium then

@@ -50,7 +50,7 @@ local LIST_ROWS = 25 -- list rows a section or category shows before its "Show a
 local tabSpots = {}  -- [1] Workbench, [2] Compendium: each as it was left, to return to exactly
 local TABLE_ROWS = 10
 local FILTERS = { { "mine", "My professions only" }, { "skillUp", "Has skill up" }, { "unknown", "Not known yet" },
-    { "materials", "Have materials" } }
+    { "learnable", "I can learn now" }, { "materials", "Have materials" }, { "reputation", "Needs reputation" } }
 local FILTERED = "No recipe matches the filters."
 local SKILL_ORDER = { orange = 1, yellow = 2, green = 3, grey = 4, none = 5, learn = 6 }
 local FAVORITES = "Favorites" -- the first section, like the profession window's
