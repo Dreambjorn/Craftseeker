@@ -1358,12 +1358,13 @@ function CS:WarmFinds()
     self:GetModule("Listener").ReadFinds(Hold(function() return false end))
 end
 
--- work(pause) run in the frame share, profiled as label: pause() between its steps holds it to the next frame
-function CS:InFrames(label, work)
+-- work(pause) run in the frame share, profiled as label: pause() between its steps holds it to the next frame. hurry:
+-- the player waits on it, so it takes the larger share. Returns what stops it
+function CS:InFrames(label, work, hurry)
     local co = coroutine.create(function() work(Hold(function() return false end)) end)
     local ticker
     ticker = C_Timer.NewTicker(0, CS.Profile(label, function()
-        local untilMs = CS:FrameShare(co)
+        local untilMs = CS:FrameShare(co, hurry)
         if not untilMs then return end
         warmUntil = untilMs
         local ok, err = coroutine.resume(co)
@@ -1371,6 +1372,7 @@ function CS:InFrames(label, work)
         ticker:Cancel()
         if not ok then geterrorhandler()(err) end
     end))
+    return function() ticker:Cancel() end
 end
 
 -- In the warm-up's coroutine only: the first trainer list, a copy at a time. Later ones rebuild through Refresh

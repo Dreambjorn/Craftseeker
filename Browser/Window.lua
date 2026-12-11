@@ -256,7 +256,7 @@ local function Build()
             Browser.typing = nil
             local text = strtrim(self:GetText())
             if state.compendium then return NarrowCompendium(text) end
-            if text == "" or #text >= 2 then Browser:Show(text, true) end
+            if text == "" then Browser:Show(text, true) elseif #text >= 2 then Browser:SearchTyped(text) end
         end)
     end)
     -- the clear button, once its own click emptied the box: back to the start page, or to the whole compendium
@@ -1079,6 +1079,17 @@ local function MadeView(itemID)
     return list
 end
 
+-- A search's three lookups. pause: a typed search's, which finds a frame before the list is drawn
+local function Find(query, pause)
+    local found = { query = query }
+    found.hits, found.uses = CS:SearchReagentsByName(query)
+    if pause then pause() end
+    found.items, found.profs = CS:SearchRecipeItemsByName(query)
+    if pause then pause() end
+    found.recipes = CS:SearchRecipesByName(query)
+    return found
+end
+
 local function BuildView(query)
     state.currentItem, state.madeView, state.picking, homeKeep, state.compendium = nil, false, false, false, false
     CS.indexHurry = false
@@ -1094,11 +1105,12 @@ local function BuildView(query)
     -- a crafted item that no recipe uses opens on the recipes that make it
     if itemID and not CS:GetUses(itemID) and CS:GetMakers(itemID) then return MadeView(itemID) end
     if itemID then return ItemView(itemID) end
-    local hits, uses = CS:SearchReagentsByName(query)
-    local items, profs = CS:SearchRecipeItemsByName(query)
+    local found = state.found
+    state.found = nil
+    if not (found and found.query == query) then found = Find(query) end
+    local hits, uses, items, profs, recipes = found.hits, found.uses, found.items, found.profs, found.recipes
     -- it keeps recipe items without a known source only once the loot counts are added up
     CS:SumsPending(private.SumsReady)
-    local recipes = CS:SearchRecipesByName(query)
     if #hits + #items == 1 and #recipes == 0 then return ItemView(hits[1] or items[1]) end
     state.picking = #recipes > 0
     -- a new search starts on How to use; a redraw or Back keeps the recipe the player picked
@@ -1352,7 +1364,21 @@ end
 -- A search still waiting on the last keystroke would read whatever the box holds by then
 function Browser:StopTyping()
     if self.typing then self.typing:Cancel() end
-    self.typing = nil
+    if self.finding then self.finding() end
+    self.typing, self.finding = nil, nil
+end
+
+-- A typed search finds in the frame share the player waits on, then draws the list the frame after: in one frame
+-- "le" took 33.6 ms. Questie's journey searches in a thread, AllTheThings and Auctionator fill results over frames
+function Browser:SearchTyped(text)
+    self.finding = CS:InFrames("Typed search", function(pause)
+        local found = Find(text, pause)
+        coroutine.yield()
+        self.finding = nil
+        state.found = found
+        self:Show(text, true)
+        state.found = nil
+    end, true)
 end
 
 -- show the item's name rather than item:123 or a raw link
