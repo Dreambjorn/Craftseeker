@@ -1434,9 +1434,36 @@ local function Make()
     CS:ReagentIndex(Browser.IndexReady)
 end
 
--- After login's background work, so the first opening only draws: made then, it took 3 ms of a 40 ms frame
+-- What the window opens on when no page was shown since the reload: the saved page, with "Reopen where you left off"
+local function FirstPage()
+    local last = CS.data.lastPage
+    if CS.data.settings.reopen and type(last) == "table" and type(last.query) == "string" then return last.query, last end
+    return ""
+end
+
+-- A page drawn hidden that no one saw leaves no step for Back
+local function ForgetPredrawn()
+    local q = state.predrawn
+    if not q then return end
+    state.predrawn = nil
+    local h = histories[TabOf(q)]
+    if h.at == #h and h[h.at] and h[h.at].query == q then h[h.at], h.at = nil, h.at - 1 end
+end
+
+-- After login's background work, so the first opening only draws: made then, it took 3 ms of a 40 ms frame. A frame
+-- later the page it opens on, drawn hidden, so that opening redraws it in place as a reopening does
 function Browser:Prebuild()
     if not state.f then Make() end
+    C_Timer.After(0, function()
+        if state.currentQuery or UnitAffectingCombat("player") then return end
+        local query, spot = FirstPage()
+        self.predrawing = true
+        local ok, err = pcall(function()
+            if spot then self:RestoreLastPage(spot) else self:Show(query) end
+        end)
+        self.predrawing = false
+        if not ok then geterrorhandler()(err) end
+    end)
 end
 
 -- The profiler's slow frames name the page the window was on; a plain field, so the profiler never wraps it
@@ -1446,11 +1473,18 @@ end
 
 -- fromTyping: the search box already holds the text, so don't overwrite it mid-edit; spot: a saved page's picks
 function Browser:Show(query, fromTyping, spot)
+    if self.predrawing then
+        state.predrawn = strtrim(query or "")
+    else
+        ForgetPredrawn()
+    end
     local first = not state.f or not self.revealer
     if not state.f then Make() end
     -- hidden frames don't run the wait for the art, so the first opening starts it
-    if first then self:RevealWhenLoaded() end
-    state.f:Show()
+    if not self.predrawing then
+        if first then self:RevealWhenLoaded() end
+        state.f:Show()
+    end
     -- remembered first: the page being left is saved with its own query
     local q = strtrim(query or "")
     Remember(q, fromTyping == true)
@@ -1555,9 +1589,20 @@ end
 -- place for what changed while it was hidden
 function Browser:Toggle()
     local reopen = CS.data.settings.reopen
+    -- drawn hidden for a setting or saved page changed since: opened as if never drawn
+    if state.predrawn and state.predrawn ~= strtrim((FirstPage())) and not (state.f and state.f:IsShown()) then
+        ForgetPredrawn()
+        state.currentQuery = nil
+    end
     if state.f and state.f:IsShown() then
         state.f:Hide()
-    elseif state.f and state.currentQuery and reopen then
+    elseif state.f and state.currentQuery and (reopen or state.predrawn) then
+        -- drawn hidden after login: the first opening still waits for the art and draws the page beside a frame later
+        if state.predrawn then
+            state.predrawn = nil
+            self:RevealWhenLoaded()
+            detailNextFrame = true
+        end
         self.reopening = true
         state.f:Show()
         self.reopening = false
