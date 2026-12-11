@@ -189,6 +189,8 @@ local function OnRowClick(self, button)
         LinkOrLookup(self, button)
     end
 end
+-- named apart in /cs profiler, so a page drawn by a click tells from one a timer draws
+local RowClick = CS.Profile("List click", OnRowClick)
 
 -- The gold divider line of the profession window's recipe list
 local function GoldLine(parent)
@@ -271,7 +273,7 @@ local function InitRow(row, data)
         row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
         row:SetScript("OnEnter", ShowItemTooltip)
         row:SetScript("OnLeave", GameTooltip_Hide)
-        row:SetScript("OnClick", OnRowClick)
+        row:SetScript("OnClick", RowClick)
     end
     row.itemID, row.lookup, row.recipeID, row.spellID, row.page = data.itemID, data.lookup, data.recipeID, data.spellID,
         data.page == true

@@ -1,7 +1,8 @@
 -- Craftseeker: /cs profiler wraps the addon's methods while running and shows time and memory per function in a window
 local _, CS = ...
 
-local Profiler = { active = false, stats = {}, depth = 0, childMs = {}, childKB = {}, originals = {}, hitches = {} }
+local Profiler = { active = false, stats = {}, depth = 0, childMs = {}, childKB = {}, originals = {}, hitches = {},
+    labels = {}, tallies = {} }
 CS.Profiler = Profiler
 
 local HITCH_MS = 25  -- a frame this long is logged with what Craftseeker did in it
@@ -77,6 +78,7 @@ local function Wrap(label, fn)
         CurrentFrame()
         local depth = Profiler.depth + 1
         Profiler.depth, Profiler.childMs[depth], Profiler.childKB[depth] = depth, 0, 0
+        Profiler.labels[depth] = label
         return Finish(label, debugprofilestop(), collectgarbage("count"), fn(...))
     end
 end
@@ -84,6 +86,20 @@ end
 -- For local functions and hooks the method wrapping can't reach; costs one check per call while stopped
 function CS.Profile(label, fn)
     return Wrap(label, fn)
+end
+
+-- Counts a redraw or other repeat under what set it going: the outermost measured call, or "a timer or click" when
+-- that is the caller itself, as for a timer's own function
+function Profiler:Tally(name, own)
+    if not self.active then return end
+    local root = self.depth > 0 and self.labels[1] or nil
+    if not root or root == own then root = "a timer or click" end
+    local t = self.tallies[name]
+    if not t then
+        t = {}
+        self.tallies[name] = t
+    end
+    t[root] = (t[root] or 0) + 1
 end
 
 local function WrapTable(t, prefix)
@@ -159,6 +175,7 @@ function Profiler:Start(fromLogin)
     for name, module in CS:IterateModules() do WrapTable(module, name .. ":") end
     wipe(self.stats)
     wipe(self.hitches)
+    wipe(self.tallies)
     self.frames, self.frameSum, self.framePeak, self.depth, self.busy = 0, 0, 0, 0, 0
     self.startedAt, self.stoppedAt = GetTime(), nil
     self.memAtStart, self.memAtStop = AddonMemory(), nil
@@ -249,6 +266,17 @@ function Profiler:ReportLines()
         clean.ms) or "Garbage cleared behind the loading screen: not yet"
     lines[#lines + 1] = ("Behind the loading screen: %d frame updates, creature lists %.0f ms"):format(
         CS.loadingUpdates or 0, CS.listsMs or 0)
+    for name, t in pairs(self.tallies) do
+        local by, n = {}, 0
+        for root, count in pairs(t) do
+            by[#by + 1] = { root, count }
+            n = n + count
+        end
+        table.sort(by, function(a, b) return a[2] > b[2] end)
+        local parts = {}
+        for i = 1, math.min(5, #by) do parts[i] = ("%s %d"):format(by[i][1], by[i][2]) end
+        lines[#lines + 1] = ("%s %d times, set going by: %s"):format(name, n, table.concat(parts, ", "))
+    end
     -- one fact after another, never padded columns: the copy box and chat both use proportional fonts
     local function Rows(title, key)
         lines[#lines + 1] = title

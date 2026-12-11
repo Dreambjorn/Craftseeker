@@ -1519,6 +1519,8 @@ local function Relabel(arrived)
     private.ShowDetail(true)
 end
 
+Relabel = CS.Profile("Item names arrived", Relabel)
+
 -- Names of uncached items arrive in bursts and are placed together. An item the server has no data for answers
 -- every time it is asked, and some answer yet stay nameless: each item counts once a session.
 local redrawSoon, arrivedNames, placed = nil, {}, {}

@@ -1589,6 +1589,7 @@ local function ShownKey()
 end
 
 function private.ShowDetail(keep)
+    CS.Profiler:Tally("Page beside the list drawn", "Browser ShowDetail")
     if not keep or ShownKey() ~= shownRecipe then wipe(groupNeed) end
     wipe(groupDrawn)
     needGrew = false
