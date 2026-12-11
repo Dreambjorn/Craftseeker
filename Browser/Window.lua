@@ -777,7 +777,9 @@ local function FillRows(rows)
     for _, row in ipairs(rows) do
         row.icon, row.left = C_Item.GetItemIconByID(row.itemID), CS:ItemName(row.itemID) or ("item " .. row.itemID)
         if row.prof and row.prof ~= OTHER_WAYS then
-            row.right = row.skill and (row.prof .. " " .. row.skill) or row.prof
+            -- Enchanting with no skill is a disenchant result, which takes none
+            row.right = row.skill and (row.prof .. " " .. row.skill)
+                or (row.prof == "Enchanting" and "Disenchanting" or row.prof)
         else
             row.right = row.how and Ways(row.how) or (row.n .. " recipe" .. (row.n == 1 and "" or "s"))
         end
