@@ -1740,10 +1740,28 @@ local function BuildDetail(panel)
     state.detail.Sub:SetPoint("TOPLEFT", state.detail.Name, "BOTTOMLEFT", 0, -5)
     state.detail.Sub:SetWidth(DETAIL_W - SLOT - 12)
     state.detail.Name:SetWidth(DETAIL_W - SLOT - 12 - 120)
-    -- the tools and station a recipe needs, under its name as the profession window shows them
-    state.detail.Needs = Text(content, "GameFontHighlight")
+    -- the tools and station a recipe needs, as the profession window shows them; one that is an item links to its page,
+    -- on a frame that takes the mouse only while it holds a link (as ForeverDungeonJournal's item text)
+    local needsLinks = CreateFrame("Frame", nil, content)
+    needsLinks:SetHyperlinksEnabled(true)
+    state.detail.NeedsLinks = needsLinks
+    state.detail.Needs = Text(needsLinks, "GameFontHighlight")
     state.detail.Needs:SetPoint("TOPLEFT", state.detail.Sub, "BOTTOMLEFT", 0, -4)
     state.detail.Needs:SetWidth(DETAIL_W - SLOT - 12)
+    needsLinks:SetAllPoints(state.detail.Needs)
+    needsLinks:SetScript("OnHyperlinkClick", function(_, link)
+        local id = link:match("^item:(%d+)")
+        if id then Browser:Show("item:" .. id) end
+    end)
+    needsLinks:SetScript("OnHyperlinkEnter", function(self, link)
+        local id = tonumber(link:match("^item:(%d+)"))
+        if not id then return end
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetItemByID(id)
+        GameTooltip_AddInstructionLine(GameTooltip, "Click to see how to get it")
+        GameTooltip:Show()
+    end)
+    needsLinks:SetScript("OnHyperlinkLeave", GameTooltip_Hide)
 
     -- the profession window's favourite star and "Track" checkbox
     local star = CreateFrame("Button", nil, content)
@@ -1818,6 +1836,7 @@ local function ResetDetail()
     state.detail.Name:SetText("")
     state.detail.Sub:SetText("")
     state.detail.Needs:SetText("")
+    state.detail.NeedsLinks:EnableMouse(false)
     state.detail.Favorite:Hide()
     state.detail.Track:Hide()
     state.detail.ZoneOnly:Hide()
@@ -2101,7 +2120,16 @@ function private.DrawDetail(keep)
         or not CS:IsProven(state.selectedRecipe) and (GREY .. "Not seen in game yet|r")
         or (GREY .. "None of your characters know this|r")))
     local needs = CS.BUILTIN_REQUIRES and CS.BUILTIN_REQUIRES[state.selectedRecipe]
-    state.detail.Needs:SetText(needs and (GOLD .. "Requires:|r " .. table.concat(needs, ", ")) or "")
+    local named, linked = {}, false
+    for i, name in ipairs(needs or {}) do
+        local item = CS.BUILTIN_TOOL_ITEMS and CS.BUILTIN_TOOL_ITEMS[name]
+        -- in the item's quality colour, as the game's own item links
+        local q = item and QualityColor(item)
+        named[i] = item and ("|Hitem:%d|h%s%s|r|h"):format(item, q and q.hex or "|cffffffff", name) or name
+        linked = linked or item ~= nil
+    end
+    state.detail.Needs:SetText(needs and (GOLD .. "Requires:|r " .. table.concat(named, ", ")) or "")
+    state.detail.NeedsLinks:EnableMouse(linked)
     -- a third line reaches below the slot
     cursor = -6 - SLOT - (needs and 10 or 0)
 
