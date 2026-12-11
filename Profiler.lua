@@ -44,8 +44,10 @@ end
 
 local function Finish(label, start, mem, ...)
     local ms = debugprofilestop() - start
-    -- a garbage collection step inside the call shrinks memory; its allocation is then unknown and counted as none
-    local kb = math.max(collectgarbage("count") - mem, 0)
+    -- a garbage collection step inside the call shrinks memory; its allocation is then unknown and counted as none.
+    -- Lua runs those steps in whatever allocates, so a slow call may be the collector's time, not ours
+    local grown = collectgarbage("count") - mem
+    local kb = math.max(grown, 0)
     local depth = Profiler.depth
     if depth > 0 then
         local selfMs, selfKB = ms - Profiler.childMs[depth], math.max(kb - Profiler.childKB[depth], 0)
@@ -63,7 +65,7 @@ local function Finish(label, start, mem, ...)
             Profiler.stats[label] = s
         end
         s.calls, s.ms, s.self, s.kb = s.calls + 1, s.ms + ms, s.self + selfMs, s.kb + selfKB
-        if ms > s.peak then s.peak = ms end
+        if ms > s.peak then s.peak, s.peakGC = ms, grown < 0 end
         frame.self[label] = (frame.self[label] or 0) + selfMs
     end
     return ...
@@ -253,8 +255,8 @@ function Profiler:ReportLines()
         table.sort(s.list, function(a, b) return a[key] > b[key] end)
         for i = 1, math.min(TOP, #s.list) do
             local r = s.list[i]
-            lines[#lines + 1] = ("- %s: %d calls, %.1f ms total, %.1f ms own, slowest %.1f ms, %.0f KB"):format(r.label,
-                r.calls, r.ms, r.self, r.peak, r.kb)
+            lines[#lines + 1] = ("- %s: %d calls, %.1f ms total, %.1f ms own, slowest %.1f ms%s, %.0f KB"):format(r.label,
+                r.calls, r.ms, r.self, r.peak, r.peakGC and " (garbage collected in it)" or "", r.kb)
         end
     end
     Rows("Most time", "self")
@@ -345,7 +347,8 @@ local function Table(list, key)
     Row({ "Part of Craftseeker", "Calls", "Time", "Slowest", "Garbage" }, "GameFontDisable")
     for i = 1, math.min(TOP, #list) do
         local r = list[i]
-        Row({ r.label, tostring(r.calls), ("%.1f ms"):format(r.self), ("%.1f ms"):format(r.peak), ("%.0f KB"):format(r.kb) })
+        Row({ r.label, tostring(r.calls), ("%.1f ms"):format(r.self), ("%.1f ms%s"):format(r.peak, r.peakGC and " gc" or ""),
+            ("%.0f KB"):format(r.kb) })
     end
     if #list == 0 then Line(GREY .. "Nothing ran yet|r") end
 end
