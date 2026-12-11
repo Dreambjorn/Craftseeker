@@ -1146,6 +1146,8 @@ local function Refresh(frame)
     end
 end
 
+local renders, detailNextFrame = 0, false -- Render's calls; whether the next one leaves the page beside the list a frame
+
 -- The list's rows go into the one tree, under their header or divider. Blizzard reuses a frame whose node stays
 -- (ValidateDataRange, forever branch): a new provider swapped every frame, 13 ms and 680 KB a fold
 do
@@ -1236,7 +1238,10 @@ do
     end
 end
 
+local NextFrameDetail = CS.Profile("Page a frame later", function(keep) private.ShowDetail(keep) end)
+
 function private.Render(keepScroll)
+    renders = renders + 1
     state.renderKeep = keepScroll
     if not keepScroll and not state.restoring then wipe(listedAll) end
     local list, message = BuildView(state.currentQuery)
@@ -1253,7 +1258,14 @@ function private.Render(keepScroll)
     -- under the item page row when there is one, clear of it
     state.listEmpty:SetPoint("TOP", 0, #list > 0 and -95 or -60)
     state.listEmpty:SetText(message or "")
-    private.ShowDetail(keepScroll)
+    if not detailNextFrame then return private.ShowDetail(keepScroll) end
+    -- the first opening draws the page beside the list a frame later, still unseen: with the list it took 7 ms more of
+    -- a 40 ms frame
+    detailNextFrame = false
+    local at = renders
+    C_Timer.After(0, function()
+        if renders == at then NextFrameDetail(keepScroll) end
+    end)
 end
 
 -- Pages visited, for Back and Forward: { query, recipe, page, typed, cmp }. A search typed letter by letter is one
@@ -1386,6 +1398,7 @@ function Browser:Show(query, fromTyping, spot)
         if TabOf(q) == 2 then state.cmpItem = spot.cmp end
         state.restoring = true
     end
+    detailNextFrame = first
     private.Render(false)
     state.restoring = false
     UpdateNav()
