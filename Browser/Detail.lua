@@ -1449,7 +1449,19 @@ end
 local function AddTrainers(recipeID, likely)
     local list = likely and CS:LikelyTrainers(recipeID) or not likely and CS:GetTrainers(recipeID)
     if not list then return false end
-    table.sort(list, function(a, b) return (a.zone or "~") < (b.zone or "~") end)
+    -- a trainer listed without a map (players' records) still has its built-in or QuestieDB place
+    for _, t in ipairs(list) do
+        local seen = { zones = t.zone and { t.zone } or CS:GetPlaces(t.npc), pin = t.pin }
+        if #seen.zones == 0 then seen.zones = CS:NpcZones(t.npc) or {} end
+        FillSeen(seen, t.npc)
+        t.zone, t.pin = seen.zones[1], seen.pin
+    end
+    -- by zone once every zone is known, then name, as the drop table breaks its ties
+    table.sort(list, function(a, b)
+        if (a.zone or "~") ~= (b.zone or "~") then return (a.zone or "~") < (b.zone or "~") end
+        if a.name ~= b.name then return a.name < b.name end
+        return a.npc < b.npc
+    end)
     if likely then
         AddHeading(("Likely taught by %d %s trainer%s"):format(#list, CS.recipes[recipeID].p, #list == 1 and "" or "s"),
             "trainer")
@@ -1461,11 +1473,6 @@ local function AddTrainers(recipeID, likely)
     -- likely trainers show no price: none was seen for this recipe
     local prices = likely and {} or CS:TrainerPrices(recipeID)
     for _, t in ipairs(list) do
-        -- a trainer listed without a map (players' records) still has its built-in or QuestieDB place
-        local seen = { zones = t.zone and { t.zone } or CS:GetPlaces(t.npc), pin = t.pin }
-        if #seen.zones == 0 then seen.zones = CS:NpcZones(t.npc) or {} end
-        FillSeen(seen, t.npc)
-        t.zone, t.pin = seen.zones[1], seen.pin
         local p = CS:PickPrice(prices[t.npc], t.npc)
         local label = p and CS.PriceLabel(p.tier, p.bartering)
         local tip = { t.name, t.zone or "Zone not recorded" }
