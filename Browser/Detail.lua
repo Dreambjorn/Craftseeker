@@ -176,10 +176,28 @@ local function ColumnAt(row)
     return #row.edges
 end
 
+-- A cell set only where it differs from what it shows: a page drawn again for Show more set its hundreds of rows again
+-- as they were, 15 ms of a 56 ms frame. Blizzard's list keeps a frame's drawing while its row stays the same too
+local function Cell(fs, font, x, width, justify, text)
+    if fs.csFont ~= font then fs:SetFontObject(font) fs.csFont = font end
+    if fs.csX ~= x then
+        fs:ClearAllPoints()
+        fs:SetPoint("LEFT", x, 0)
+        fs.csX = x
+    end
+    if fs.csWidth ~= width then fs:SetWidth(width) fs.csWidth = width end
+    if fs.csJustify ~= justify then fs:SetJustifyH(justify) fs.csJustify = justify end
+    if fs.csText ~= text then fs:SetText(text) fs.csText = text end
+    if not fs.csShown then fs:Show() fs.csShown = true end
+end
+
 -- A row's cells at the columns' widths, again when a later table of its group widens them
 local function PlaceColumns(row, columns, font, arrow)
     wipe(row.edges)
-    row.Arrow:Hide()
+    if row.arrowShown then
+        row.Arrow:Hide()
+        row.arrowShown = false
+    end
     local x = 0
     for i, col in ipairs(columns) do
         local fs = row.cols[i]
@@ -188,17 +206,14 @@ local function PlaceColumns(row, columns, font, arrow)
             fs:SetWordWrap(false)
             row.cols[i] = fs
         end
-        fs:SetFontObject(font or "GameFontHighlight")
-        fs:ClearAllPoints()
-        fs:SetPoint("LEFT", x, 0)
-        fs:SetWidth(col[2] - 6)
-        fs:SetJustifyH(col[3] or "LEFT")
-        fs:SetText(col[1] or "")
-        fs:Show()
+        Cell(fs, font or "GameFontHighlight", x, col[2] - 6, col[3] or "LEFT", col[1] or "")
         x = x + col[2]
         row.edges[i] = x
     end
-    for i = #columns + 1, #row.cols do row.cols[i]:Hide() end
+    for i = #columns + 1, #row.cols do
+        row.cols[i]:Hide()
+        row.cols[i].csShown = false
+    end
     local fs = arrow and row.cols[arrow[1]]
     if fs then
         -- beside the title's text: after it when left-aligned, before it when right-aligned
@@ -211,44 +226,149 @@ local function PlaceColumns(row, columns, font, arrow)
         end
         if arrow[2] then row.Arrow:SetTexCoord(0, 1, 0, 1) else row.Arrow:SetTexCoord(0, 1, 1, 0) end
         row.Arrow:Show()
+        row.arrowShown = true
     end
 end
 
 -- One table row: columns are { text, width, justify }; tip is shown on hover; onClick gets the clicked column.
 -- arrow = { column, reversed } marks a header's sorted column like the auction house does; item gives the row its tooltip.
+local function NewRow()
+    local row = CreateFrame("Button", nil, content)
+    row:SetSize(DETAIL_W, ROW)
+    local hl = row:CreateTexture(nil, "HIGHLIGHT")
+    hl:SetAtlas("Professions_Recipe_Hover")
+    hl:SetAllPoints()
+    hl:SetAlpha(0.4)
+    row.cols, row.edges = {}, {}
+    row.Arrow = row:CreateTexture(nil, "OVERLAY")
+    row.Arrow:SetAtlas("auctionhouse-ui-sortarrow", true)
+    row:SetScript("OnEnter", RowTooltip)
+    row:SetScript("OnLeave", HideRowTooltip)
+    row:SetScript("OnClick", function(self) if self.onClick then self.onClick(ColumnAt(self)) end end)
+    return row
+end
+
+local function PlaceRow(row, y, columns, tip, font, onClick, arrow, item)
+    if row.csY ~= y then
+        row:ClearAllPoints()
+        row:SetPoint("TOPLEFT", 0, y)
+        row.csY = y
+    end
+    row.tip, row.onClick, row.item = tip, onClick, item
+    PlaceColumns(row, columns, font, arrow)
+    row:Show()
+end
+
 local function AddRow(columns, tip, font, onClick, arrow, item)
     used.rows = used.rows + 1
     local row = pool.rows[used.rows]
     if not row then
-        row = CreateFrame("Button", nil, content)
-        row:SetSize(DETAIL_W, ROW)
-        local hl = row:CreateTexture(nil, "HIGHLIGHT")
-        hl:SetAtlas("Professions_Recipe_Hover")
-        hl:SetAllPoints()
-        hl:SetAlpha(0.4)
-        row.cols, row.edges = {}, {}
-        row.Arrow = row:CreateTexture(nil, "OVERLAY")
-        row.Arrow:SetAtlas("auctionhouse-ui-sortarrow", true)
-        row:SetScript("OnEnter", RowTooltip)
-        row:SetScript("OnLeave", HideRowTooltip)
-        row:SetScript("OnClick", function(self) if self.onClick then self.onClick(ColumnAt(self)) end end)
+        row = NewRow()
         pool.rows[used.rows] = row
     end
-    row:ClearAllPoints()
-    row:SetPoint("TOPLEFT", 0, cursor)
-    row.tip, row.onClick, row.item = tip, onClick, item
-    PlaceColumns(row, columns, font, arrow)
-    row:Show()
+    PlaceRow(row, cursor, columns, tip, font, onClick, arrow, item)
     cursor = cursor - ROW
     return row
 end
 
--- Table columns are as wide as their longest cell, measured here; the first column takes the room left over
+-- A table's body rows are laid out as bands and drawn only near the view, as Polestar's lookup list and Blizzard's
+-- lists do: a 600-row table built every row on each Show more. A drawn row keeps its frame while it stays in view,
+-- found by its data as Blizzard's list does (ValidateDataRange)
+local bands, drawnRows, spareRows, spareAt = {}, {}, {}, {}
+local redrawn -- the page was drawn again since the last paint
+local wanted = {}
+local NEAR = 2 * ROW
+
+local function PaintRows()
+    if not content then return end
+    local scroll = content:GetParent()
+    local top, view = scroll:GetVerticalScroll() or 0, scroll:GetHeight() or 0
+    -- before the window has a size, everything is drawn as before
+    local lo, hi = -math.huge, math.huge
+    if view > 0 then lo, hi = top - NEAR, top + view + NEAR end
+    -- most scroll steps move less than a row: nothing to draw then, as Blizzard's list checks (ValidateDataRange)
+    local changed = redrawn
+    redrawn = false
+    for _, band in ipairs(bands) do
+        local y0 = -band.top
+        local first = math.max(1, math.floor((lo - y0) / ROW) + 1)
+        local last = math.min(band.shown, math.ceil((hi - y0) / ROW))
+        if band.first ~= first or band.last ~= last then changed = true end
+        band.first, band.last = first, last
+    end
+    if not changed then return end
+    wipe(wanted)
+    for _, band in ipairs(bands) do
+        for i = band.first, band.last do wanted[band.rows[i]] = band end
+    end
+    -- a row new to its place takes the frame last there when it can, so its cells mostly stay as they are
+    wipe(spareAt)
+    for r, row in pairs(drawnRows) do
+        if not wanted[r] then
+            drawnRows[r] = nil
+            spareRows[#spareRows + 1] = row
+            if row.csY then spareAt[row.csY] = row end
+        end
+    end
+    for _, band in ipairs(bands) do
+        for i = band.first, band.last do
+            local r, y = band.rows[i], band.top - (i - 1) * ROW
+            local row = drawnRows[r]
+            -- a row already drawn here, at these widths, stays as it is
+            if not (row and row.csY == y and band.widths and row.drawnWith == band.widths) then
+                if not row then
+                    row = spareAt[y]
+                    if row then
+                        spareAt[y] = nil
+                        for k = #spareRows, 1, -1 do
+                            if spareRows[k] == row then table.remove(spareRows, k) break end
+                        end
+                    else
+                        row = table.remove(spareRows) or NewRow()
+                        if row.csY then spareAt[row.csY] = nil end
+                    end
+                    drawnRows[r] = row
+                end
+                band.Prepare(r)
+                local was = row.tip
+                PlaceRow(row, y, r.columns, r.tip, nil, r.click or nil, nil, r.item)
+                row.painted, row.drawnWith = true, band.widths
+                -- the frame under the mouse now shows another row
+                if was ~= r.tip and row:IsMouseOver() then RowTooltip(row) end
+            end
+        end
+    end
+    for _, row in ipairs(spareRows) do
+        if row.painted then
+            row:Hide()
+            row.painted = false
+        end
+    end
+end
+private.PaintRows = PaintRows
+
+-- Table columns are as wide as their longest cell, measured here; the first column takes the room left over. Widths
+-- are kept, as Details keeps its bars' width: the same cells come back on every draw of a page
 local measure
+local widthOf, widthsKept = {}, 0
 local function TextWidth(text, font)
+    local byText = widthOf[font]
+    if not byText then
+        byText = {}
+        widthOf[font] = byText
+    end
+    local w = byText[text]
+    if w then return w end
+    if widthsKept > 5000 then
+        wipe(widthOf)
+        widthsKept, byText = 0, {}
+        widthOf[font] = byText
+    end
     measure:SetFontObject(font)
     measure:SetText(text)
-    return measure:GetUnboundedStringWidth()
+    w = measure:GetUnboundedStringWidth()
+    byText[text], widthsKept = w, widthsKept + 1
+    return w
 end
 
 -- Too wide in total: the widest columns share what the narrow ones leave and cut their text (the tooltip has it all)
@@ -373,7 +493,19 @@ local function AddTable(header, rows, justify, key, group, total, columns)
             if header[i] and header[i] ~= "" then need[i] = need[i] + 12 end
         end
     end
-    for i = 1, shown do Measure(rows[i].cells, "GameFontHighlight") end
+    for i = 1, shown do
+        local r = rows[i]
+        -- a kept row is measured once
+        local w = r.need
+        if not w then
+            w = {}
+            for c = 1, #r.cells do w[c] = math.ceil(TextWidth(r.cells[c], "GameFontHighlight")) + 13 end
+            r.need = w
+        end
+        for c = 1, #w do
+            if (need[c] or 0) < w[c] then need[c] = w[c] end
+        end
+    end
     measure:SetText("") -- the alpha alone does not hide it
     local drawn
     if group then
@@ -400,9 +532,14 @@ local function AddTable(header, rows, justify, key, group, total, columns)
         drawn[#drawn + 1] = { n = #need, justify = justify, rows = {} }
     end
     local widths = ColumnWidths(need)
-    local function Columns(cells)
-        local cols = {}
-        for i = 1, #widths do cols[i] = { cells[i] or "", widths[i], justify and justify[i] } end
+    local function Columns(cells, cols, w)
+        cols, w = cols or {}, w or widths
+        for i = 1, #w do
+            local col = cols[i] or {}
+            col[1], col[2], col[3] = cells[i] or "", w[i], justify and justify[i]
+            cols[i] = col
+        end
+        for i = #w + 1, #cols do cols[i] = nil end
         return cols
     end
     local function Track(row, cells, font, arrow)
@@ -416,17 +553,29 @@ local function AddTable(header, rows, justify, key, group, total, columns)
     elseif header then
         Track(AddRow(Columns(header), nil, "GameFontDisable"), header, "GameFontDisable")
     end
-    for i = 1, shown do
-        local r = rows[i]
-        local click
-        if r.pin then
-            r.tip[#r.tip + 1] = GOLD .. "Click to set a map pin|r"
-            click = function() SetPin(r.pin, r.tip[1]) end
-        elseif r.lookup then
-            click = function() Browser:Show("item:" .. r.lookup) end
+    -- the body: its rows are drawn by PaintRows, at the widths the whole group ends with
+    local band = { top = cursor, rows = rows, shown = shown }
+    function band.Prepare(r)
+        if not band.widths then
+            band.widths = group and ColumnWidths({ unpack(groupNeed[group], 1, #need) }) or widths
         end
-        Track(AddRow(Columns(r.cells), r.tip, nil, click, nil, r.item), r.cells)
+        -- once: a kept row comes back on every draw
+        if r.click == nil then
+            if r.pin then
+                r.tip[#r.tip + 1] = GOLD .. "Click to set a map pin|r"
+                r.click = function() SetPin(r.pin, r.tip[1]) end
+            elseif r.lookup then
+                r.click = function() Browser:Show("item:" .. r.lookup) end
+            else
+                r.click = false
+            end
+        end
+        if r.columnsFor ~= band.widths then
+            r.columns, r.columnsFor = Columns(r.cells, r.columns, band.widths), band.widths
+        end
     end
+    bands[#bands + 1] = band
+    cursor = cursor - shown * ROW
     local left = total - shown
     if left > 0 then
         local more = math.min(left, TABLE_MORE)
@@ -473,10 +622,10 @@ local function WithSeen(seen, zones)
 end
 
 -- Adds what we and other Craftseeker users saw: zones and wider levels always, rank and map pin where the game data
--- left blanks
-local function FillSeen(entry, npc)
+-- left blanks; seen, when given, is SeenNpc(npc) already asked
+local function FillSeen(entry, npc, seen)
     if not npc then return end
-    local seen = CS:SeenNpc(npc)
+    seen = seen or CS:SeenNpc(npc)
     entry.zones = WithSeen(seen.zones, entry.zones)
     if entry.npc then entry.level = CS.SeenLevel(entry.level, seen) end
     if entry.npc and not entry.rank then entry.rank = seen.rank end
@@ -1080,6 +1229,24 @@ local function DropList(itemID, qs, key)
     return list
 end
 
+-- A creature's row in a drop table, kept on its entry until the entry changes
+local function DropRow(e)
+    local name = e.rank and (e.name .. GOLD .. " " .. e.rank .. "|r") or e.name
+    -- rate and corpse count in their own right-aligned columns, so digits and % signs line up
+    local chance = e.chance and ("%s%.2f%%|r"):format(GOLD, e.chance) or (GREY .. "no data|r")
+    local corpses = e.chance and ("%s(%d)|r"):format(GREY, e.kills) or ""
+    local tip = { e.name }
+    if e.rank then tip[#tip + 1] = e.rank end
+    if e.level then tip[#tip + 1] = "Level " .. e.level end
+    ZoneTip(tip, e.zones)
+    tip[#tip + 1] = e.chance and (("%.2f%% over %d corpses looted"):format(e.chance, e.kills))
+        or "No measured drop rate yet"
+    if e.own and e.own > 0 then tip[#tip + 1] = ("%d of those corpses are your own"):format(e.own) end
+    e.row = { cells = { name, e.level and tostring(e.level) or "", ZoneCell(e.zones), chance, corpses }, tip = tip,
+        pin = e.pin }
+    return e.row
+end
+
 -- Every creature that drops an item, best measured rate first, then this zone's, then by name; nothing is cut. heading
 -- formats the count ("Recipe dropped by %d creature%s" when nil); key names the table
 local function AddDrops(itemID, qs, heading, key)
@@ -1090,24 +1257,34 @@ local function AddDrops(itemID, qs, heading, key)
     -- a light entry's main zone stands in for its places until a row shows it
     local function ZoneOf(e) return e.zones and e.zones[1] or e.main end
     local all = list
-    local function Complete(e)
-        local zone, name = ZoneOf(e), e.name
+    -- what players saw is asked again only when the generation moves: every Show more asked it of every shown row
+    local generation = CS:SeenGeneration()
+    local function Fill(e)
         if e.source then
             CS:FillDropper(e.source)
             e.zones, e.pin, e.level, e.rank, e.source = e.source.zones, e.source.pin, e.source.level, e.source.rank, nil
         end
-        if not e.level then
+        if not e.level and not e.levelAsked then
             local level, rank = CS:NpcLevel(e.npc)
-            e.level, e.rank = level, e.rank or rank
+            e.level, e.rank, e.levelAsked = level, e.rank or rank, true
         end
         -- a new table once anyone, or a look of ours, adds to what was seen
         local seen = CS:SeenNpc(e.npc)
         if e.seen ~= seen then
             e.seen = seen
-            FillSeen(e, e.npc)
+            FillSeen(e, e.npc, seen)
         end
+        e.generation = generation
+    end
+    -- a row's cells are built again only once something on it changed; the game's own name can arrive any time
+    local function Complete(e)
+        local zone, name, wasLevel, wasRank, wasPin, wasZones = ZoneOf(e), e.name, e.level, e.rank, e.pin, e.zones
+        if e.generation ~= generation or e.source then Fill(e) end
         if e.name == "NPC " .. e.npc then e.name = CS:SeenNpcName(e.npc) or e.name end
         if ZoneOf(e) ~= zone or e.name ~= name then all.sortedIn = nil end
+        if e.zones ~= wasZones or e.name ~= name or e.level ~= wasLevel or e.rank ~= wasRank or e.pin ~= wasPin then
+            e.row = nil
+        end
     end
     local columns = { { function(e) return Lower(e.name) end }, { function(e) return (CS.LevelRange(e.level)) end },
         { function(e) return Lower(e.zones[1]) end }, { function(e) return CS.RateFloor(e.chance and e.chance / 100, e.sample) end, true },
@@ -1142,18 +1319,7 @@ local function AddDrops(itemID, qs, heading, key)
     for i = 1, math.min(#list, TableLimit(key)) do
         local e = list[i]
         Complete(e)
-        local name = e.rank and (e.name .. GOLD .. " " .. e.rank .. "|r") or e.name
-        -- rate and corpse count in their own right-aligned columns, so digits and % signs line up
-        local chance = e.chance and ("%s%.2f%%|r"):format(GOLD, e.chance) or (GREY .. "no data|r")
-        local corpses = e.chance and ("%s(%d)|r"):format(GREY, e.kills) or ""
-        local tip = { e.name }
-        if e.rank then tip[#tip + 1] = e.rank end
-        if e.level then tip[#tip + 1] = "Level " .. e.level end
-        ZoneTip(tip, e.zones)
-        tip[#tip + 1] = e.chance and (("%.2f%% over %d corpses looted"):format(e.chance, e.kills))
-            or "No measured drop rate yet"
-        if e.own and e.own > 0 then tip[#tip + 1] = ("%d of those corpses are your own"):format(e.own) end
-        rows[#rows + 1] = { cells = { name, e.level and tostring(e.level) or "", ZoneCell(e.zones), chance, corpses }, tip = tip, pin = e.pin }
+        rows[#rows + 1] = e.row or DropRow(e)
     end
     AddTable({ "Creature", "Level", "Zone", "Chance", "" }, rows, SOURCE_COLUMNS, key, "sources", #list, columns)
     return true
@@ -1509,6 +1675,9 @@ local function BuildDetail(panel)
     measure:SetAlpha(0)
     scroll:SetScrollChild(content)
     ScrollUtil.InitScrollFrameWithScrollBar(scroll, bar)
+    -- hooked: the scroll bar's own handler stays
+    scroll:HookScript("OnVerticalScroll", PaintRows)
+    scroll:HookScript("OnSizeChanged", PaintRows)
     state.detail.scroll = scroll
 
     state.detail.Output = ItemSlot(content)
@@ -1585,12 +1754,14 @@ local function BuildDetail(panel)
     end)
 end
 
+-- Widgets stay shown while the page is drawn again and only those left over are hidden after: hiding and showing
+-- again every row of a 600-row table cost each Show more press its layout. Blizzard's lists keep their frames too
+local drawnBefore = {}
 local function ResetDetail()
-    for kind, list in pairs(pool) do
-        for _, w in ipairs(list) do
-            w:Hide()
-            if w.Text then w.Text:Hide() end
-        end
+    wipe(bands)
+    redrawn = true
+    for kind in pairs(pool) do
+        drawnBefore[kind] = math.max(drawnBefore[kind] or 0, used[kind] or 0)
         used[kind] = 0
     end
     state.detail.Output:Hide()
@@ -1615,6 +1786,14 @@ function private.ShowDetail(keep)
     if not keep or ShownKey() ~= shownRecipe then wipe(groupNeed) end
     wipe(groupDrawn)
     private.DrawDetail(keep)
+    for kind, list in pairs(pool) do
+        for i = used[kind] + 1, drawnBefore[kind] or 0 do
+            list[i]:Hide()
+            if list[i].Text then list[i].Text:Hide() end
+        end
+        drawnBefore[kind] = used[kind]
+    end
+    PaintRows()
     wipe(groupDrawn) -- holds the pane's row frames only while drawing
 end
 

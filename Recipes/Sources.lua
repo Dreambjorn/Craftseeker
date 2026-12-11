@@ -213,10 +213,12 @@ end
 -- Kept until players' data changes or we learn the creature again: a table can ask for hundreds of creatures per redraw.
 -- An arrival forgets only the creatures whose texts it changed, by what was last read of each install
 local seenCache, seenZones, seenVersion = {}, {}, nil
+local seenGeneration = 0 -- grows whenever an answer may have been forgotten
 local seenNpcsOf, seenWho, seenLean = {}, {}, nil
 
 -- nil forgets every creature
 function CS:ForgetSeenNpc(npc)
+    seenGeneration = seenGeneration + 1
     if npc then seenCache[npc], seenZones[npc] = nil, nil else wipe(seenCache) wipe(seenZones) end
 end
 
@@ -256,12 +258,23 @@ local function SeenChanged(self)
     end
 end
 
-function CS:SeenNpc(npc)
+local function SeenCurrent(self)
     local version = self.sourceVersion and self.sourceVersion.shared or 0
     if seenVersion ~= version then
         SeenChanged(self)
         seenVersion = version
+        seenGeneration = seenGeneration + 1
     end
+end
+
+-- Unchanged while every SeenNpc answer stays the same, so a page drawn again need not ask for each of its rows
+function CS:SeenGeneration()
+    SeenCurrent(self)
+    return seenGeneration
+end
+
+function CS:SeenNpc(npc)
+    if seenVersion ~= (self.sourceVersion and self.sourceVersion.shared or 0) then SeenCurrent(self) end
     local hit = seenCache[npc]
     if hit then return hit end
     local own = self.data.npcs[npc]
@@ -303,11 +316,8 @@ end
 -- SeenNpc(npc).zones, reading only each text's zones: the compendium asks this of thousands of creatures, and whole
 -- reads took twice the time. Kept and forgotten with SeenNpc's answers
 function CS:SeenNpcZones(npc)
-    local version = self.sourceVersion and self.sourceVersion.shared or 0
-    if seenVersion ~= version then
-        SeenChanged(self)
-        seenVersion = version
-    end
+    -- checked here first: a call more per creature slowed the compendium's index
+    if seenVersion ~= (self.sourceVersion and self.sourceVersion.shared or 0) then SeenCurrent(self) end
     local hit = seenCache[npc]
     if hit then return hit.zones end
     local zones = seenZones[npc]
