@@ -284,11 +284,12 @@ local function InitRow(row, data)
     if data.zoneMenu and not row.ZoneButton then
         -- the zones, then how the list is grouped, each the game's own selector
         row.GroupButton = CreateFrame("DropdownButton", nil, row, "WowStyle1DropdownTemplate")
-        row.GroupButton:SetWidth(112)
+        -- wide enough for "By profession" whole; the zone button gives way, its tooltip naming a long zone
+        row.GroupButton:SetWidth(128)
         row.GroupButton:SetPoint("RIGHT", -6, 0)
         row.GroupButton:SetupMenu(private.GroupMenuItems)
         row.ZoneButton = CreateFrame("DropdownButton", nil, row, "WowStyle1DropdownTemplate")
-        row.ZoneButton:SetPoint("LEFT", 12, 0)
+        row.ZoneButton:SetPoint("LEFT", 2, 0)
         row.ZoneButton:SetPoint("RIGHT", row.GroupButton, "LEFT", -4, 0)
         row.ZoneButton:SetupMenu(private.ZoneMenuItems)
         -- a long zone ends in "...": the tooltip names it whole
