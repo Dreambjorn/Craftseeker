@@ -288,13 +288,14 @@ local function SumFD(self, pause)
     end
 end
 
--- Every Drop Tables install we hold, by creature: the live copy, or the built-in heard one where it has more kills
+-- Every Drop Tables install we hold, by creature: the live copy, or the built-in heard one where it has more kills;
+-- nil once pause() says it is no longer wanted
 local heardDT, heardFrom
-local function DTCopies(self)
+local function DTCopies(self, pause)
     local live, b = self.data.bridges.dt, self.BUILTIN_DT_HEARD
     if not b then return live end
     if heardFrom ~= b then
-        heardDT, heardFrom = {}, b
+        local heard = {}
         for npc, list in pairs(b) do
             local copies = {}
             for i = 1, #list, 2 do
@@ -308,8 +309,10 @@ local function DTCopies(self)
                 end
                 copies[self.BUILTIN_DT_IDS[list[i]]] = c
             end
-            heardDT[npc] = copies
+            heard[npc] = copies
+            if pause and pause() then return nil end
         end
+        heardDT, heardFrom = heard, b
     end
     local out = {}
     for npc, origins in pairs(live) do out[npc] = origins end
@@ -322,8 +325,47 @@ local function DTCopies(self)
             if not held or c.kills > k then merged[origin] = c end
         end
         out[npc] = merged
+        if pause and pause() then return nil end
     end
     return out
+end
+
+-- Drop Tables users' totals by creature, paused as DTCopies: in one go, the heard copies baked in took 15 ms of a frame.
+-- The clock is read every DT_BATCH creatures, which take microseconds each and number thousands
+local DT_BATCH = 32
+local function SumDT(self, pause)
+    if pause then
+        local each, n = pause, 0
+        pause = function()
+            n = n + 1
+            return n % DT_BATCH == 0 and each()
+        end
+    end
+    local copies = DTCopies(self, pause)
+    if not copies then return nil end
+    local totals, from = {}, {}
+    for npc, origins in pairs(copies) do
+        local t = { kills = 0, lootable = 0, opened = 0, items = {} }
+        for _, o in pairs(origins) do
+            for bucket, m in pairs(o.b) do
+                t.kills, t.lootable, t.opened = t.kills + m[1], t.lootable + m[2], t.opened + m[3]
+                for item, drops in pairs(o.i[bucket] or {}) do
+                    if not SKINS[item] then
+                        t.items[item] = (t.items[item] or 0) + drops
+                        from[item] = from[item] or {}
+                        from[item][npc] = true
+                    end
+                end
+            end
+        end
+        totals[npc] = t
+        if pause and pause() then return nil end
+    end
+    return { totals = totals, from = from, copies = copies }
+end
+
+local function KeepDT(sum)
+    dtTotals, dtFrom, dtGrowth, dtCopies = sum.totals, sum.from, {}, sum.copies
 end
 
 -- What each install had of a creature when BUILTIN_DT was built: [install] = kills (all solo) or { [group size] = kills }
@@ -360,23 +402,7 @@ function CS:BuildTotals()
         if fdTotals then Refresh(self, "totals fd", "fd", SumFD, Keep) else Keep(SumFD(self)) end
     end
     if Stale(self, totalsFor, "dt") then
-        dtTotals, dtFrom, dtGrowth, dtCopies = {}, {}, {}, DTCopies(self)
-        for npc, origins in pairs(dtCopies) do
-            local t = { kills = 0, lootable = 0, opened = 0, items = {} }
-            for _, o in pairs(origins) do
-                for bucket, m in pairs(o.b) do
-                    t.kills, t.lootable, t.opened = t.kills + m[1], t.lootable + m[2], t.opened + m[3]
-                    for item, drops in pairs(o.i[bucket] or {}) do
-                        if not SKINS[item] then
-                            t.items[item] = (t.items[item] or 0) + drops
-                            dtFrom[item] = dtFrom[item] or {}
-                            dtFrom[item][npc] = true
-                        end
-                    end
-                end
-            end
-            dtTotals[npc] = t
-        end
+        if dtTotals then Refresh(self, "totals dt", "dt", SumDT, KeepDT) else KeepDT(SumDT(self)) end
     end
 end
 
@@ -886,7 +912,9 @@ function CS:WarmUp()
         Warm(self, totalsFor, "shared", SumShared, function(t, f) sharedTotals, sharedFrom = t, f end)
         Warm(self, totalsFor, "fd", SumFD, function(t, f) fdTotals, fdFrom = t, f end)
         coroutine.yield()
-        self:BuildTotals() -- ours and Drop Tables users': few
+        Warm(self, totalsFor, "dt", SumDT, KeepDT)
+        coroutine.yield()
+        self:BuildTotals() -- ours: few
         if not builtinGather then
             local index, skins = SumBuiltinGather(self, Hold(function() return builtinGather ~= nil end))
             if index and not builtinGather then builtinGather, builtinSkins = index, skins end
