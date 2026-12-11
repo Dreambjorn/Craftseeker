@@ -35,6 +35,7 @@ local defaults = {
         prices = {},               -- [itemID] = { [npc] = { copper per stack, stack, vendor name, s = { [standing * 10 + Bartering rank] = copper }, l = true when stock sells out } }: our vendor visits
         costs = {},                -- [itemID] = { [npc] = { kind, id, count, ..., stack =, name = vendor } }: what they asked besides money, kind "i" item or "c" currency
         skills = {},               -- [character] = { [profession] = rank }
+        levels = {},               -- [character] = level, for poisons the rogue learns by level
         items = {},                -- [character] = { bags = { [itemID] = n }, bank = { [itemID] = n } }
         -- other loot addons' counts: dt, dtSkins [npc][install], fdSaved [player id] (Listener.lua has their layout), fdStamp
         -- the built-in copy fdSaved was compared with. fd held those players to 1.4.0 and fdLists to 1.7.0: both stay

@@ -1512,6 +1512,13 @@ local function SkillStatus(recipeID, rec, char, you)
     if diff == "learn" then
         return ("%s%s %d more skill|r (%s %d)"):format(RED, you and "need" or "needs", learn - rank, rec.p, rank)
     end
+    local need, reached = CS:LevelNeeded(recipeID), CS:LevelReached(char, recipeID)
+    if reached == false then
+        local level = char == CS.CharKey() and UnitLevel("player") or CS.data.levels[char]
+        return ("%s%s level %d|r (level %d)"):format(RED, you and "need" or "needs", need, level)
+    elseif reached == nil then
+        return ("%scan learn it from level %d|r"):format(GREY, need)
+    end
     return ("%scan learn it now|r (%s %d)"):format(CS.DIFFICULTY_COLOR[diff or ""] or "", rec.p, rank)
 end
 
@@ -1520,6 +1527,8 @@ function AddSkill(recipeID, rec)
     local learn, yellow, green, grey = CS:SkillRange(recipeID)
     local c = CS.DIFFICULTY_COLOR
     if yellow then
+        -- a poison asks no skill: the client's rank 1
+        if CS:LevelNeeded(recipeID) then learn = math.max(learn, 1) end
         AddText(("Skill  %s%d|r  %s%d|r  %s%d|r  %s%d|r"):format(c.orange, learn, c.yellow, yellow, c.green, green, c.grey, grey))
     end
     local me = CS.CharKey()
@@ -1608,6 +1617,7 @@ local function AddLearn(recipeID, rec)
         cursor = cursor - SLOT - 8
     end
     if info.skill > 0 then AddText(("Requires %s (%d)"):format(rec.p or "?", info.skill)) end
+    if CS:LevelNeeded(recipeID) then AddText(("Requires level %d"):format(CS:LevelNeeded(recipeID))) end
     AddSkill(recipeID, rec)
     for i = 1, #info.rep, 2 do
         local fdata = C_Reputation.GetFactionDataByID(info.rep[i])

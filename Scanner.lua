@@ -106,6 +106,7 @@ function Scanner:ReadSkills(events)
         end
     end
     CS.data.skills[CS.CharKey()] = ranks
+    CS.data.levels[CS.CharKey()] = UnitLevel("player")
     -- the spellbook only changes with a new recipe, a new rank or a new level (class spells)
     table.sort(seen)
     seen = table.concat(seen, ",") .. "," .. (UnitLevel("player") or 0)

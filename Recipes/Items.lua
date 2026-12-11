@@ -419,6 +419,21 @@ function CS:CanLearnNow(recipeID)
     local rec, me = self.recipes[recipeID], self.CharKey()
     local rank = rec and self:SkillOf(me, rec.p)
     return rank ~= nil and self:WhoKnows(recipeID) ~= "me" and rank >= self:SkillRange(recipeID)
+        and self:LevelReached(me, recipeID) ~= false
+end
+
+-- The character level a recipe asks for: poisons ask none of the skill, only the rogue's level
+function CS:LevelNeeded(recipeID)
+    return self.BUILTIN_POISON_LEVELS and self.BUILTIN_POISON_LEVELS[recipeID]
+end
+
+-- Whether a character's level reaches what the recipe asks; nil for an alt whose level isn't recorded yet
+function CS:LevelReached(char, recipeID)
+    local need = self:LevelNeeded(recipeID)
+    if not need then return true end
+    local level = char == self.CharKey() and UnitLevel("player") or self.data.levels[char]
+    if not level then return nil end
+    return level >= need
 end
 
 -- A faction standing the recipe asks for, at its vendor or trainer
