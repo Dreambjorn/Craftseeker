@@ -190,6 +190,20 @@ local function Build()
             Toggle("tracked", "For tracked recipes", #CS:TrackedRecipes() == 0 and "Track a recipe first")
             root:CreateDivider()
             local sub = root:CreateButton("Ways to get it")
+            sub:CreateButton("Check all", function()
+                CompendiumFilter().how = nil
+                Browser:CompendiumChanged()
+                private.Render(true)
+                return MenuResponse.Refresh
+            end)
+            sub:CreateButton("Uncheck all", function()
+                local hidden = {}
+                for _, w in ipairs(CS.COMPENDIUM_WAYS) do hidden[w] = true end
+                CompendiumFilter().how = hidden
+                Browser:CompendiumChanged()
+                private.Render(true)
+                return MenuResponse.Refresh
+            end)
             for _, w in ipairs(CS.COMPENDIUM_WAYS) do
                 if w ~= "Cultivation" or CanCultivate() then
                     sub:CreateCheckbox(w, function()
