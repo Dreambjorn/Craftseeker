@@ -192,7 +192,7 @@ function CS:OnEnable()
     loading:RegisterEvent("PLAYER_ENTERING_WORLD")
     loading:RegisterEvent("LOADING_SCREEN_DISABLED")
     loading:SetScript("OnEvent", function(frame, event)
-        -- still behind the loading screen, an event of its own apart from login's creature lists: 100 ms of the warm-up
+        -- still behind the loading screen, an event of its own apart from login's creature lists: the warm-up
         if event == "PLAYER_ENTERING_WORLD" then
             frame:UnregisterEvent(event)
             self:WarmNow(debugprofilestop())

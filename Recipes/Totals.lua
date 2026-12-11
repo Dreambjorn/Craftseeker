@@ -769,8 +769,8 @@ local WARM_TRIES = 3
 -- player waits on it: each with 3 ms of its own, they met in one frame at up to 11.5 ms
 local SHARE_MS, HURRY_MS = 4, 12
 -- Behind the loading screen a long frame only makes it last longer, but timers wait for it to go; the client stops a
--- script that runs too long (about 200 ms where strictest, shared with other addons): 100 ms in one go there
-local LOGIN_MS = 100
+-- script that runs too long, on Forever at seconds of work (Polestar #5770): all the warm-up there, at most 1 s
+local LOGIN_MS = 1000
 local warmUntil, warmed, warming, warmStep = 0, false, nil, nil
 local warmLoading = { ms = 0, ended = false, there = false } -- what the warm-up did behind the loading screen
 local waitingSums = {} -- [done] = true: what CS:SumsPending runs once the warm-up is done
