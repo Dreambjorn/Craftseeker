@@ -640,6 +640,7 @@ end
 -- The rows are built a share of a frame at a time: all at once took 58 ms of one frame. The rows shown before stay
 -- until the new ones are done, and a change meanwhile starts the build again (Auctionator, Polestar)
 local cmpBuild, cmpTicking = nil, false
+local pageLater = false -- the first opening's page beside the list is drawn next frame, before more rows
 
 -- One share of the build, at most once a frame; true once the rows are kept
 local function RunRows(b)
@@ -664,8 +665,14 @@ TickRows = CS.Profile("Compendium rows", function()
     cmpTicking = false
     local b = cmpBuild
     if not b then return end
+    -- timers run in the order they were set, so this one would come first: it and the page made a 35 ms frame
+    if pageLater then
+        cmpTicking = true
+        return C_Timer.After(0, TickRows)
+    end
     if RunRows(b) then
-        if state.f and state.f:IsShown() and state.compendium then private.Render(true) end
+        -- the page beside the list never shows the rows
+        if state.f and state.f:IsShown() and state.compendium then private.Render(true, true) end
     elseif cmpBuild then
         cmpTicking = true
         C_Timer.After(0, TickRows)
@@ -1240,7 +1247,8 @@ end
 
 local NextFrameDetail = CS.Profile("Page a frame later", function(keep) private.ShowDetail(keep) end)
 
-function private.Render(keepScroll)
+-- listOnly: the page beside the list stays as drawn
+function private.Render(keepScroll, listOnly)
     renders = renders + 1
     state.renderKeep = keepScroll
     if not keepScroll and not state.restoring then wipe(listedAll) end
@@ -1258,12 +1266,15 @@ function private.Render(keepScroll)
     -- under the item page row when there is one, clear of it
     state.listEmpty:SetPoint("TOP", 0, #list > 0 and -95 or -60)
     state.listEmpty:SetText(message or "")
+    if listOnly then return end
     if not detailNextFrame then return private.ShowDetail(keepScroll) end
     -- the first opening draws the page beside the list a frame later, still unseen: with the list it took 7 ms more of
     -- a 40 ms frame
     detailNextFrame = false
     local at = renders
+    pageLater = true
     C_Timer.After(0, function()
+        pageLater = false
         if renders == at then NextFrameDetail(keepScroll) end
     end)
 end
@@ -1663,6 +1674,21 @@ local function ReagentLine(tooltip, data)
     tooltip:AddLine(("%sUsed in %d recipe%s|r %s(Alt+Click)|r"):format("|cff66bbff", hit.n, hit.n == 1 and "" or "s",
         GREY), 1, 1, 1)
 end
+
+-- What the player waits on uses up this frame's share of background work first, as Polestar_Nav cuts its path work to
+-- the room the frame has left (Routing/PathJobs.lua): the page and the compendium's rows met in a 35 ms frame
+local drawingAt
+local function Waited(fn)
+    return function(...)
+        if drawingAt == GetTime() then return fn(...) end
+        drawingAt = GetTime()
+        local start = debugprofilestop()
+        fn(...)
+        drawingAt = nil
+        CS:Foreground(debugprofilestop() - start)
+    end
+end
+private.Render, private.ShowDetail = Waited(private.Render), Waited(private.ShowDetail)
 
 -- the window's own drawing, which the method profiling can't see
 private.Render, private.ShowDetail, private.DrawDetail = CS.Profile("Browser Render", private.Render), CS.Profile("Browser ShowDetail", private.ShowDetail),

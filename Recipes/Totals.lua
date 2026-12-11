@@ -804,16 +804,27 @@ local waitingSums = {} -- [done] = true: what CS:SumsPending runs once the warm-
 -- When job's work ends this frame; nil when others used the share up. GetTime changes once a frame; a job back again
 -- also means a new frame, as each runs at most once a frame
 local shareAt, shareStart, shareSeen = nil, 0, {}
+local waitedAt, waitedMs = nil, 0
 function CS:FrameShare(job, hurry)
     local now = GetTime()
     local fresh = now ~= shareAt or shareSeen[job]
     if fresh then
+        -- a job back in the same GetTime is a new frame: what was waited on was the last one's
+        if now == shareAt then waitedAt = nil end
         shareAt, shareStart = now, debugprofilestop()
         wipe(shareSeen)
     end
     shareSeen[job] = true
-    local untilMs = shareStart + (hurry and HURRY_MS or SHARE_MS)
-    if fresh or debugprofilestop() < untilMs then return untilMs end
+    local waited = waitedAt == now and waitedMs or 0
+    local untilMs = shareStart + (hurry and HURRY_MS or SHARE_MS) - waited
+    if fresh and waited == 0 or debugprofilestop() < untilMs then return untilMs end
+end
+
+-- Work the player waited on this frame, which the share then leaves out
+function CS:Foreground(ms)
+    local now = GetTime()
+    if waitedAt ~= now then waitedAt, waitedMs = now, 0 end
+    waitedMs = waitedMs + ms
 end
 
 -- Holds the work to the next frame once this one's share is used; true when gone() says it is no longer wanted
