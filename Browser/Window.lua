@@ -298,6 +298,15 @@ local function Build()
             factory("Button", row)
         end
     end)
+    -- Blizzard asks every row for its template's info on each redraw (its own note plans an end to it), and a plain
+    -- frame type's answer is nil, never kept: a secure attribute per row, 3 ms for a search of 1,000 rows. Heights
+    -- come from the calculator below, so the info of each kind once is all it needs (ScrollBoxListView.lua)
+    view.RebuildTemplateInfoCache = function(self)
+        self.templateInfoCache:FlushTemplateInfos()
+        for _, template in ipairs({ "ListHeaderVisualTemplate", "Frame", "CheckButton", "Button" }) do
+            self:GetTemplateInfo(template)
+        end
+    end
     view:SetElementExtentCalculator(function(_, node)
         local data = node:GetData()
         if data.header then return HEADER_H end
