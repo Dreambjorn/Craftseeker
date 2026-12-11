@@ -40,6 +40,13 @@ function Options:BuildSettings()
         "/cs and the minimap button open the window as you closed it: the same page, recipe and scroll. Untick it to open the start page each time. Looking up an item always opens that item.",
         function() return data.settings.reopen end,
         function(value) data.settings.reopen = value end, false)
+    AddCheckbox(category, "others", "Show professions you don't have",
+        "Lists the professions this character hasn't learned on the start page, folded, below your own.",
+        function() return data.settings.others end,
+        function(value)
+            data.settings.others = value
+            self:SendMessage("CRAFTSEEKER_FILTER")
+        end)
     AddCheckbox(category, "tooltip", "Reagent line in tooltips",
         "Adds how many recipes use a crafting reagent to its item tooltip.",
         function() return data.settings.tooltip end,

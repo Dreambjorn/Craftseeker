@@ -34,13 +34,14 @@ local private = { state = state }
 Browser.private = private
 
 local collapsed = {} -- [section title] = true, kept until the window opens again
--- The start page's sections, your professions and the compendium's kinds start folded each time the window opens
+-- The start page's sections, the professions and the compendium's kinds start folded each time the window opens
 local START_SECTIONS = { Favorites = true, Tracked = true, ["Shopping list"] = true, ["Reagents in your bags"] = true,
     ["Reagents in your bank"] = true }
 local function IsCollapsed(key)
     local c = collapsed[key]
     if c == nil then
-        return key ~= nil and (START_SECTIONS[key] or key:find("^reagents:") or key:find("^mine:")) ~= nil
+        return key ~= nil and (START_SECTIONS[key] or key:find("^reagents:") or key:find("^mine:")
+            or key:find("^other:")) ~= nil
     end
     return c
 end

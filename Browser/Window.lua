@@ -425,6 +425,27 @@ do
         return byProf, names
     end
 
+    -- The professions you don't have, class spells left out: kept apart, so a skill-up leaves them be, rebuilt only when the
+    -- set of professions changes; nothing you know is in them, and each is sorted when first unfolded
+    local othersCache
+    local function OtherRecipes(names)
+        local vis, shared, have = CS.visVersion or 0, CS:ProofVersion(), table.concat(names, ",")
+        local c = othersCache
+        if c and c.vis == vis and c.shared == shared and c.have == have then return c.byProf, c.names end
+        local skills, books, byProf, others = CS.data.skills[CS.CharKey()] or {}, CS:ClassBooks(), {}, {}
+        for id, rec in pairs(CS.recipes) do
+            local p = rec.p
+            if p and not skills[p] and not books[p] and CS:Shown(id) then
+                if not byProf[p] then byProf[p], others[#others + 1] = {}, p end
+                local t = byProf[p]
+                t[#t + 1] = id
+            end
+        end
+        table.sort(others)
+        othersCache = { vis = vis, shared = shared, have = have, byProf = byProf, names = others }
+        return byProf, others
+    end
+
     local function Passing(ids)
         local kept = {}
         for _, id in ipairs(ids) do
@@ -433,9 +454,11 @@ do
         return kept
     end
 
+    -- yours with Known and To learn, then the professions this character doesn't have, by name, unless the settings
+    -- leave them out
     function MyProfessionSections(list)
         local byProf, names = MyRecipes()
-        local filtered = CS:AnyFilter()
+        local filtered, f = CS:AnyFilter(), CS.data.settings.filters
         for _, p in ipairs(names) do
             local known, learn = byProf[p].known, byProf[p].learn
             if filtered then known, learn = Passing(known), Passing(learn) end
@@ -452,6 +475,29 @@ do
                                 list[#list + 1] = { unbuilt = true, recipeID = id }
                             end
                         end
+                    end
+                    list[#list + 1] = { spacer = true }
+                end
+            end
+        end
+        local lists, others = {}, {}
+        if CS.data.settings.others then lists, others = OtherRecipes(names) end
+        -- none of these can pass a filter only your own professions can
+        local none = f.mine or f.skillUp or f.learnable
+        for _, p in ipairs(none and {} or others) do
+            local t = lists[p]
+            local ids, key = filtered and Passing(t) or t, "other:" .. p
+            if #ids > 0 then
+                list[#list + 1] = { header = true, key = key, text = ("%s  %s%d|r"):format(p, GREY, #ids) }
+                if not IsCollapsed(key) then
+                    if not t.sorted then
+                        SkillFirst(t)
+                        t.sorted = true
+                        if filtered then ids = Passing(t) end
+                    end
+                    for _, id in ipairs(ids) do
+                        if id == state.selectedRecipe then homeKeep = true end
+                        list[#list + 1] = { unbuilt = true, recipeID = id }
                     end
                     list[#list + 1] = { spacer = true }
                 end
