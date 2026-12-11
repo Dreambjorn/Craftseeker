@@ -547,8 +547,8 @@ local function Ways(how)
 end
 
 -- The compendium's own filters: reagents of your professions, ones they can get, and the ways to get them
-CS.COMPENDIUM_WAYS = { "Herbalism", "Mining", "Skinning", "Cultivation", "Fishing", "Drops", "Vendors", "Chests",
-    "Containers", "Crafting", "Disenchanting", "Class abilities" }
+CS.COMPENDIUM_WAYS = { "Herbalism", "Mining", "Skinning", "Cultivation", "Fishing", "Drops", "Vendors", "Quest rewards",
+    "Chests", "Containers", "Crafting", "Disenchanting", "Class abilities" }
 
 local function CompendiumFilters()
     return CS.data.settings.cmpFilters or {}

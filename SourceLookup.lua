@@ -410,7 +410,8 @@ end
 -- The ids alone of what an item comes from, built-in and QuestieDB's, this faction's vendors only: { drops, vendors,
 -- objects }. Cheap where GetItemSources reads every creature's spawns, which takes tens of ms for cloth
 function CS:ItemSourceIds(itemID)
-    local out, seen = { drops = {}, vendors = {}, objects = {}, containers = {} }, {}
+    -- questAt: [questID] = { giver npcID, zone name } of this faction's reward quests, for the zones they're given in
+    local out, seen = { drops = {}, vendors = {}, objects = {}, containers = {}, quests = {}, questAt = {} }, {}
     local function Add(kind, id)
         if id and not seen[kind .. id] then
             seen[kind .. id] = true
@@ -426,6 +427,13 @@ function CS:ItemSourceIds(itemID)
         end
         for _, id in ipairs(src[3]) do Add("objects", id) end
         for _, id in ipairs(src[5] or {}) do Add("containers", id) end
+        for _, id in ipairs(src[4]) do
+            local q = self.BUILTIN_REWARDS and self.BUILTIN_REWARDS[id]
+            if q and (q[4] == 0 or q[4] == mine) then
+                Add("quests", id)
+                out.questAt[id] = { q[2] > 0 and q[2] or nil, MapName(q[3]) }
+            end
+        end
     end
     if self:HasQuestieDB() and QuestieDB.Item.Exists(itemID) then
         for _, id in ipairs(QuestieDB.Item.Get(itemID, "npcDrops") or {}) do Add("drops", id) end
@@ -433,6 +441,12 @@ function CS:ItemSourceIds(itemID)
         for _, q in ipairs(QuestieDB.Item.Get(itemID, "questRewards") or {}) do
             local starters = QuestieDB.Quest.Get(q, "startedBy")
             for _, npc in ipairs(starters and starters[1] or {}) do givers[npc] = true end
+            if not seen["quests" .. q] and QuestForMe(q) then
+                local sort = QuestieDB.Quest.Get(q, "zoneOrSort") -- positive is a zone, negative a quest category
+                Add("quests", q)
+                local giver = starters and starters[1] and starters[1][1]
+                out.questAt[q] = { giver, sort and sort > 0 and ZoneName(sort) or nil }
+            end
         end
         for _, id in ipairs(QuestieDB.Item.Get(itemID, "vendors") or {}) do
             if FriendlyToMe(QuestieDB.Npc.Get(id, "friendlyToFaction"))

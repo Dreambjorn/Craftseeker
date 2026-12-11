@@ -323,8 +323,8 @@ local function ItemProfs(itemID, rates, ids, fish, tauren)
 end
 
 -- Every zone an item comes from, and how: { [zone] = { [way] = true } }; ways are professions, "Drops", "Fishing",
--- "Vendors" and "Chests". Also every way met, zones or not: crafting, disenchanting, containers and class abilities
--- have none. Then the skill each profession that gets it needs (ItemProfs)
+-- "Vendors", "Quest rewards" and "Chests". Also every way met, zones or not: crafting, disenchanting, containers and
+-- class abilities have none. Then the skill each profession that gets it needs (ItemProfs)
 local function ItemWays(itemID)
     local ways, any, tauren = {}, {}, select(2, UnitRace("player")) == "Tauren"
     if CS:GetMakers(itemID) or (CS.BUILTIN_DEVICES and CS.BUILTIN_DEVICES[itemID]) then any.Crafting = true end
@@ -386,6 +386,15 @@ local function ItemWays(itemID)
         Pause()
     end
     if #ids.containers > 0 then any.Containers = true end
+    -- quests in the giver's zone, else the quest's own; players' records add the ones the data lacks
+    for _, id in ipairs(ids.quests) do
+        local at = ids.questAt[id]
+        Note(ways, at[1] and NpcZones(at[1]) or { at[2] }, "Quest rewards", any)
+        Pause()
+    end
+    for _, q in ipairs(CS:SeenQuests(itemID)) do
+        if not q.opposite then Note(ways, { q.zone }, "Quest rewards", any) end
+    end
     return ways, any, ItemProfs(itemID, rates, ids, fish, tauren)
 end
 
