@@ -613,6 +613,7 @@ local function BuildRows(zone, index, ranks, pause)
         for itemID in pairs(CS.usedIn) do source[itemID] = true end
     end
     local search, n = state.cmpSearch, 0
+    local class = select(2, UnitClass("player"))
     for itemID, how in pairs(source or {}) do
         local uses = CS:GetUses(itemID)
         if uses and search ~= "" and not (CS:ItemName(itemID, true) or ""):lower():find(search, 1, true) then
@@ -620,8 +621,10 @@ local function BuildRows(zone, index, ranks, pause)
         end
         if uses and cf.mine then
             local kept = {}
+            -- the character's own class spells use reagents too (Rune of Portals)
             for _, id in ipairs(uses) do
-                if skills[CS.recipes[id].p] then kept[#kept + 1] = id end
+                local p = CS.recipes[id].p
+                if skills[p] or p and p:upper() == class then kept[#kept + 1] = id end
             end
             uses = #kept > 0 and kept or nil
         end
