@@ -563,6 +563,14 @@ local function HiddenWays(cf)
     return out
 end
 
+-- Every way the menu offers unticked: nothing is listed, not even reagents with no way known
+local function AllWaysHidden(hidden)
+    for _, w in ipairs(CS.COMPENDIUM_WAYS) do
+        if not hidden[w] and (w ~= "Cultivation" or CanCultivate()) then return false end
+    end
+    return true
+end
+
 local function AnyCompendiumFilter()
     local c = CompendiumFilters()
     return (c.mine or c.gather or next(HiddenWays(c)) or state.cmpSearch ~= "") and true or false
@@ -606,6 +614,7 @@ local CMP_BATCH = 16 -- reagents between clock reads
 local function BuildRows(zone, index, ranks, pause)
     local cf = CompendiumFilters()
     local hidden, gather = HiddenWays(cf), cf.gather and MyGathering()
+    if AllWaysHidden(hidden) then return {} end
     local skills, sections = ranks or {}, {}
     local source = zone and index.byZone[zone]
     if not zone then
