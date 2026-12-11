@@ -172,12 +172,13 @@ local function Build()
     end
     filterButton:SetupMenu(function(_, root)
         if state.compendium then
-            root:CreateCheckbox("Used by my professions", function() return CompendiumFilter().mine == true end, function()
+            root:CreateCheckbox("I can use it", function() return CompendiumFilter().mine == true end, function()
                 CompendiumFilter().mine = not CompendiumFilter().mine or nil
                 Browser:CompendiumChanged()
                 private.Render(true)
             end)
-            root:CreateCheckbox("My professions can get it", function() return CompendiumFilter().gather == true end, function()
+            local function Gathers() return CompendiumFilter().gather == true end
+            root:CreateCheckbox("I can gather or make it", Gathers, function()
                 CompendiumFilter().gather = not CompendiumFilter().gather or nil
                 Browser:CompendiumChanged()
                 private.Render(true)
