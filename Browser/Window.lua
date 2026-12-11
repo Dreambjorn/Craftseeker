@@ -1340,6 +1340,29 @@ function Browser:RevealWhenLoaded()
     end)
 end
 
+-- The window's frames, made hidden
+local function Make()
+    CS.readyAt.window = CS.readyAt.window or GetTime()
+    Build()
+    state.f:HookScript("OnHide", function()
+        CS.indexHurry = false
+        Browser:SaveLastPage()
+    end)
+    -- every opening asks again, in the background, for names the client lacked, and starts with the sections folded
+    -- again unless it reopens the window as it was left
+    state.f:HookScript("OnShow", function()
+        CS:RecheckNoNames()
+        if not Browser.reopening then wipe(collapsed) end
+    end)
+    -- the compendium's index, started at login, tells the window when it is ready
+    CS:ReagentIndex(Browser.IndexReady)
+end
+
+-- After login's background work, so the first opening only draws: made then, it took 3 ms of a 40 ms frame
+function Browser:Prebuild()
+    if not state.f then Make() end
+end
+
 -- The profiler's slow frames name the page the window was on; a plain field, so the profiler never wraps it
 CS.Profiler.Page = function()
     if state.f and state.f:IsShown() then return Browser:PageName(0) end
@@ -1347,22 +1370,10 @@ end
 
 -- fromTyping: the search box already holds the text, so don't overwrite it mid-edit; spot: a saved page's picks
 function Browser:Show(query, fromTyping, spot)
-    if not state.f then
-        Build()
-        self:RevealWhenLoaded()
-        -- the compendium's zone index starts with the window, in small slices, so it is ready when wanted
-        state.f:HookScript("OnHide", function()
-            CS.indexHurry = false
-            Browser:SaveLastPage()
-        end)
-        -- every opening asks again, in the background, for names the client lacked, and starts with the sections folded
-        -- again unless it reopens the window as it was left
-        state.f:HookScript("OnShow", function()
-            CS:RecheckNoNames()
-            if not Browser.reopening then wipe(collapsed) end
-        end)
-        CS:ReagentIndex(Browser.IndexReady)
-    end
+    local first = not state.f or not self.revealer
+    if not state.f then Make() end
+    -- hidden frames don't run the wait for the art, so the first opening starts it
+    if first then self:RevealWhenLoaded() end
     state.f:Show()
     -- remembered first: the page being left is saved with its own query
     local q = strtrim(query or "")
@@ -1643,6 +1654,7 @@ private.Render, private.ShowDetail, private.DrawDetail = CS.Profile("Browser Ren
     CS.Profile("Browser DrawDetail", private.DrawDetail)
 BuildView = CS.Profile("Browser BuildView", BuildView)
 Trim, SameRows = CS.Profile("Browser Trim", Trim), CS.Profile("Browser SameRows", SameRows)
+Build = CS.Profile("Browser Build", Build) -- the window's frames, made on its first opening
 
 function Browser:OnEnable()
     if TooltipDataProcessor and Enum.TooltipDataType then

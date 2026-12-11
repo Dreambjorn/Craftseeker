@@ -195,6 +195,18 @@ function CS:OnEnable()
     self.listsMs = debugprofilestop() - since
     -- the window's first page is built from login: a piece behind the loading screen, the rest a little each frame
     self:WarmUp()
+    -- then the compendium's index, so its first opening doesn't wait: the client stops a script past about 200 ms, too
+    -- short behind the loading screen for both
+    self:ReagentIndex(function()
+        self.readyAt.index = self.readyAt.index or GetTime()
+        -- then the window's frames, hidden, out of combat
+        local ticker
+        ticker = C_Timer.NewTicker(0, function()
+            if UnitAffectingCombat("player") then return end
+            ticker:Cancel()
+            self:GetModule("Browser"):Prebuild()
+        end)
+    end)
     local loading = CreateFrame("Frame")
     loading:RegisterEvent("PLAYER_ENTERING_WORLD")
     loading:RegisterEvent("LOADING_SCREEN_DISABLED")
