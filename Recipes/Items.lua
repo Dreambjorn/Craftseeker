@@ -257,10 +257,34 @@ end
 CS.SOURCE_FILTERS = { { "t", "Trainer" }, { "v", "Vendor" }, { "d", "Drop" }, { "q", "Quest" }, { "w", "World object" },
     { "c", "Crafted by another profession" }, { "a", "Learned with the profession" } }
 
--- Kept: built-in data only, and the Sources filter asks for every listed recipe on each redraw
-local sourcesOf = {}
+-- Kept: built-in data and QuestieDB's, neither changing in a session, and the Sources filter asks for every listed
+-- recipe on each redraw. 366 recipes have no letters: where their recipe item's page finds it stands in, so a recipe
+-- sold by a vendor isn't left in under every choice. Players' sightings stay out: asking them took 3 ms a redraw
+local sourcesOf, gapsOf, gapsWithQuestie = {}, {}, nil
+local function ItemLetters(self, teach)
+    local qs = self:GetItemSources(teach)
+    if not qs then return "" end
+    return (#qs.vendors > 0 and "v" or "") .. ((#qs.drops > 0 or #qs.containers > 0) and "d" or "")
+        .. (#qs.quests > 0 and "q" or "") .. (#qs.objects > 0 and "w" or "")
+end
+
 function CS:LearnSources(recipeID)
     local how = sourcesOf[recipeID]
+    if how == false then
+        -- QuestieDB loaded on demand knows more
+        local questie = self:HasQuestieDB()
+        if questie ~= gapsWithQuestie then
+            wipe(gapsOf)
+            gapsWithQuestie = questie
+        end
+        how = gapsOf[recipeID]
+        if not how then
+            local row = self:LearnRow(recipeID)
+            how = row and row[4] > 0 and ItemLetters(self, row[4]) or ""
+            gapsOf[recipeID] = how
+        end
+        return how
+    end
     if how then return how end
     if self.BUILTIN_CLASS and self.BUILTIN_CLASS[recipeID] then
         how = "t"
@@ -269,6 +293,10 @@ function CS:LearnSources(recipeID)
         -- a recipe learned with another (Goblin Mortar) files under Trainer, where that one is learned
         how = row and row[2]:gsub("l", "t") or ""
         if not how:find("t") and self.BUILTIN_TRAINERS and self.BUILTIN_TRAINERS[recipeID] then how = how .. "t" end
+    end
+    if how == "" then
+        sourcesOf[recipeID] = false
+        return self:LearnSources(recipeID)
     end
     sourcesOf[recipeID] = how
     return how
