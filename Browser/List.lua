@@ -212,7 +212,8 @@ local function GoldLine(parent)
     return line
 end
 
--- A category inside a profession, drawn like the profession window's divider; a click folds it like a header
+-- A category inside a profession, drawn like the profession window's divider; a click folds it like a header. A title
+-- one heads a group of sections and doesn't fold
 local function InitDivider(frame, data)
     if not frame.Label then
         frame.Label = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal_NoShadow")
@@ -230,9 +231,12 @@ local function InitDivider(frame, data)
         frame:SetScript("OnLeave", function(self) self.Label:SetTextColor(NORMAL_FONT_COLOR:GetRGB()) end)
     end
     frame.key = data.key
+    frame.Label:SetFontObject(data.title and "GameFontNormalLarge" or "GameFontNormal_NoShadow")
     frame.Label:SetText(data.text)
     frame.Label:SetTextColor(NORMAL_FONT_COLOR:GetRGB())
     frame.Toggle:SetAtlas(collapsed[data.key] and "common-button-list-plus" or "common-button-list-minus", true)
+    frame.Toggle:SetShown(not data.title)
+    frame:EnableMouse(not data.title)
 end
 
 -- A recipe row gets its text when a frame shows it, read afresh each time: most of a long list is never scrolled to

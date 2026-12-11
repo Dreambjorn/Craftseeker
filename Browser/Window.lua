@@ -399,6 +399,12 @@ local function SkillFirst(ids)
     end)
 end
 
+-- A title over the start page's group of sections from row at on, with a gap above when the section before is folded
+function private.Title(list, at, text)
+    table.insert(list, at, { divider = true, title = true, key = "title:" .. text, text = text })
+    if at > 1 and not list[at - 1].spacer then table.insert(list, at, { spacer = true, top = true }) end
+end
+
 local MyProfessionSections
 do
     -- The lists kept until what is listed, the shared proofs or the professions change (a skill scan replaces the ranks
@@ -454,11 +460,12 @@ do
         return kept
     end
 
-    -- yours with Known and To learn, then the professions this character doesn't have, by name, unless the settings
-    -- leave them out
+    -- yours with Known and To learn, then under a title of their own the professions this character doesn't have, by
+    -- name, unless the settings leave them out or a filter only yours can pass is on
     function MyProfessionSections(list)
         local byProf, names = MyRecipes()
         local filtered, f = CS:AnyFilter(), CS.data.settings.filters
+        local mineAt = #list + 1
         for _, p in ipairs(names) do
             local known, learn = byProf[p].known, byProf[p].learn
             if filtered then known, learn = Passing(known), Passing(learn) end
@@ -480,6 +487,8 @@ do
                 end
             end
         end
+        if #names > 0 and #list < mineAt then list[#list + 1] = { left = GREY .. FILTERED .. "|r" } end
+        local othersAt = #list + 1
         local lists, others = {}, {}
         if CS.data.settings.others then lists, others = OtherRecipes(names) end
         -- none of these can pass a filter only your own professions can
@@ -503,6 +512,11 @@ do
                 end
             end
         end
+        if #others > 0 then
+            if #list < othersAt then list[#list + 1] = { left = GREY .. FILTERED .. "|r" } end
+            private.Title(list, othersAt, "Other professions")
+        end
+        if othersAt > mineAt then private.Title(list, mineAt, "Your professions") end
     end
 end
 
@@ -573,8 +587,20 @@ local function WelcomeView()
     for itemID in pairs(mine.bank or {}) do
         if not (mine.bags and mine.bags[itemID]) then bank[#bank + 1] = itemID end
     end
+    local reagentsAt = #list + 1
     ReagentSection(list, "Reagents in your bags", bags)
     ReagentSection(list, "Reagents in your bank", bank)
+    -- the titles stay under filters, saying when nothing under them matches
+    local carried = #list >= reagentsAt
+    for _, ids in ipairs(carried and {} or { bags, bank }) do
+        for _, itemID in ipairs(ids) do
+            if CS:GetUses(itemID) then carried = true break end
+        end
+    end
+    if carried then
+        if #list < reagentsAt then list[#list + 1] = { left = GREY .. "No reagent matches the filters.|r" } end
+        private.Title(list, reagentsAt, "Your reagents")
+    end
     MyProfessionSections(list)
     if #list == 0 then
         return list, CS:AnyFilter() and FILTERED or "Your favorites, tracked recipes and the reagents you carry show up here."
@@ -1285,12 +1311,16 @@ do
         return e.header and "h" or e.spacer and "s" or e.divider and "d" or "b"
     end
 
-    -- { e = row, kids = rows under it }: a spacer closes a section's last category, as it belongs to the section
+    -- { e = row, kids = rows under it }: a spacer closes a section's last category, as it belongs to the section; a
+    -- group's title and the gap above it stand alone, so folding the section before them keeps them
     local function Group(list)
         local top, header, divider = {}, nil, nil
         for _, e in ipairs(list) do
             local item = { e = e }
-            if e.header then
+            if e.title or e.top then
+                header, divider = nil, nil
+                top[#top + 1] = item
+            elseif e.header then
                 item.kids, header, divider = {}, item, nil
                 top[#top + 1] = item
             elseif e.divider then
