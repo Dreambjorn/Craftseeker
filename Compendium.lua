@@ -239,8 +239,93 @@ local function NodeZones(id)
     return hit
 end
 
+-- The share of finds at the low end of an item's creature levels that counts as strays: one mislabelled record must
+-- not make a leather look like a low-level one
+local STRAY = 0.05
+
+-- The lowest creature level from { { level, finds }, ... } past the strays
+local function SureLow(list)
+    local total, below = 0, 0
+    for _, e in ipairs(list) do total = total + e[2] end
+    table.sort(list, function(a, b) return a[1] < b[1] end)
+    for _, e in ipairs(list) do
+        below = below + e[2]
+        if below > total * STRAY then return e[1] end
+    end
+    return list[1] and list[1][1]
+end
+
+-- Engineers' target dummies give back what they were made of, at level 1
+local DUMMIES = { [2673] = true, [2674] = true, [2675] = true }
+
+-- Skinned creatures repeat across reagents: each one's level is read once a build (false for none)
+local npcLevels = {}
+local function LowLevel(npc)
+    local hit = npcLevels[npc]
+    if hit == nil then
+        hit = not DUMMIES[npc] and CS.LevelRange(CS:NpcLevel(npc)) or false
+        npcLevels[npc] = hit
+    end
+    return hit or nil
+end
+
+-- The least skill each profession that gets an item needs: { [profession] = skill, or false where none is known }.
+-- Herb and ore nodes by their own skill, corpses by the skinning skill of the lowest level that gave it, fishing by
+-- the zone's, recipes and devices by theirs; disenchanting and class abilities take none. Cultivation for tauren only
+local function ItemProfs(itemID, rates, ids, fish, tauren)
+    local profs, corpses = {}, {}
+    local function Add(prof, skill)
+        local had = profs[prof]
+        if skill and (not had or skill < had) then
+            profs[prof] = skill
+        elseif had == nil then
+            profs[prof] = false
+        end
+    end
+    local function Node(id, prof)
+        if prof == "Mining" or prof == "Herbalism" then
+            Add(prof, (CS:NodeSkill(id)))
+        elseif prof == "Fishing" or (prof == "Cultivation" and tauren) then
+            Add(prof)
+        end
+    end
+    for _, g in ipairs(rates or {}) do
+        if g.kind == "g" then
+            Node(g.id, g.p)
+        elseif g.kind == "k" and g.p ~= "Cultivation" then
+            local p, level = g.p or "Skinning", LowLevel(g.id)
+            corpses[p] = corpses[p] or {}
+            if level then table.insert(corpses[p], { level, g.drops }) end
+        elseif g.kind == "e" then
+            Add("Enchanting")
+        end
+        Pause()
+    end
+    for p, list in pairs(corpses) do
+        local low = SureLow(list)
+        Add(p, low and CS.CorpseSkill(low))
+    end
+    for _, id in ipairs(ids.objects) do Node(id, id == CS.FISHING_BOBBER and "Fishing" or CS:NodeProf(id)) end
+    for _, z in ipairs(fish) do
+        local base = CS:FishSkill(z.zone)
+        Add("Fishing", base and (CS.FishCatch(base[1])))
+    end
+    for _, id in ipairs(CS:GetMakers(itemID) or {}) do
+        local learn = CS:SkillRange(id)
+        Add(CS.recipes[id].p or "?", learn > 0 and learn or nil)
+    end
+    local d = CS.BUILTIN_DEVICES and CS.BUILTIN_DEVICES[itemID] or {}
+    for i = 1, #d, 7 do
+        if d[i + 3] > 0 then Add(d[i + 2], d[i + 3]) end
+    end
+    if CS.DISENCHANT_RULES[itemID] then Add("Enchanting") end
+    if CS.ABILITY_SOURCES[itemID] then Add(CS.ABILITY_SOURCES[itemID][2]) end
+    return profs
+end
+
 -- Every zone an item comes from, and how: { [zone] = { [way] = true } }; ways are professions, "Drops", "Fishing",
--- "Vendors" and "Chests". Also every way met, zones or not: crafting, disenchanting, containers and class abilities have none
+-- "Vendors" and "Chests". Also every way met, zones or not: crafting, disenchanting, containers and class abilities
+-- have none. Then the skill each profession that gets it needs (ItemProfs)
 local function ItemWays(itemID)
     local ways, any, tauren = {}, {}, select(2, UnitRace("player")) == "Tauren"
     if CS:GetMakers(itemID) or (CS.BUILTIN_DEVICES and CS.BUILTIN_DEVICES[itemID]) then any.Crafting = true end
@@ -248,7 +333,8 @@ local function ItemWays(itemID)
     if CS.ABILITY_SOURCES[itemID] then any["Class abilities"] = true end
     -- each source lookup below may take several ms, so the frame's share is checked before it too
     Pause()
-    for _, g in ipairs(CS:GetGatherRates(itemID) or {}) do
+    local rates = CS:GetGatherRates(itemID) or nil
+    for _, g in ipairs(rates or {}) do
         if g.kind == "k" then
             Note(ways, NpcZones(g.id), g.p or "Skinning", any)
         elseif g.kind == "g" and (g.p ~= "Cultivation" or tauren) then
@@ -281,7 +367,8 @@ local function ItemWays(itemID)
         Pause()
     end
     Pause()
-    for _, z in ipairs(CS:FishZones(itemID)) do Note(ways, { z.zone }, "Fishing", any) end
+    local fish = CS:FishZones(itemID)
+    for _, z in ipairs(fish) do Note(ways, { z.zone }, "Fishing", any) end
     for _, npc in ipairs(ids.vendors) do
         Note(ways, NpcZones(npc), "Vendors", any)
         Pause()
@@ -300,7 +387,7 @@ local function ItemWays(itemID)
         Pause()
     end
     if #ids.containers > 0 then any.Containers = true end
-    return ways, any
+    return ways, any, ItemProfs(itemID, rates, ids, fish, tauren)
 end
 
 -- New counts may add zones; the next look after a while rebuilds
@@ -309,7 +396,7 @@ function CS:CompendiumStale()
 end
 
 -- The index: { byZone = { [zone] = { [itemID] = { [way] = true } } }, zones = { sorted }, ways = { [itemID] = ... },
--- lookup = { [ZoneKey(zone)] = zone }, allWays = { [itemID] = { [way] = true } } },
+-- lookup = { [ZoneKey(zone)] = zone }, allWays = { [itemID] = { [way] = true } }, profs = { [itemID] = ItemProfs } },
 -- and the share done (0 to 1) while one is built a little each frame. Until the new one is ready the old one serves, nil
 -- the first time; done() runs once it is
 function CS:ReagentIndex(done)
@@ -323,8 +410,8 @@ function CS:ReagentIndex(done)
     -- is shown, they stalled the window's opening for up to 76 ms
     local items = {}
     for itemID in pairs(self.usedIn) do items[#items + 1] = itemID end
-    building = { items = items, at = 0, ways = {}, any = {}, done = done }
-    npcZones, nodeZones = {}, {}
+    building = { items = items, at = 0, ways = {}, any = {}, profs = {}, done = done }
+    npcZones, nodeZones, npcLevels = {}, {}, {}
     local job, lastProgress = building, 0
     local work = coroutine.create(function()
         -- its lookups need every sum: opened in the first seconds, before the warm-up was done, they were built in one
@@ -332,7 +419,7 @@ function CS:ReagentIndex(done)
         self:WarmUp()
         while self:WarmingUp() do coroutine.yield() end
         for i, itemID in ipairs(items) do
-            if self:GetUses(itemID) then job.ways[itemID], job.any[itemID] = ItemWays(itemID) end
+            if self:GetUses(itemID) then job.ways[itemID], job.any[itemID], job.profs[itemID] = ItemWays(itemID) end
             job.at = i
             Pause()
         end
@@ -356,7 +443,7 @@ function CS:ReagentIndex(done)
             return
         end
         ticker:Cancel()
-        npcZones, nodeZones = {}, {}
+        npcZones, nodeZones, npcLevels = {}, {}, {}
         local byZone, zones, lookup, allWays = {}, {}, {}, {}
         for itemID, ways in pairs(job.ways) do
             allWays[itemID] = job.any[itemID]
@@ -370,7 +457,8 @@ function CS:ReagentIndex(done)
             end
         end
         table.sort(zones)
-        index, builtAt = { byZone = byZone, zones = zones, ways = job.ways, lookup = lookup, allWays = allWays }, GetTime()
+        index, builtAt = { byZone = byZone, zones = zones, ways = job.ways, lookup = lookup, allWays = allWays,
+            profs = job.profs }, GetTime()
         building = nil
         if job.done then job.done() end
         if CS.OnIndexProgress then CS.OnIndexProgress() end

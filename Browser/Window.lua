@@ -624,16 +624,72 @@ local function CompendiumRows(zone, index)
     return sections
 end
 
+-- The compendium grouped by profession instead of by kind: a reagent under each profession that gets it, gathering
+-- before crafting, this character's own first, then those no profession gets. Class books (Poisons, Warlock) and
+-- the tauren's Cultivation aren't professions
+local OTHER_WAYS = "Not from professions"
+local GATHERING = { Herbalism = true, Mining = true, Skinning = true, Fishing = true }
+local function ByProfession()
+    return CS.data.settings.cmpGroup == "profession"
+end
+
+-- Least skill first (ItemProfs), those of no known skill after; then by name
+local function SkillOrder(a, b)
+    local x, y = a.skill, b.skill
+    if x ~= y then
+        if x == nil or y == nil then return y == nil end
+        return x < y
+    end
+    return a.left < b.left
+end
+local function NameOrder(a, b) return a.left < b.left end
+
+-- The kept rows by kind, copied under each profession, with the profession order; kept with them
+local function ProfessionRows(index)
+    local c = cmpCache
+    if c.byProf then return c.byProf, c.profOrder end
+    local byProf, order, me, classes = {}, {}, CS.CharKey(), CS:ClassBooks()
+    for _, rows in pairs(c.sections) do
+        for _, row in ipairs(rows) do
+            local profs = {}
+            for prof, skill in pairs(index.profs[row.itemID] or {}) do
+                if not classes[prof] and prof ~= "Cultivation" then profs[prof] = skill end
+            end
+            if not next(profs) then profs = { [OTHER_WAYS] = false } end
+            for prof, skill in pairs(profs) do
+                if not byProf[prof] then byProf[prof], order[#order + 1] = {}, prof end
+                table.insert(byProf[prof], { itemID = row.itemID, lookup = row.itemID, n = row.n, prof = prof,
+                    skill = skill or nil })
+            end
+        end
+    end
+    local function Rank(p)
+        if p == OTHER_WAYS then return 4 end
+        return (CS:SkillOf(me, p) ~= nil and 0 or 2) + (GATHERING[p] and 0 or 1)
+    end
+    table.sort(order, function(a, b)
+        local ra, rb = Rank(a), Rank(b)
+        if ra ~= rb then return ra < rb end
+        return a < b
+    end)
+    c.byProf, c.profOrder = byProf, order
+    return byProf, order
+end
+
 -- Names, icons and order only for a section that opens: the headers' counts need none of them, and filters change fast
 local function FillRows(rows)
     if rows.filled then return rows end
     rows.filled = true
     for _, row in ipairs(rows) do
         row.icon, row.left = C_Item.GetItemIconByID(row.itemID), CS:ItemName(row.itemID) or ("item " .. row.itemID)
-        row.right = row.how and Ways(row.how) or (row.n .. " recipe" .. (row.n == 1 and "" or "s"))
-        row.how, row.n = nil, nil
+        if row.prof and row.prof ~= OTHER_WAYS then
+            row.right = row.skill and (row.prof .. " " .. row.skill) or row.prof
+        else
+            row.right = row.how and Ways(row.how) or (row.n .. " recipe" .. (row.n == 1 and "" or "s"))
+        end
+        row.how = nil
     end
-    table.sort(rows, function(a, b) return a.left < b.left end)
+    table.sort(rows, rows[1] and rows[1].prof and SkillOrder or NameOrder)
     return rows
 end
 
@@ -642,19 +698,33 @@ end
 local function RenameCompendium(arrived)
     if not cmpCache then return false end
     local open = false
-    for kind, rows in pairs(cmpCache.sections) do
-        local touched = false
-        if not rows.filled then rows = {} end
-        for _, row in ipairs(rows) do
-            local name = arrived[row.itemID] and CS:ItemName(row.itemID, true)
-            if name and name ~= row.left then row.left, touched = name, true end
-        end
-        if touched then
-            table.sort(rows, function(a, b) return a.left < b.left end)
-            if not IsCollapsed("reagents:" .. CS.REAGENT_TYPES[kind][2]) then open = true end
+    local function Rename(sections, Key)
+        for k, rows in pairs(sections or {}) do
+            local touched = false
+            if not rows.filled then rows = {} end
+            for _, row in ipairs(rows) do
+                local name = arrived[row.itemID] and CS:ItemName(row.itemID, true)
+                if name and name ~= row.left then row.left, touched = name, true end
+            end
+            if touched then
+                table.sort(rows, rows[1].prof and SkillOrder or NameOrder)
+                if not IsCollapsed(Key(k)) then open = true end
+            end
         end
     end
+    Rename(cmpCache.sections, function(kind) return "reagents:" .. CS.REAGENT_TYPES[kind][2] end)
+    Rename(cmpCache.byProf, function(prof) return "reagents:by:" .. prof end)
     return open
+end
+
+-- The Group by menu beside the zones
+function private.GroupMenuItems(_, root)
+    for _, choice in ipairs({ { nil, "By kind" }, { "profession", "By profession" } }) do
+        root:CreateRadio(choice[2], function() return CS.data.settings.cmpGroup == choice[1] end, function()
+            CS.data.settings.cmpGroup = choice[1]
+            private.Render(true)
+        end)
+    end
 end
 
 -- The reagent compendium: every reagent the shown recipes use, by kind, everywhere or from one zone ("here" follows
@@ -673,23 +743,29 @@ local function CompendiumView(zone)
     if zone and index then zone = index.lookup[CS.ZoneKey(zone)] or zone end
     SetHeading("Interface\\Icons\\INV_Misc_Book_09", "Reagent compendium",
         zone and ("Reagents from %s"):format(zone) or "Every reagent your recipes use")
-    local list = { { zoneMenu = true, zoneText = zone or "All zones" }, { spacer = true } }
-    -- the filters on how to get a reagent need the index too: without it they'd let everything through
+    local list = { { zoneMenu = true, zoneText = zone or "All zones",
+        groupText = ByProfession() and "By profession" or "By kind" }, { spacer = true } }
+    -- the filters on how to get a reagent need the index too: without it they'd let everything through; so does
+    -- which professions get each
     local cf = CompendiumFilters()
-    if not index and (zone or cf.gather or next(HiddenWays(cf))) then
+    if not index and (zone or cf.gather or next(HiddenWays(cf)) or ByProfession()) then
         list[3] = { left = GREY .. ("Finding where each reagent comes from... %d%%|r"):format(done * 100) }
         return list
     end
     local sections = CompendiumRows(zone, index)
-    for kind, t in ipairs(CS.REAGENT_TYPES) do
-        local rows = sections[kind]
-        if rows then
-            local key = "reagents:" .. t[2]
-            list[#list + 1] = { header = true, key = key, text = t[2] .. "  " .. GREY .. #rows .. "|r" }
-            if not IsCollapsed(key) then
-                for _, row in ipairs(FillRows(rows)) do list[#list + 1] = row end
-                list[#list + 1] = { spacer = true }
-            end
+    local function Section(key, title, rows)
+        list[#list + 1] = { header = true, key = key, text = title .. "  " .. GREY .. #rows .. "|r" }
+        if not IsCollapsed(key) then
+            for _, row in ipairs(FillRows(rows)) do list[#list + 1] = row end
+            list[#list + 1] = { spacer = true }
+        end
+    end
+    if ByProfession() then
+        local byProf, order = ProfessionRows(index)
+        for _, prof in ipairs(order) do Section("reagents:by:" .. prof, prof, byProf[prof]) end
+    else
+        for kind, t in ipairs(CS.REAGENT_TYPES) do
+            if sections[kind] then Section("reagents:" .. t[2], t[2], sections[kind]) end
         end
     end
     if #list == 2 then

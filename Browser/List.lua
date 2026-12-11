@@ -276,9 +276,14 @@ local function InitRow(row, data)
     row.more, row.action = data.more, data.action
     -- the compendium's zone row is one dropdown showing the zone, the game's own selector look
     if data.zoneMenu and not row.ZoneButton then
+        -- the zones, then how the list is grouped, each the game's own selector
+        row.GroupButton = CreateFrame("DropdownButton", nil, row, "WowStyle1DropdownTemplate")
+        row.GroupButton:SetWidth(112)
+        row.GroupButton:SetPoint("RIGHT", -6, 0)
+        row.GroupButton:SetupMenu(private.GroupMenuItems)
         row.ZoneButton = CreateFrame("DropdownButton", nil, row, "WowStyle1DropdownTemplate")
         row.ZoneButton:SetPoint("LEFT", 12, 0)
-        row.ZoneButton:SetPoint("RIGHT", -6, 0)
+        row.ZoneButton:SetPoint("RIGHT", row.GroupButton, "LEFT", -4, 0)
         row.ZoneButton:SetupMenu(private.ZoneMenuItems)
         -- a long zone ends in "...": the tooltip names it whole
         row.ZoneButton:HookScript("OnEnter", function(self)
@@ -292,7 +297,11 @@ local function InitRow(row, data)
     end
     if row.ZoneButton then
         row.ZoneButton:SetShown(data.zoneMenu == true)
-        if data.zoneMenu then row.ZoneButton:OverrideText(data.zoneText) end
+        row.GroupButton:SetShown(data.zoneMenu == true)
+        if data.zoneMenu then
+            row.ZoneButton:OverrideText(data.zoneText)
+            row.GroupButton:OverrideText(data.groupText)
+        end
     end
     row.cheapest = data.cheapest or false
     row.Label:SetText(data.left or "")
