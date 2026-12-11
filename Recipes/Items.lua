@@ -351,6 +351,69 @@ function CS:RequireFilters()
     return requireFilters
 end
 
+-- Bought with: [recipe item] = { ["currency:id" or "item:id"] = true } of what vendors ask besides money, built in,
+-- ours and others'; rebuilt when recorded costs change
+local boughtWith, boughtWithFor = nil, nil
+local function BoughtWith(self)
+    local stamp = (self.ownVersion or 0) .. ":" .. (self.sourceVersion and self.sourceVersion.shared or 0)
+    if boughtWith and boughtWithFor == stamp then return boughtWith end
+    boughtWith, boughtWithFor = {}, stamp
+    local function Add(itemID, c)
+        local keys = boughtWith[itemID] or {}
+        boughtWith[itemID] = keys
+        for i = 1, #c, 3 do keys[(c[i] == "c" and "currency:" or "item:") .. c[i + 1]] = true end
+    end
+    -- built in as npc, stack, parts, then the parts' kind, id, count
+    for itemID, built in pairs(self.BUILTIN_COSTS or {}) do
+        local i = 1
+        while built[i] do
+            local n = built[i + 2]
+            Add(itemID, { unpack(built, i + 3, i + 2 + n * 3) })
+            i = i + 3 + n * 3
+        end
+    end
+    for itemID, book in pairs(self.data.costs) do
+        for _, c in pairs(book) do Add(itemID, c) end
+    end
+    for _, peer in pairs(self:Copies()) do
+        for itemID, book in pairs(peer.costs or {}) do
+            for _, c in pairs(book) do Add(itemID, c) end
+        end
+    end
+    return boughtWith
+end
+
+-- { [currency or token] = true } a recipe's recipe item costs, or { none = true }
+function CS:RecipeBoughtWith(recipeID)
+    local row = self:LearnRow(recipeID)
+    return row and row[4] > 0 and BoughtWith(self)[row[4]] or { none = true }
+end
+
+-- The Bought with menu: No special currency, then each currency and token by name; names load as the menu opens again
+function CS:BoughtWithFilters()
+    local list, seen = {}, {}
+    for _, keys in pairs(BoughtWith(self)) do
+        for key in pairs(keys) do
+            if not seen[key] then
+                seen[key] = true
+                local kind, id = key:match("^(%a+):(%d+)$")
+                id = tonumber(id)
+                local name
+                if kind == "currency" then
+                    local ok, info = pcall(C_CurrencyInfo.GetCurrencyInfo, id)
+                    name = ok and type(info) == "table" and info.name or ("Currency " .. id)
+                else
+                    name = self:ItemName(id) or ("Item " .. id)
+                end
+                list[#list + 1] = { key, name }
+            end
+        end
+    end
+    table.sort(list, function(a, b) return a[2] < b[2] end)
+    table.insert(list, 1, { "none", "No special currency" })
+    return list
+end
+
 -- Known, or your rank reaches what learning it asks: a recipe on the profession you have
 function CS:CanLearnNow(recipeID)
     local rec, me = self.recipes[recipeID], self.CharKey()
@@ -410,6 +473,7 @@ function CS:PassesFilters(recipeID)
     end
     if filters.slots and filters.slots[self:RecipeSlot(recipeID)] then return false end
     if filters.requires and Hides(filters.requires, self:RecipeNeeds(recipeID)) then return false end
+    if filters.bought and Hides(filters.bought, self:RecipeBoughtWith(recipeID)) then return false end
     if filters.quality and filters.quality[rec.o and self:ItemQuality(rec.o) or "none"] then return false end
     return true
 end
