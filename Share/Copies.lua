@@ -186,7 +186,7 @@ end
 local function AddLight(install, copy, copies, lines, pause)
     copies[install] = { stamp = copy.stamp, from = copy.from, objects = copy.objects, objectPins = copy.objectPins,
         fish = copy.fish, prices = copy.prices, trainers = copy.trainers, trainerPrices = copy.trainerPrices,
-        quests = copy.quests, proven = copy.proven, costs = copy.costs }
+        quests = copy.quests, proven = copy.proven, costs = copy.costs, learned = copy.learned }
     if not lines then return end
     local who, n = copy.from or install, 0
     for npc, text in pairs(copy.npcs or {}) do

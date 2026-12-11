@@ -6,6 +6,23 @@ local guidNames, guidCount = {}, 0 -- creature GUID -> name, from target and mou
 local lastCast                     -- last spell target, e.g. "Copper Vein"
 local lootCounted = false          -- LOOT_READY can fire more than once for one loot window
 
+-- Recipes learned with no trainer, recipe item or quest: a book on the ground (Felcloth Bag) or an NPC's gossip. Every
+-- recipe item teaches through one use spell (ItemXItemEffect), so its cast tells those apart; an object names itself
+-- only in its tooltip, without a GUID on Forever (as QuestieTrace found), so the last one hovered names it
+local RECIPE_ITEM_USE = 402265
+local LEARN_GRACE, OBJECT_GRACE = 3, 30
+local trainerOpen, gossipOpen = false, false
+local itemUsedAt, questDoneAt = -LEARN_GRACE, -LEARN_GRACE
+local objectSeen -- { name, at } of the last object tooltip
+
+local function ObjectTooltip(_, data)
+    local line = type(data) == "table" and data.lines and data.lines[1]
+    local name = line and line.leftText
+    if type(name) == "string" and not CS.IsSecret(name) and name ~= "" then
+        objectSeen = { name = name, at = GetTime() }
+    end
+end
+
 local function Bucket(itemID, kind)
     local all = CS.data.sources
     local s = all[itemID]
@@ -185,6 +202,7 @@ function Recorder:UNIT_SPELLCAST_SENT(_, unit, target, _, spellID)
     if not CS.IsSecret(unit) and not CS.IsSecret(spellID) and unit == "player" and spellID == PICK_POCKET then PickSent(target) end
     -- the whole payload can be secret, and comparing a secret value errors
     if CS.IsSecret(unit) or CS.IsSecret(target) or CS.IsSecret(spellID) or unit ~= "player" then return end
+    if spellID == RECIPE_ITEM_USE then itemUsedAt = GetTime() end
     lastCast = target and target ~= "" and { target = target, t = GetTime() } or nil
     if spellID == DISENCHANT and target and target ~= "" then
         local id = BagItemNamed(target)
@@ -356,8 +374,39 @@ local LOOTED_TTL = 600      -- a corpse or node reopened within this (full bags)
 local lastGather            -- { prof, at } of the last gathering cast
 local looted = {}           -- ["d"/"g" .. guid] = GetTime() it was counted
 
+function Recorder:NEW_RECIPE_LEARNED(_, recipeID)
+    if CS.IsSecret(recipeID) or not CS.recipes[recipeID] then return end
+    if CS.BUILTIN_CLASS and CS.BUILTIN_CLASS[recipeID] then return end
+    local now = GetTime()
+    if trainerOpen or now - itemUsedAt < LEARN_GRACE or now - questDoneAt < LEARN_GRACE then return end
+    -- learned with the profession or with another recipe
+    local row = CS:LearnRow(recipeID)
+    if row and row[2]:find("[al]") then return end
+    -- an object with a window of its own is the "npc" unit while it is open
+    local guid = gossipOpen and UnitGUID("npc")
+    if CS.IsSecret(guid) then guid = nil end
+    local npc = NpcOf(guid)
+    local name = (npc or guid and guid:find("^GameObject")) and UnitName("npc")
+        or objectSeen and now - objectSeen.at < OBJECT_GRACE and objectSeen.name
+    if CS.IsSecret(name) or name == "" then name = nil end
+    local e = CS.data.learned[recipeID] or { z = {} }
+    CS.data.learned[recipeID] = e
+    e.g, e.n, e.p = npc or e.g, name or e.n, e.p or PlayerPin()
+    local zone = Zone()
+    if zone then e.z[zone] = (e.z[zone] or 0) + 1 end
+    if npc then Learn(npc, name, UnitLevel("npc"), true, "npc") end
+    CS:News()
+    CS:CountsChanged(true)
+end
+
+function Recorder:TRAINER_CLOSED() trainerOpen = false end
+function Recorder:GOSSIP_SHOW() gossipOpen = true end
+function Recorder:GOSSIP_CLOSED() gossipOpen = false end
+function Recorder:QUEST_TURNED_IN() questDoneAt = GetTime() end
+
 function Recorder:UNIT_SPELLCAST_SUCCEEDED(_, unit, _, spellID)
     if CS.IsSecret(unit, spellID) or unit ~= "player" or not spellID then return end
+    if spellID == RECIPE_ITEM_USE then itemUsedAt = GetTime() end
     local prof = GATHER_IDS[spellID]
     if not prof then
         local name = C_Spell.GetSpellName(spellID)
@@ -646,6 +695,7 @@ end
 
 -- Trainers that teach recipes: where they stand
 function Recorder:TRAINER_SHOW()
+    trainerOpen = true
     local npc = NpcOf(UnitGUID("npc"))
     if npc and CS:IsSourceNpc(npc) then Learn(npc, UnitName("npc"), UnitLevel("npc"), true, "npc") end
     self:TRAINER_UPDATE()
@@ -694,4 +744,10 @@ function Recorder:OnEnable()
     self:RegisterEvent("LOOT_READY")
     self:RegisterEvent("LOOT_SLOT_CLEARED")
     self:RegisterEvent("LOOT_CLOSED")
+    self:RegisterEvent("NEW_RECIPE_LEARNED")
+    self:RegisterEvent("TRAINER_CLOSED")
+    self:RegisterEvent("GOSSIP_SHOW")
+    self:RegisterEvent("GOSSIP_CLOSED")
+    self:RegisterEvent("QUEST_TURNED_IN")
+    TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Object, ObjectTooltip)
 end

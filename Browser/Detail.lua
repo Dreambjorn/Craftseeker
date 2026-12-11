@@ -1546,6 +1546,35 @@ local function AddClassSpell(recipeID, rec, level)
 end
 
 -- The trainers of a recipe, or which kind teaches it where none is recorded; false when trainers don't
+-- Where players learned it with no trainer, recipe item or quest: an object (a book on the ground) or an NPC's gossip
+local function AddLearnedAt(recipeID)
+    local list = {}
+    for _, e in ipairs(CS:LearnedAt(recipeID)) do
+        local zones, best = {}, nil
+        for zone, n in pairs(e.zones) do
+            if not best or n > e.zones[best] then best = zone end
+        end
+        if best then zones[1] = best end
+        if #zones == 0 and e.npc then zones = CS:GetPlaces(e.npc) end
+        e.name = e.name or e.npc and (CS:NpcName(e.npc) or CS:GameNpcName(e.npc))
+        e.zone, e.pin = zones[1], e.pin or e.npc and CS:GetPin(e.npc)
+        list[#list + 1] = e
+    end
+    list = Keep(list, function(e) return Passes({ e.zone }) end)
+    if #list == 0 then return false end
+    table.sort(list, function(a, b) return (a.name or "~") < (b.name or "~") end)
+    AddHeading("Learned in the world", "interact")
+    local rows = {}
+    for _, e in ipairs(list) do
+        local tip = { e.name or "Not named", "Players learned it here, with no trainer, recipe item or quest" }
+        if e.zone then tip[#tip + 1] = "In " .. e.zone end
+        rows[#rows + 1] = { cells = { e.name or (GREY .. "not named|r"), e.zone or (GREY .. "unknown|r") }, tip = tip,
+            pin = e.pin }
+    end
+    AddTable({ "From", "Zone" }, rows, nil, "learned")
+    return true
+end
+
 local function AddTaughtBy(recipeID, rec, info)
     if AddTrainers(recipeID) then return true end
     if not info.how:find("t") then return false end
@@ -1628,12 +1657,14 @@ local function AddLearn(recipeID, rec)
         AddText("Drops from creatures (none recorded yet)")
         shown = true
     end
+    local learned = AddLearnedAt(recipeID)
     if AddObjects(info.teach, qs, "Found in", "objects") then
         shown = true
-    elseif how:find("w") then
+    elseif how:find("w") and not learned then
         AddText("Found in a world object")
         shown = true
     end
+    shown = shown or learned
     if how:find("c") then
         AddText("Crafted by another profession")
         shown = true

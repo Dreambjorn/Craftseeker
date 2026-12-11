@@ -29,6 +29,7 @@ local defaults = {
         npcs = {},                 -- [npcID] = { n = name, lo, hi = level range, z = { [zone] = times }, p = pin }
         quests = {},               -- [questID] = { n = name, g = giver npcID, s = factions (1, 2, 3 both), i = { [itemID] = true } }
         trainers = {},             -- [npcID] = { [recipeID] = copper }: what trainers we spoke to teach
+        learned = {},              -- [recipeID] = { g = npcID, n = name, p = pin, z = { [zone] = times } }: learned with no trainer, recipe item or quest
         trainerPrices = {},        -- [npcID] = { [recipeID] = { [standing] = copper } }: their prices by our standing
         favorites = {},            -- [recipeID] = true: the browser's Favorites section, every character
         prices = {},               -- [itemID] = { [npc] = { copper per stack, stack, vendor name, s = { [standing * 10 + Bartering rank] = copper }, l = true when stock sells out } }: our vendor visits
@@ -313,7 +314,7 @@ function CS:SlashCommand(input)
             if #names > 0 then print(("  %s %s."):format(L(group), table.concat(names, ", "))) end
         end
     elseif cmd == "reset" then
-        wipe(data.recipes); wipe(data.known); wipe(data.sources); wipe(data.verified); wipe(data.counts); wipe(data.peers); wipe(data.lean); wipe(data.prices); wipe(data.objects); wipe(data.objectPins); wipe(data.npcs); wipe(data.gather.k); wipe(data.gather.g); wipe(data.gather.c); wipe(data.gather.e); wipe(data.quests); wipe(data.proven); wipe(data.trainers); wipe(data.trainerPrices); wipe(data.costs)
+        wipe(data.recipes); wipe(data.known); wipe(data.sources); wipe(data.verified); wipe(data.counts); wipe(data.peers); wipe(data.lean); wipe(data.prices); wipe(data.objects); wipe(data.objectPins); wipe(data.npcs); wipe(data.gather.k); wipe(data.gather.g); wipe(data.gather.c); wipe(data.gather.e); wipe(data.quests); wipe(data.proven); wipe(data.trainers); wipe(data.trainerPrices); wipe(data.costs); wipe(data.learned)
         wipe(data.bridges.dt); wipe(data.bridges.fd); wipe(data.bridges.dtSkins); wipe(data.bridges.fdLists); wipe(data.bridges.fdSaved)
         -- a new install id: the copies other players and the baked data hold of the old one stay valid, so a reset
         -- never takes counts back out of anyone's rates

@@ -757,6 +757,35 @@ function CS:IsObtainable(recipeID)
     return false
 end
 
+-- Where players learned a recipe with no trainer, recipe item or quest, one entry per NPC or object name: built in
+-- (npc, name, zone, uiMap, x, y), ours, then other players'. Each: { npc, name, zones = { [zone] = times }, pin }
+function CS:LearnedAt(recipeID)
+    local out, byKey = {}, {}
+    local function Take(npc, name, zones, pin)
+        local key = npc or name or "?"
+        local e = byKey[key]
+        if not e then
+            e = { npc = npc, zones = {} }
+            byKey[key], out[#out + 1] = e, e
+        end
+        e.name, e.pin = e.name or name, e.pin or pin
+        for zone, n in pairs(zones or NONE) do e.zones[zone] = (e.zones[zone] or 0) + n end
+    end
+    local built = self.BUILTIN_LEARNED_AT and self.BUILTIN_LEARNED_AT[recipeID]
+    for i = 1, built and #built or 0, 6 do
+        local zone, map = built[i + 2], built[i + 3]
+        Take(built[i] > 0 and built[i] or nil, built[i + 1] ~= "" and built[i + 1] or nil, zone ~= "" and { [zone] = 1 } or nil,
+            map > 0 and { map, built[i + 4], built[i + 5] } or nil)
+    end
+    local own = self.data.learned[recipeID]
+    if own then Take(own.g, own.n, own.z, own.p) end
+    for _, peer in pairs(self:Copies()) do
+        local e = peer.learned and peer.learned[recipeID]
+        if e then Take(e.g, e.n, e.z, e.p) end
+    end
+    return out
+end
+
 CS.missingNames = {} -- [itemID] = true: shown before the client had its name
 
 -- for the compendium

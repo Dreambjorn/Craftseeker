@@ -323,6 +323,18 @@ local function SerializeSource(src, own, cap, pause)
         for item in pairs(q.i) do fields[#fields + 1] = item end
         Add(fields)
     end
+    -- recipes learned with no trainer, recipe item or quest as "r<recipe>,npc,name,@map:x:y,zone:times,..." (older
+    -- versions skip it)
+    for id, e in pairs(src.learned or {}) do
+        local pin = e.p
+        local fields = { "r" .. id, e.g or 0, Escape(e.n or ""),
+            pin and ("@%d:%d:%d"):format(pin[1], pin[2], pin[3]) or "@" }
+        for zone, n in pairs(e.z or {}) do
+            zones[zone] = true
+            fields[#fields + 1] = Escape(zone) .. ":" .. n
+        end
+        Add(fields)
+    end
     AddProven(hidden)
     -- creatures as "n<npc>,name,lo,hi,@map:x:y,zone:times,..."
     for npc, e in pairs(src.npcs or {}) do
@@ -387,6 +399,7 @@ function Share:Serialize(cap, pause)
     return SerializeSource({ counts = Keep(d.counts), prices = Keep(d.prices), gather = gather,
         objects = Keep(d.objects), objectPins = d.objectPins, fish = fish, quests = Keep(d.quests), proven = d.proven,
         npcs = Keep(d.npcs), trainers = Keep(d.trainers), trainerPrices = Keep(d.trainerPrices), costs = d.costs,
+        learned = Keep(d.learned),
         -- the cut replies go to older versions, which can't read these
         misses = cap and CS:OwnMisses(pause) or nil }, true, cap, pause)
 end
@@ -398,7 +411,7 @@ function Share.Parse(text, pause)
     local counts, prices, objects, objectPins, npcs, gather, quests = {}, {}, {}, {}, {}, { k = {}, g = {}, c = {}, e = {} }, {}
     local proven, nProven, fish, locale, trainers = {}, 0, {}, nil, {}
     local standings, taught, trainerPrices = {}, {}, {}
-    local misses, nMisses, areas, costs, limits = {}, 0, {}, {}, {}
+    local misses, nMisses, areas, costs, limits, learned = {}, 0, {}, {}, {}, {}
     for entry in text:gmatch("[^;]+") do
         local fields = { strsplit(",", entry) }
         locale = locale or fields[1]:match("^l(%a%a%a%a)$")
@@ -465,6 +478,12 @@ function Share.Parse(text, pause)
             end
             -- one whose name another language dropped still names its giver and rewards
             if q.s and next(q.i) then quests[quest] = q end
+        end
+        local recipe = tonumber(fields[1]:match("^r(%d+)$"))
+        if recipe and #fields >= 4 and recipe < 2 ^ 31 then
+            local giver, name = tonumber(fields[2]), Unescape(fields[3])
+            learned[recipe] = { g = giver and giver > 0 and giver < 2 ^ 31 and giver or nil, n = name,
+                p = ParsePin(fields[4]), z = ParseZones(fields, 5, MAX_SEEN) }
         end
         local trainer = tonumber(fields[1]:match("^t(%d+)$"))
         for i = 2, trainer and math.min(#fields, 400) or 0 do
@@ -558,7 +577,8 @@ function Share.Parse(text, pause)
         end
     end
     return counts, prices, objects, objectPins, npcs, gather, quests, proven, fish, locale, trainers, trainerPrices,
-        next(misses) and misses or nil, next(areas) and areas or nil, next(costs) and costs or nil
+        next(misses) and misses or nil, next(areas) and areas or nil, next(costs) and costs or nil,
+        next(learned) and learned or nil
 end
 
 -- Zones sent with their area ids come in our language; other text in another or an unknown one is dropped, unless
@@ -595,6 +615,10 @@ local function KeepNames(peer, keep, areas, pause)
     for item, zones in pairs(peer.fish or {}) do peer.fish[item] = Zones(zones) end
     for _, q in pairs(peer.quests or {}) do
         if q.n and not keep(q.n) then q.n = nil end
+    end
+    for _, e in pairs(peer.learned or {}) do
+        if e.n and not keep(e.n) then e.n = nil end
+        e.z = Zones(e.z)
     end
     -- what is left is in our language, and is passed on as such
     if not same then peer.locale = GetLocale() end
@@ -657,7 +681,7 @@ do
     function ReadPeer(text, peer, pause, install)
         local areas
         peer.counts, peer.prices, peer.objects, peer.objectPins, peer.npcs, peer.gather, peer.quests, peer.proven,
-            peer.fish, peer.locale, peer.trainers, peer.trainerPrices, peer.misses, areas, peer.costs =
+            peer.fish, peer.locale, peer.trainers, peer.trainerPrices, peer.misses, areas, peer.costs, peer.learned =
             (pause and Parse or Share.Parse)(text, pause)
         if install and install ~= CS.data.install then Fill(peer, install, pause) end
         return (pause and PackPeer or Share.PackPeer)(KeepNames(peer, nil, areas, pause), pause)
