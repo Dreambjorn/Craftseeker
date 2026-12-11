@@ -573,15 +573,9 @@ local function MyAbility(itemID)
     return a and select(2, UnitClass("player")) == a[2]:upper() or false
 end
 
-local function CompendiumRows(zone, index)
-    local key = (zone or "") .. "|" .. cmpVersion .. "|" .. (index and "i" or "")
-    -- recipes shown, proofs shared and skill ranks change the rows too; a skill scan replaces the ranks table
-    local vis, shared = CS.visVersion or 0, CS:ProofVersion()
-    local ranks = CS.data.skills[CS.CharKey()]
-    local c = cmpCache
-    if c and c.key == key and c.index == index and c.vis == vis and c.shared == shared and c.ranks == ranks then
-        return c.sections
-    end
+local CMP_BATCH = 16 -- reagents between clock reads
+
+local function BuildRows(zone, index, ranks, pause)
     local cf = CompendiumFilters()
     local hidden, gather = HiddenWays(cf), cf.gather and MyGathering()
     local skills, sections = ranks or {}, {}
@@ -590,9 +584,10 @@ local function CompendiumRows(zone, index)
         source = {}
         for itemID in pairs(CS.usedIn) do source[itemID] = true end
     end
+    local search, n = state.cmpSearch, 0
     for itemID, how in pairs(source or {}) do
         local uses = CS:GetUses(itemID)
-        if uses and state.cmpSearch ~= "" and not (CS:ItemName(itemID, true) or ""):lower():find(state.cmpSearch, 1, true) then
+        if uses and search ~= "" and not (CS:ItemName(itemID, true) or ""):lower():find(search, 1, true) then
             uses = nil
         end
         if uses and cf.mine then
@@ -619,9 +614,74 @@ local function CompendiumRows(zone, index)
             sections[kind] = sections[kind] or {}
             table.insert(sections[kind], { itemID = itemID, lookup = itemID, how = zone and how, n = #uses })
         end
+        n = n + 1
+        if n % CMP_BATCH == 0 then pause() end
     end
-    cmpCache = { key = key, index = index, vis = vis, shared = shared, ranks = ranks, sections = sections }
     return sections
+end
+
+-- The rows are built a share of a frame at a time: all at once took 58 ms of one frame. The rows shown before stay
+-- until the new ones are done, and a change meanwhile starts the build again (Auctionator, Polestar)
+local cmpBuild, cmpTicking = nil, false
+
+-- One share of the build, at most once a frame; true once the rows are kept
+local function RunRows(b)
+    if b.at == GetTime() then return false end
+    local untilMs = CS:FrameShare("compendium rows", true)
+    if not untilMs then return false end
+    b.at, b.untilMs = GetTime(), untilMs
+    local ok, sections = coroutine.resume(b.co)
+    if not ok then
+        cmpBuild = nil
+        geterrorhandler()(sections)
+        return false
+    end
+    if coroutine.status(b.co) ~= "dead" then return false end
+    cmpBuild = nil
+    cmpCache = { sig = b.sig, index = b.index, zone = b.zone, sections = sections }
+    return true
+end
+
+local TickRows
+TickRows = CS.Profile("Compendium rows", function()
+    cmpTicking = false
+    local b = cmpBuild
+    if not b then return end
+    if RunRows(b) then
+        if state.f and state.f:IsShown() and state.compendium then private.Render(true) end
+    elseif cmpBuild then
+        cmpTicking = true
+        C_Timer.After(0, TickRows)
+    end
+end)
+
+-- The sections by kind; while they're built, the ones shown before for this zone, or nil and the share done
+local function CompendiumRows(zone, index)
+    -- recipes shown, proofs shared and skill ranks change the rows too; a skill scan replaces the ranks table
+    local ranks = CS.data.skills[CS.CharKey()]
+    local sig = table.concat({ zone or "", cmpVersion, CS.visVersion or 0, CS:ProofVersion(), tostring(ranks) }, "|")
+    local c = cmpCache
+    if c and c.sig == sig and c.index == index then return c.sections end
+    local b = cmpBuild
+    if not (b and b.sig == sig and b.index == index) then
+        local total = 0
+        for _ in pairs(zone and index.byZone[zone] or CS.usedIn) do total = total + 1 end
+        b = { sig = sig, index = index, zone = zone, done = 0 }
+        b.co = coroutine.create(function()
+            return BuildRows(zone, index, ranks, function()
+                b.done = math.min(b.done + CMP_BATCH / math.max(total, 1), 1)
+                if debugprofilestop() > b.untilMs then coroutine.yield() end
+            end)
+        end)
+        cmpBuild = b
+    end
+    if RunRows(b) then return cmpCache.sections end
+    if not cmpTicking and cmpBuild then
+        cmpTicking = true
+        C_Timer.After(0, TickRows)
+    end
+    if c and c.zone == zone and c.index == index then return c.sections end
+    return nil, b.done
 end
 
 -- The compendium grouped by profession instead of by kind: a reagent under each profession that gets it, gathering
@@ -752,7 +812,11 @@ local function CompendiumView(zone)
         list[3] = { left = GREY .. ("Finding where each reagent comes from... %d%%|r"):format(done * 100) }
         return list
     end
-    local sections = CompendiumRows(zone, index)
+    local sections, built = CompendiumRows(zone, index)
+    if not sections then
+        list[3] = { left = GREY .. ("Listing reagents... %d%%|r"):format((built or 0) * 100) }
+        return list
+    end
     local function Section(key, title, rows)
         list[#list + 1] = { header = true, key = key, text = title .. "  " .. GREY .. #rows .. "|r" }
         if not IsCollapsed(key) then
