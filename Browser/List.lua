@@ -165,6 +165,7 @@ local function OnRowClick(self, button)
         return private.Render(true)
     end
     if self.page and button ~= "RightButton" and not IsShiftKeyDown() then
+        Browser:PickRecipe(nil)
         state.itemPage, state.selectedRecipe = true, nil
         state.scrollBox:ForEachFrame(function(frame)
             if frame.Selected then frame.Selected:SetShown(IsSelected(frame)) end
@@ -173,6 +174,7 @@ local function OnRowClick(self, button)
     elseif self.recipeID and button == "RightButton" and not IsShiftKeyDown() then
         RecipeMenu(self)
     elseif self.recipeID and not IsShiftKeyDown() and button ~= "RightButton" then
+        Browser:PickRecipe(self.recipeID)
         state.selectedRecipe, state.itemPage = self.recipeID, false
         state.scrollBox:ForEachFrame(function(frame)
             if frame.Selected then frame.Selected:SetShown(IsSelected(frame)) end

@@ -1307,6 +1307,14 @@ local function UpdateNav()
     state.navForward:SetEnabled(h.at < #h)
 end
 
+-- a new step drops the pages gone back from
+local function Push(h, entry)
+    for i = #h, h.at + 1, -1 do h[i] = nil end
+    if #h >= HISTORY_MAX then table.remove(h, 1) end
+    h[#h + 1] = entry
+    h.at = #h
+end
+
 local function Remember(query, typed, cmp)
     SaveSpot()
     local h = histories[TabOf(query)]
@@ -1317,10 +1325,19 @@ local function Remember(query, typed, cmp)
         e.query, e.typed = query, typed
         return
     end
-    for i = #h, h.at + 1, -1 do h[i] = nil end
-    if #h >= HISTORY_MAX then table.remove(h, 1) end
-    h[#h + 1] = { query = query, typed = typed, cmp = cmp }
-    h.at = #h
+    Push(h, { query = query, typed = typed, cmp = cmp })
+end
+
+-- A recipe or the item's own page picked on the left: a step of its own, as the compendium's reagents and Questie's
+-- journey links are, so Back returns to the page it was picked from
+function Browser:PickRecipe(recipeID)
+    local h = History()
+    local e = h[h.at]
+    if not e or (recipeID and recipeID == state.selectedRecipe and not state.itemPage)
+        or (not recipeID and state.itemPage) then return end
+    SaveSpot()
+    Push(h, { query = e.query, cmp = e.cmp, recipe = recipeID, page = not recipeID or nil })
+    UpdateNav()
 end
 
 -- A search still waiting on the last keystroke would read whatever the box holds by then
