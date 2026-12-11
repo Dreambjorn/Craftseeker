@@ -338,12 +338,16 @@ function CS:PassesFilters(recipeID)
     if filters.materials and not self:HasMaterials(recipeID) then return false end
     local hidden = filters.sources
     if hidden and next(hidden) then
-        -- a recipe without learn data stays: hiding it would hide it for a gap in the data
-        local how, any = self:LearnSources(recipeID), false
+        -- a recipe without learn data stays, as hiding it would hide it for a gap in the data, unless every source is
+        -- unticked: then nothing is listed, as in the game's own Toy Box
+        local how, any, all = self:LearnSources(recipeID), false, true
         for i = 1, #how do
             if not hidden[how:sub(i, i)] then any = true end
         end
-        if how ~= "" and not any then return false end
+        for _, e in ipairs(self.SOURCE_FILTERS) do
+            if not hidden[e[1]] then all = false end
+        end
+        if all or (how ~= "" and not any) then return false end
     end
     if filters.slots and filters.slots[self:RecipeSlot(recipeID)] then return false end
     return true
