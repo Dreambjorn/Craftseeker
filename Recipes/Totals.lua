@@ -953,6 +953,7 @@ function CS:WarmUp()
     local ticker
     local function Done()
         ticker:Cancel()
+        CS.readyAt.warmUp = CS.readyAt.warmUp or GetTime()
         local list = waitingSums
         waitingSums = {}
         for done in pairs(list) do done() end

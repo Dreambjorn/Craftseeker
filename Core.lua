@@ -3,6 +3,7 @@ local ADDON, ns = ...
 local CS = LibStub("AceAddon-3.0"):NewAddon(ns, ADDON, "AceConsole-3.0")
 _G.Craftseeker = CS
 local loadedAt = debugprofilestop() -- for the profiler: how long the loading screen lasted after this
+CS.readyAt = { loaded = GetTime() } -- for the profiler: when the loading screen ended and the background work was done
 -- For the profiler: whether frames update behind the loading screen, where timers wait for it to go
 CS.loadingUpdates = 0
 local updates = CreateFrame("Frame")
@@ -168,6 +169,12 @@ end
 
 -- What other players share later loads as it arrives (Share\)
 function CS:OnEnable()
+    -- the profiler's On reload: measuring starts before the work behind the loading screen, its window opens after it
+    local profiling = self.data.settings.profileAtLogin
+    if profiling then
+        self.data.settings.profileAtLogin = nil
+        self.Profiler:Start(true)
+    end
     -- a few installs a frame: all 590 in one took 19 ms
     C_Timer.After(5, function()
         self:InFrames("Gathered items", function(pause)
@@ -200,6 +207,9 @@ function CS:OnEnable()
         end
         frame:UnregisterAllEvents()
         self.loadingMs = debugprofilestop() - loadedAt
+        self.readyAt.loading = GetTime()
+        -- entering the world closes every window (Blizzard_Game's HandlePlayerEnteringWorld), so not before
+        if profiling then self.Profiler:Open() end
         if self.unread then C_Timer.After(3, function() self:WarnUnread() end) end
     end)
 end

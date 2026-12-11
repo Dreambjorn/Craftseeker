@@ -34,6 +34,8 @@ local function CurrentFrame()
     if frame.at ~= now then
         frame, before = before, frame
         frame.at, frame.ms, frame.kb, frame.mem, frame.done = now, 0, 0, collectgarbage("count"), false
+        -- measured from login: the loading screen's one long frame has its own report line
+        frame.loading = Profiler.fromLogin and not CS.loadingMs
         wipe(frame.self)
         wipe(frame.roots)
     end
@@ -110,6 +112,7 @@ end
 local function CloseFrame(f, length)
     if f.done then return end
     f.done = true
+    if f.loading then return end
     Profiler.frames = Profiler.frames + 1
     Profiler.frameSum = Profiler.frameSum + f.ms
     if f.ms > Profiler.framePeak then Profiler.framePeak = f.ms end
@@ -144,9 +147,11 @@ local function AddonMemory()
     return GetAddOnMemoryUsage("Craftseeker") / 1024
 end
 
--- Start and Stop clear the garbage, so the two sizes compare; it stalls the game for a moment
-function Profiler:Start()
+-- Start and Stop clear the garbage, so the two sizes compare; it stalls the game for a moment. fromLogin: started
+-- before the work behind the loading screen, which the tables then hold
+function Profiler:Start(fromLogin)
     if self.active then return end
+    self.fromLogin = fromLogin or false
     collectgarbage("collect")
     WrapTable(CS, "CS:")
     for name, module in CS:IterateModules() do WrapTable(module, name .. ":") end
@@ -195,6 +200,20 @@ function Profiler:Summary()
         avg = frames > 0 and self.frameSum / frames or 0, peak = self.framePeak or 0, busy = self.busy or 0 }
 end
 
+-- When the background work was done, from the loading screen's end: what the first seconds of play still carry
+function Profiler:ReadyLine()
+    local ready = CS.readyAt
+    local base = ready.loading or ready.loaded
+    local function When(t)
+        if not t then return "not yet" end
+        if ready.loading and t <= ready.loading then return "behind it" end
+        return ("+%.1f s"):format(t - base)
+    end
+    return ("Ready after the loading screen%s: warm-up %s, compendium index %s, window frames %s"):format(
+        ready.loading and "" or " (its end not seen; from Craftseeker's load)", When(ready.warmUp), When(ready.index),
+        When(ready.window))
+end
+
 -- Plain text lines kept in SavedVariables as profileReport, for reading after a /reload
 function Profiler:ReportLines()
     local s = self:Summary()
@@ -206,7 +225,8 @@ function Profiler:ReportLines()
     end
     local data = CS.data
     local lines = {
-        ("Craftseeker profile %s, %.0f s, %d frames"):format(date("%Y-%m-%d %H:%M"), s.seconds, s.frames),
+        ("Craftseeker profile %s, %.0f s, %d frames%s"):format(date("%Y-%m-%d %H:%M"), s.seconds, s.frames,
+            self.fromLogin and ", measured from the reload or login" or ""),
         ("Version %s, client %s"):format(version, (GetBuildInfo())),
         ("Data: %d recipes, %d other users, %d other loot addon peers, %d Drop Tables creatures, %d creatures seen"):format(
             Count(CS.recipes), Count(data.peers), Count(data.bridges.fdSaved), Count(data.bridges.dt), Count(data.npcs)),
@@ -221,6 +241,7 @@ function Profiler:ReportLines()
         not ended and "still running" or there and "finished there" or "finished after it",
         CS.loadingMs and ("the loading screen lasted %.0f ms after Craftseeker loaded"):format(CS.loadingMs)
             or "the loading screen's end wasn't seen")
+    lines[#lines + 1] = self:ReadyLine()
     lines[#lines + 1] = ("Behind the loading screen: %d frame updates, creature lists %.0f ms"):format(
         CS.loadingUpdates or 0, CS.listsMs or 0)
     -- one fact after another, never padded columns: the copy box and chat both use proportional fonts
@@ -341,17 +362,28 @@ end
 local SLOW_COLUMNS = { { 0, 60, "RIGHT" }, { 70, 70, "RIGHT" }, { 150, 95, "RIGHT" }, { 255, 110, "RIGHT" },
     { 380, CONTENT_W - 380, "LEFT" } }
 
+-- the buttons, in the report too: On reload is pressed there as well
+local function Buttons()
+    local self = Profiler
+    win.Toggle:SetText(self.active and "Stop" or self.startedAt and "Start again" or "Start")
+    win.HideButton:SetShown(self.active)
+    win.LoginButton:SetShown(not self.active)
+    win.LoginButton:SetText(CS.data.settings.profileAtLogin and "Not on reload" or "On reload")
+end
+
 function Profiler:Refresh()
-    if not (win and win:IsShown()) or win.Copy:IsShown() then return end
+    if not (win and win:IsShown()) then return end
+    Buttons()
+    if win.Copy:IsShown() then return end
     for kind, list in pairs(pool) do
         for _, w in ipairs(list) do w:Hide() end
         used[kind] = 0
     end
     cursor = -4
     local s = self:Summary()
-    win.Toggle:SetText(self.active and "Stop" or self.startedAt and "Start again" or "Start")
-    win.HideButton:SetShown(self.active)
-    win.Status:SetText(self.active and ("Measuring for %d s"):format(s.seconds) or (self.startedAt and "Stopped" or "Not started"))
+    local armed = CS.data.settings.profileAtLogin
+    win.Status:SetText(self.active and ("Measuring for %d s"):format(s.seconds)
+        or armed and "Starts at the next /reload or login" or (self.startedAt and "Stopped" or "Not started"))
 
     if not self.startedAt then
         Line(GREY .. "Press Start, play and use Craftseeker as usual for a few minutes, then press Stop and Report."
@@ -512,6 +544,20 @@ local function Build()
     hide:SetScript("OnClick", function() win:Hide() end)
     win.HideButton = hide
     ButtonTip(hide, function() return "Hide the window and keep measuring; Shift-click the minimap button or /cs profiler shows it again" end)
+
+    -- while stopped, in Hide's place: measuring from the next reload or login, the loading screen's work included
+    local login = CreateFrame("Button", nil, win, "UIPanelButtonTemplate")
+    login:SetSize(BUTTON_W, 22)
+    login:SetPoint("RIGHT", report, "LEFT", -6, 0)
+    login:SetScript("OnClick", function()
+        CS.data.settings.profileAtLogin = not CS.data.settings.profileAtLogin or nil
+        Profiler:Refresh()
+    end)
+    win.LoginButton = login
+    ButtonTip(login, function()
+        return CS.data.settings.profileAtLogin and "Don't start at the next /reload"
+            or "Start measuring at the next /reload or login, with this window open"
+    end)
 
     -- the heading stops short of the buttons, so a long status never runs under them
     local title = win:CreateFontString(nil, "OVERLAY", "GameFontHighlightLarge2")
