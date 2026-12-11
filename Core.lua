@@ -215,6 +215,11 @@ function CS:OnEnable()
         if event == "PLAYER_ENTERING_WORLD" then
             frame:UnregisterEvent(event)
             self:WarmNow(debugprofilestop())
+            -- the warm-up's garbage, cleared while nothing shows: left to the game, the first seconds after the loading
+            -- screen held a 300 ms frame that freed 21 MB (AtlasLoot and Narcissus clear after their loads too)
+            local at, before = debugprofilestop(), collectgarbage("count")
+            collectgarbage("collect")
+            self.loadingClean = { ms = debugprofilestop() - at, kb = before - collectgarbage("count") }
             return
         end
         frame:UnregisterAllEvents()

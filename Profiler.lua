@@ -242,6 +242,9 @@ function Profiler:ReportLines()
         CS.loadingMs and ("the loading screen lasted %.0f ms after Craftseeker loaded"):format(CS.loadingMs)
             or "the loading screen's end wasn't seen")
     lines[#lines + 1] = self:ReadyLine()
+    local clean = CS.loadingClean
+    lines[#lines + 1] = clean and ("Garbage cleared behind the loading screen: %.1f MB in %.0f ms"):format(clean.kb / 1024,
+        clean.ms) or "Garbage cleared behind the loading screen: not yet"
     lines[#lines + 1] = ("Behind the loading screen: %d frame updates, creature lists %.0f ms"):format(
         CS.loadingUpdates or 0, CS.listsMs or 0)
     -- one fact after another, never padded columns: the copy box and chat both use proportional fonts
