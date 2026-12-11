@@ -169,6 +169,52 @@ function CS:IsShown(recipeID, who)
     return (who or self:WhoKnows(recipeID)) == "me" or self.data.settings.opposite or self:IsObtainable(recipeID)
 end
 
+-- The kept answers start over on any change and were asked again one by one by the next drawing: a window opened after
+-- one took 28 ms, a search 8 ms more. Asked again here in the frame share once changes settle, as the warm-up asks them
+-- after login and Questie keeps its journey's data (JourneyThread.StartInBackground)
+local REFILL_DELAY = 3
+local refillAt, refillTimer, refillStop
+
+local function Refill(self, pause)
+    while UnitAffectingCombat("player") do coroutine.yield() end
+    self:CountRecipes()
+    local ids = {}
+    for id in pairs(self.recipes) do ids[#ids + 1] = id end
+    -- a look at the clock every 32, as each answer takes microseconds
+    for i, id in ipairs(ids) do
+        self:Shown(id)
+        if i % 32 == 0 then pause() end
+    end
+    for _, pool in ipairs({ { self.usedIn, self.GetUses }, { self.recipeItems, self.GetTaught },
+        { self.madeBy, self.GetMakers } }) do
+        wipe(ids)
+        for itemID in pairs(pool[1]) do ids[#ids + 1] = itemID end
+        for i, itemID in ipairs(ids) do
+            pool[2](self, itemID)
+            if i % 32 == 0 then pause() end
+        end
+    end
+end
+
+function CS:RefillVisibilitySoon()
+    refillAt = GetTime() + REFILL_DELAY
+    if refillTimer then return end
+    local function Check()
+        local wait = refillAt - GetTime()
+        if wait > 0 then
+            refillTimer = C_Timer.NewTimer(wait, Check)
+            return
+        end
+        refillTimer = nil
+        if refillStop then refillStop() end
+        refillStop = self:InFrames("Visibility", function(pause)
+            Refill(self, pause)
+            refillStop = nil
+        end)
+    end
+    refillTimer = C_Timer.NewTimer(REFILL_DELAY, Check)
+end
+
 -- Favourites are ours, for any recipe and every character; tracking is the game's own objective tracker
 function CS:IsFavorite(recipeID)
     return self.data.favorites[recipeID] == true

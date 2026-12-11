@@ -27,6 +27,7 @@ end
 -- the visibility and use lists kept below start over
 function CS:VisibilityChanged()
     self.visVersion = (self.visVersion or 0) + 1
+    self:RefillVisibilitySoon()
 end
 
 function CS:IndexRecipe(recipeID, rec)

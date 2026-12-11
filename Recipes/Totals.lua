@@ -88,6 +88,8 @@ function CS:CountsChanged(own, source, counted)
         for _, s in ipairs(SOURCES) do
             if not source or (s == source and not counted) then self.sourceVersion[s] = self.sourceVersion[s] + 1 end
         end
+        -- other players' proofs can list recipes anew
+        if not source or source == "shared" then self:RefillVisibilitySoon() end
     end
     AceEvent:SendMessage("CRAFTSEEKER_COUNTS")
 end
