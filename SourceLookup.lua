@@ -324,13 +324,11 @@ local function Lookup(self, itemID)
         containers = {},
     }
     for _, id in ipairs(QuestieDB.Item.Get(itemID, "itemDrops") or {}) do out.containers[#out.containers + 1] = { id = id } end
+    -- through ObjectInfo's kept answers: QuestieDB decodes a fresh copy of a node's spawns on every read
+    -- (src/read/baked.lua, tableProducer), and a gem's veins took 10 ms and 4 MB a page
     for _, id in ipairs(QuestieDB.Item.Get(itemID, "objectDrops") or {}) do
-        local name = QuestieDB.Object.Get(id, "name")
-        if name then
-            local spawns = ObjectSpawns(id)
-            out.objects[#out.objects + 1] = { id = id, name = name, zones = Zones(spawns, QuestieDB.Object.Get(id, "zoneID")),
-                pin = SpawnPin(spawns) }
-        end
+        local name, zones, pin = CS:ObjectInfo(id)
+        if name then out.objects[#out.objects + 1] = { id = id, name = name, zones = zones, pin = pin } end
     end
     -- a list of our own: QuestieDB's tables are its own, and read-only
     local quests = { unpack(QuestieDB.Item.Get(itemID, "questRewards") or {}) }
