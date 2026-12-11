@@ -172,17 +172,22 @@ local function Build()
     end
     filterButton:SetupMenu(function(_, root)
         if state.compendium then
-            root:CreateCheckbox("I can use it", function() return CompendiumFilter().mine == true end, function()
-                CompendiumFilter().mine = not CompendiumFilter().mine or nil
-                Browser:CompendiumChanged()
-                private.Render(true)
-            end)
-            local function Gathers() return CompendiumFilter().gather == true end
-            root:CreateCheckbox("I can gather or make it", Gathers, function()
-                CompendiumFilter().gather = not CompendiumFilter().gather or nil
-                Browser:CompendiumChanged()
-                private.Render(true)
-            end)
+            -- one that can't hold yet is greyed, its tooltip saying why, as the game's own menus do
+            local function Toggle(key, text, why)
+                local box = root:CreateCheckbox(text, function() return CompendiumFilter()[key] == true end, function()
+                    CompendiumFilter()[key] = not CompendiumFilter()[key] or nil
+                    Browser:CompendiumChanged()
+                    private.Render(true)
+                end)
+                if why and not CompendiumFilter()[key] then
+                    box:SetEnabled(false)
+                    box:SetTooltip(function(tip) GameTooltip_AddNormalLine(tip, why) end)
+                end
+            end
+            Toggle("mine", "I can use it")
+            Toggle("gather", "I can gather or make it")
+            Toggle("have", "I have some")
+            Toggle("tracked", "For tracked recipes", #CS:TrackedRecipes() == 0 and "Track a recipe first")
             root:CreateDivider()
             local sub = root:CreateButton("Ways to get it")
             for _, w in ipairs(CS.COMPENDIUM_WAYS) do
@@ -225,7 +230,7 @@ local function Build()
     filterButton:SetIsDefaultCallback(function()
         if state.compendium then
             local c = CS.data.settings.cmpFilters
-            return not (c and (c.mine or c.gather or c.how))
+            return not (c and (c.mine or c.gather or c.have or c.tracked or c.how))
         end
         return not CS:AnyFilter()
     end)
@@ -573,7 +578,7 @@ end
 
 local function AnyCompendiumFilter()
     local c = CompendiumFilters()
-    return (c.mine or c.gather or next(HiddenWays(c)) or state.cmpSearch ~= "") and true or false
+    return (c.mine or c.gather or c.have or c.tracked or next(HiddenWays(c)) or state.cmpSearch ~= "") and true or false
 end
 
 local function MyGathering()
@@ -615,6 +620,13 @@ local function BuildRows(zone, index, ranks, pause)
     local cf = CompendiumFilters()
     local hidden, gather = HiddenWays(cf), cf.gather and MyGathering()
     if AllWaysHidden(hidden) then return {} end
+    local mine, wanted = CS.data.items[CS.CharKey()], nil
+    if cf.tracked then
+        wanted = {}
+        for _, id in ipairs(CS:TrackedRecipes()) do
+            for _, r in ipairs(CS.recipes[id] and CS.recipes[id].r or {}) do wanted[r[1]] = true end
+        end
+    end
     local skills, sections = ranks or {}, {}
     local source = zone and index.byZone[zone]
     if not zone then
@@ -626,6 +638,10 @@ local function BuildRows(zone, index, ranks, pause)
     for itemID, how in pairs(source or {}) do
         local uses = CS:GetUses(itemID)
         if uses and search ~= "" and not (CS:ItemName(itemID, true) or ""):lower():find(search, 1, true) then
+            uses = nil
+        end
+        if uses and (cf.have and (mine and (mine.bags[itemID] or 0) + (mine.bank[itemID] or 0) or 0) == 0
+            or wanted and not wanted[itemID]) then
             uses = nil
         end
         if uses and cf.mine then
@@ -1699,7 +1715,15 @@ end
 
 -- Tracked recipes: redraw where the reader is; the compendium shows none
 function Browser:ItemsChanged()
-    if state.f and state.f:IsShown() and not state.compendium then private.Render(true) end
+    if not (state.f and state.f:IsShown()) then return end
+    -- the compendium redraws only for the filters that read bags or tracked recipes
+    local cf = CS.data.settings.cmpFilters
+    if not state.compendium then
+        private.Render(true)
+    elseif cf and (cf.have or cf.tracked) then
+        Browser:CompendiumChanged()
+        private.Render(true, true)
+    end
 end
 
 -- A profession window scan adds, drops or marks recipes; a hidden window redraws when it opens
