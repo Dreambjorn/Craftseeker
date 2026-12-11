@@ -43,6 +43,12 @@ local function FillSlot(slot, itemID, spellID)
     slot:Show()
 end
 
+-- An offset on the nearest whole screen pixel, as Blizzard's PixelUtil.SetPoint and Details place theirs: text between
+-- pixels is drawn soft, and a page that scrolls by whole pixels then moves it evenly
+local function Px(v)
+    return PixelUtil.GetNearestPixelSize(v, content:GetEffectiveScale())
+end
+
 local function Text(parent, font)
     local fs = parent:CreateFontString(nil, "OVERLAY", font)
     fs:SetJustifyH("LEFT")
@@ -67,7 +73,7 @@ end
 
 local function AddText(text, font, gap)
     local fs = NextText(font or "GameFontHighlight")
-    fs:SetPoint("TOPLEFT", 0, cursor)
+    fs:SetPoint("TOPLEFT", 0, Px(cursor))
     fs:SetText(text)
     cursor = cursor - fs:GetStringHeight() - (gap or 7)
     return fs
@@ -91,7 +97,7 @@ local function AddSection(text)
         pool.lines[used.lines] = line
     end
     line:ClearAllPoints()
-    line:SetPoint("TOPLEFT", 0, cursor)
+    line:SetPoint("TOPLEFT", 0, Px(cursor))
     line:Show()
     cursor = cursor - 2 - 6
 end
@@ -182,7 +188,7 @@ local function Cell(fs, font, x, width, justify, text)
     if fs.csFont ~= font then fs:SetFontObject(font) fs.csFont = font end
     if fs.csX ~= x then
         fs:ClearAllPoints()
-        fs:SetPoint("LEFT", x, 0)
+        fs:SetPoint("LEFT", Px(x), 0)
         fs.csX = x
     end
     if fs.csWidth ~= width then fs:SetWidth(width) fs.csWidth = width end
@@ -251,7 +257,7 @@ end
 local function PlaceRow(row, y, columns, tip, font, onClick, arrow, item)
     if row.csY ~= y then
         row:ClearAllPoints()
-        row:SetPoint("TOPLEFT", 0, y)
+        row:SetPoint("TOPLEFT", 0, Px(y))
         row.csY = y
     end
     row.tip, row.onClick, row.item = tip, onClick, item
@@ -1109,7 +1115,7 @@ local function AddAbility(itemID)
     cursor = cursor - 2
     local name = C_Spell.GetSpellName(a[1]) or ("spell " .. a[1])
     local slot = AddSlot(nil, a[1], name .. "\n" .. GREY .. ("A %s ability|r"):format(a[2]))
-    slot:SetPoint("TOPLEFT", 0, cursor)
+    slot:SetPoint("TOPLEFT", 0, Px(cursor))
     slot.Text:SetWidth(DETAIL_W - SLOT - 20)
     cursor = cursor - SLOT - 8
     return true
@@ -1120,7 +1126,7 @@ local function ItemSlotLine(itemID, note, col)
     CS:LoadItem(itemID)
     local name, q = CS:ItemName(itemID) or ("item " .. itemID), QualityColor(itemID)
     local slot = AddSlot(itemID, nil, (q and (q.hex .. name .. "|r") or name) .. "\n" .. GREY .. note .. "|r")
-    slot:SetPoint("TOPLEFT", col * REAGENT_COL, cursor)
+    slot:SetPoint("TOPLEFT", col * REAGENT_COL, Px(cursor))
     slot.Text:SetWidth(REAGENT_COL - SLOT - 20)
 end
 
@@ -1561,7 +1567,7 @@ local function AddLearn(recipeID, rec)
         local tq = QualityColor(info.teach)
         if tq then name = tq.hex .. name .. "|r" end
         local slot = AddSlot(info.teach, nil, name .. (info.bound and (GREY .. "  (binds when picked up)|r") or ""))
-        slot:SetPoint("TOPLEFT", 0, cursor)
+        slot:SetPoint("TOPLEFT", 0, Px(cursor))
         slot.Text:SetWidth(DETAIL_W - SLOT - 20)
         cursor = cursor - SLOT - 8
     end
@@ -1677,6 +1683,12 @@ local function BuildDetail(panel)
     ScrollUtil.InitScrollFrameWithScrollBar(scroll, bar)
     -- hooked: the scroll bar's own handler stays
     scroll:HookScript("OnVerticalScroll", PaintRows)
+    -- the bar's glide stops on whole screen pixels, as Polestar's does: between them the page's text jumped a pixel
+    -- back and forth while it scrolled. Same owner, so this replaces the bar's own callback
+    bar:RegisterCallback(BaseScrollBoxEvents.OnScroll, function(_, percentage)
+        local offset = percentage * scroll:GetVerticalScrollRange()
+        scroll:SetVerticalScroll(PixelUtil.GetNearestPixelSize(offset, scroll:GetEffectiveScale()))
+    end, scroll)
     scroll:HookScript("OnSizeChanged", PaintRows)
     state.detail.scroll = scroll
 
@@ -1821,7 +1833,7 @@ function AddReagents(rec)
         slot.Text:SetWidth(REAGENT_COL - SLOT - 20)
         slot.Text:SetText(label)
         local col = (i - 1) % 2
-        slot:SetPoint("TOPLEFT", col * REAGENT_COL, cursor)
+        slot:SetPoint("TOPLEFT", col * REAGENT_COL, Px(cursor))
         if col == 1 or i == #rec.r then cursor = cursor - REAGENT_STEP end
     end
 end
@@ -1860,8 +1872,8 @@ local function AddWhereToGet(itemID, makersShown)
     state.detail.NearLevel.Text:SetText(LIGHTGRAY_FONT_COLOR:WrapTextInColorCode("Creatures near your level"))
     state.detail.ZoneOnly:SetChecked(settings.zoneOnly)
     state.detail.NearLevel:SetChecked(settings.nearLevel)
-    state.detail.ZoneOnly:SetPoint("TOPLEFT", 0, cursor)
-    state.detail.NearLevel:SetPoint("TOPLEFT", DETAIL_W / 2, cursor)
+    state.detail.ZoneOnly:SetPoint("TOPLEFT", 0, Px(cursor))
+    state.detail.NearLevel:SetPoint("TOPLEFT", DETAIL_W / 2, Px(cursor))
     state.detail.ZoneOnly:Show()
     state.detail.NearLevel:SetShown(creatures)
     cursor = cursor - 28
