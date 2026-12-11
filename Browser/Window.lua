@@ -275,24 +275,41 @@ local function Build()
     local scrollBar = CreateFrame("EventFrame", nil, list, "MinimalScrollBar")
     scrollBar:SetPoint("TOPLEFT", state.scrollBox, "TOPRIGHT", 2, 0)
     scrollBar:SetPoint("BOTTOMLEFT", state.scrollBox, "BOTTOMRIGHT", 2, 0)
-    local view = CreateScrollBoxListLinearView()
-    view:SetElementFactory(function(factory, data)
+    -- a tree, so a fold hides a section's rows in place (Blizzard's add-on list folds the same way); no indent
+    local view = CreateScrollBoxListTreeListView(0)
+    local function Init(fn)
+        return function(frame, node)
+            frame.drawnAt = state.draws
+            fn(frame, node:GetData())
+        end
+    end
+    local header, divider, row = Init(InitHeader), Init(InitDivider), Init(InitRow)
+    view:SetElementFactory(function(factory, node)
+        local data = node:GetData()
         if data.header then
-            factory("ListHeaderVisualTemplate", InitHeader)
+            factory("ListHeaderVisualTemplate", header)
         elseif data.spacer then
             factory("Frame")
         elseif data.divider then
             -- its own frame type, so the pool never hands a divider to a spacer or a recipe row
-            factory("CheckButton", InitDivider)
+            factory("CheckButton", divider)
         else
-            factory("Button", InitRow)
+            factory("Button", row)
         end
     end)
-    view:SetElementExtentCalculator(function(_, data)
+    view:SetElementExtentCalculator(function(_, node)
+        local data = node:GetData()
         if data.header then return HEADER_H end
         return data.spacer and SPACER_H or data.divider and DIVIDER_H or ROW_H
     end)
     ScrollUtil.InitScrollBoxListWithScrollBar(state.scrollBox, scrollBar, view)
+    state.tree = CreateTreeDataProvider()
+    state.scrollBox:SetDataProvider(state.tree)
+    -- Blizzard's own steps of a redraw, named in /cs profiler: which one holds a fold's 13-17 ms decides its fix
+    for method, label in pairs({ RebuildTemplateInfoCache = "List templates", RecalculateExtent = "List heights",
+        ValidateDataRange = "List frames", Layout = "List layout" }) do
+        view[method] = CS.Profile(label, view[method])
+    end
 
     state.listEmpty = list:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     state.listEmpty:SetPoint("TOP", 0, -60)
@@ -1118,8 +1135,8 @@ local function SameRows(a, b)
     return true
 end
 
-local function Refresh(frame, data)
-    data = data or frame:GetElementData()
+local function Refresh(frame)
+    local data = frame:GetData()
     if data.header then
         InitHeader(frame, data)
     elseif data.divider then
@@ -1129,10 +1146,94 @@ local function Refresh(frame, data)
     end
 end
 
--- apart from Render, so /cs profiler shows the ScrollBox's own work: the provider, extents and layout
-function Browser:SetRows(list, keepScroll)
-    state.scrollBox:SetDataProvider(CreateDataProvider(list),
-        keepScroll and ScrollBoxConstants.RetainScrollPosition or ScrollBoxConstants.DiscardScrollPosition)
+-- The list's rows go into the one tree, under their header or divider. Blizzard reuses a frame whose node stays
+-- (ValidateDataRange, forever branch): a new provider swapped every frame, 13 ms and 680 KB a fold
+do
+    -- the frame a row is drawn on, as the element factory picks it: a node keeps its frame for any row of its kind
+    local function Kind(e)
+        return e.header and "h" or e.spacer and "s" or e.divider and "d" or "b"
+    end
+
+    -- { e = row, kids = rows under it }: a spacer closes a section's last category, as it belongs to the section
+    local function Group(list)
+        local top, header, divider = {}, nil, nil
+        for _, e in ipairs(list) do
+            local item = { e = e }
+            if e.header then
+                item.kids, header, divider = {}, item, nil
+                top[#top + 1] = item
+            elseif e.divider then
+                item.kids, divider = {}, item
+                local into = header and header.kids or top
+                into[#into + 1] = item
+            else
+                if e.spacer then divider = nil end
+                local into = divider and divider.kids or header and header.kids or top
+                into[#into + 1] = item
+            end
+        end
+        return top
+    end
+
+    local function Fill(parent, items)
+        for _, item in ipairs(items) do
+            local node = parent:Insert(item.e)
+            if item.kids then Fill(node, item.kids) end
+        end
+    end
+
+    -- A node keeps its place and frame while the row there is of the same kind, the new row as its data: a zone
+    -- switched made every node anew, and Blizzard made each shown frame again, 13 ms and 1.9 MB. From the first row
+    -- of another kind on, the rows are made anew
+    local function Patch(parent, items)
+        local nodes, i = parent:GetNodes(), 1
+        while nodes[i] and items[i] and Kind(nodes[i]:GetData()) == Kind(items[i].e) do
+            local node, item = nodes[i], items[i]
+            node.data = item.e -- what GetData returns (TreeListDataProvider.lua, forever branch)
+            if item.kids then
+                -- listed folded: rows it kept go, as they may be out of date, and opening it lists them again
+                node:SetCollapsed(false, false, true)
+                if item.kids[1] then Patch(node, item.kids) elseif node:GetSize() > 0 then node:Flush() end
+            end
+            i = i + 1
+        end
+        -- the node list edited in place, as Remove would one by one
+        for at = #nodes, i, -1 do nodes[at] = nil end
+        for at = i, #items do
+            local item = items[at]
+            local node = parent:Insert(item.e)
+            if item.kids then Fill(node, item.kids) end
+        end
+    end
+
+    local function Quiet() end
+
+    -- apart from Render, so /cs profiler shows the ScrollBox's own work: the tree, extents and layout
+    function Browser:SetRows(list, keepScroll)
+        local tree = state.tree
+        -- each insert redraws the whole list at once (OnViewDataChanged), so the redraw waits for the last
+        local invalidate = tree.Invalidate
+        tree.Invalidate = Quiet
+        local ok, err = pcall(Patch, tree:GetRootNode(), Group(list))
+        tree.Invalidate = invalidate
+        state.draws = state.draws + 1
+        tree:Invalidate()
+        if not ok then geterrorhandler()(err) end
+        if not keepScroll then state.scrollBox:ScrollToBegin(ScrollBoxConstants.NoScrollInterpolation) end
+        -- a reused frame keeps its old row's drawing; a new one was just drawn, and a recipe row's text costs most
+        state.scrollBox:ForEachFrame(function(frame)
+            if frame.drawnAt ~= state.draws then Refresh(frame) end
+        end)
+    end
+
+    -- A header or divider clicked, folded its new state: rows listed under it fold in place, frames kept. One listed
+    -- folded has none yet, so the list is drawn again with them
+    function private.Fold(frame, folded)
+        local node = frame:GetElementData()
+        if node:GetSize() == 0 then return private.Render(true) end
+        node:SetCollapsed(folded)
+        Refresh(frame)
+    end
 end
 
 function private.Render(keepScroll)
@@ -1389,7 +1490,7 @@ local function Relabel(arrived)
     if state.currentItem and arrived[state.currentItem] and CS.IsGear(state.currentItem) then return private.Render(true) end
     state.scrollBox:ForEachFrame(function(row)
         local id = row.itemID
-        local data = id and arrived[id] and row.GetElementData and row:GetElementData()
+        local data = id and arrived[id] and row.GetData and row:GetData()
         local name = data and CS:ItemName(id, true)
         if name and data.left == "item " .. id then
             data.left = name

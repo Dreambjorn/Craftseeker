@@ -15,6 +15,8 @@ local FACTION_NAME = { "Alliance", "Horde" }
 local state = {
     f = nil, searchBox = nil, title = nil, summary = nil, scrollBox = nil, listEmpty = nil,
     navBack = nil, navForward = nil,
+    tree = nil,       -- the list's rows, the window's one data provider: a new one never reuses the frames shown
+    draws = 0,        -- the list's redraws: a frame drawn in the latest one has its row's drawing
     detail = nil, -- right-hand panel widgets
     currentQuery = nil, currentItem = nil, selectedRecipe = nil,
     itemPage = nil,   -- the right pane shows currentItem's own page (where to get it) instead of a recipe
@@ -217,7 +219,7 @@ local function InitDivider(frame, data)
         frame.Toggle:SetPoint("RIGHT", frame.Line, "RIGHT", -3, 9)
         frame:SetScript("OnClick", function(self)
             collapsed[self.key] = not collapsed[self.key] or nil
-            private.Render(true)
+            private.Fold(self, collapsed[self.key] == true)
         end)
         frame:SetScript("OnEnter", function(self) self.Label:SetTextColor(HIGHLIGHT_FONT_COLOR:GetRGB()) end)
         frame:SetScript("OnLeave", function(self) self.Label:SetTextColor(NORMAL_FONT_COLOR:GetRGB()) end)
@@ -332,7 +334,7 @@ local function InitHeader(button, data)
         button:SetTitleColor(true, HIGHLIGHT_FONT_COLOR)
         button:SetScript("OnClick", function(self)
             collapsed[self.key] = not IsCollapsed(self.key)
-            private.Render(true)
+            private.Fold(self, collapsed[self.key])
         end)
         button:SetScript("OnEnter", function(self) self:CheckHighlightTitle(true) end)
         button:SetScript("OnLeave", function(self) self:CheckHighlightTitle(false) end)
