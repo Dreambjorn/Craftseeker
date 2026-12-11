@@ -1279,6 +1279,8 @@ function private.Render(keepScroll, listOnly)
     local list, message = BuildView(state.currentQuery)
     list = list and Trim(list) or {}
     PanelTemplates_SetTab(state.f, state.compendium and 2 or 1)
+    -- the reset X follows each tab's filters: the game rechecks it only on menu clicks, as the profession window does
+    Browser.filterButton:ValidateResetState()
     state.searchBox.Instructions:SetText(state.compendium and "Reagent" or "Item or recipe")
     if not state.currentItem and not state.picking and not ((keepScroll or state.restoring) and homeKeep) then state.selectedRecipe = nil end
     if keepScroll and SameRows(shownList, list) then
