@@ -239,7 +239,8 @@ local function Build()
     local function NarrowCompendium(text)
         state.cmpSearch = strtrim(text):lower()
         Browser:CompendiumChanged()
-        private.Render(true)
+        -- the page beside the list reads no search, so the list alone, as WhatsTraining's search filters its list
+        private.Render(true, true)
     end
     state.searchBox:SetScript("OnEnterPressed", function(self)
         self:ClearFocus()
