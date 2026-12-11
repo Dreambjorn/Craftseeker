@@ -24,9 +24,10 @@ SKIP.Serialize, SKIP.OwnMisses = true, true
 -- and those that make room for a received copy: wrapped, one showed 19 ms of work in a 9 ms frame
 SKIP.Compacted, SKIP.Precompact = true, true
 
--- This frame's work and the last one's: { at, ms, kb, self = { [label] = ms }, mem = all addons' KB as it began, done }.
+-- This frame's work and the last one's: { at, ms, kb, self = { [label] = ms }, roots = { [outermost label] = ms },
+-- mem = all addons' KB as it began, done }.
 -- GetTime changes once a frame (Warcraft Wiki, API_GetTime), so it tells them apart
-local frame, before = { self = {} }, { self = {} }
+local frame, before = { self = {}, roots = {} }, { self = {}, roots = {} }
 
 local function CurrentFrame()
     local now = GetTime()
@@ -34,6 +35,7 @@ local function CurrentFrame()
         frame, before = before, frame
         frame.at, frame.ms, frame.kb, frame.mem, frame.done = now, 0, 0, collectgarbage("count"), false
         wipe(frame.self)
+        wipe(frame.roots)
     end
     return frame
 end
@@ -51,6 +53,7 @@ local function Finish(label, start, mem, ...)
             Profiler.childKB[depth - 1] = Profiler.childKB[depth - 1] + kb
         else
             frame.ms, frame.kb = frame.ms + ms, frame.kb + kb
+            frame.roots[label] = (frame.roots[label] or 0) + ms
         end
         local s = Profiler.stats[label]
         if not s then
@@ -117,8 +120,14 @@ local function CloseFrame(f, length)
     table.sort(top, function(a, b) return a[2] > b[2] end)
     local parts = {}
     for i = 1, math.min(3, #top) do parts[i] = ("%s %.1f ms"):format(top[i][1], top[i][2]) end
+    -- the outermost call that took longest: what set the work off, where the busiest shows only what it spent on
+    local root, rootMs = nil, 0
+    for label, ms in pairs(f.roots) do
+        if ms > rootMs then root, rootMs = label, ms end
+    end
     KeepHitch({ at = f.at - Profiler.startedAt, frame = length, ms = f.ms, kb = f.kb, grown = frame.mem - f.mem,
-        top = #parts > 0 and table.concat(parts, ", ") or "nothing" })
+        top = #parts > 0 and table.concat(parts, ", ") or "nothing",
+        from = root and ("%s %.1f ms"):format(root, rootMs) or nil, page = Profiler.Page and Profiler.Page() })
 end
 
 -- elapsed is the length of the frame before this one, so it belongs to the work done then
@@ -229,9 +238,10 @@ function Profiler:ReportLines()
     lines[#lines + 1] = ("Frames of %d ms or more, or with %d ms of Craftseeker work (the %d it worked longest in)"):format(
         HITCH_MS, BUSY_MS, HITCH_MAX)
     for _, h in ipairs(self.hitches) do
-        lines[#lines + 1] = ("- at %.1f s: %s, Craftseeker %.1f ms and %.0f KB, all addons %s; busiest: %s"):format(
+        lines[#lines + 1] = ("- at %.1f s: %s, Craftseeker %.1f ms and %.0f KB, all addons %s;%s%s busiest: %s"):format(
             h.at, h.frame and ("frame %.0f ms"):format(h.frame) or "frame length unknown", h.ms, h.kb, h.grown < 0 and ("gc freed " .. math.floor(-h.grown) .. " KB")
-            or ("+" .. math.floor(h.grown) .. " KB"), h.top)
+            or ("+" .. math.floor(h.grown) .. " KB"), h.from and (" started by " .. h.from .. ";") or "",
+            h.page and (" window on " .. h.page .. ";") or "", h.top)
     end
     return lines
 end
@@ -378,7 +388,8 @@ function Profiler:Refresh()
     end
     for _, h in ipairs(self.hitches) do
         Row({ ("%.1f s"):format(h.at), h.frame and ("%.0f ms"):format(h.frame) or "unknown", ("%.1f ms"):format(h.ms),
-            h.grown < 0 and ("%d KB freed"):format(math.floor(-h.grown)) or ("+%d KB"):format(math.floor(h.grown)), h.top }, nil, SLOW_COLUMNS)
+            h.grown < 0 and ("%d KB freed"):format(math.floor(-h.grown)) or ("+%d KB"):format(math.floor(h.grown)),
+            h.from and ("from %s: %s"):format(h.from, h.top) or h.top }, nil, SLOW_COLUMNS)
     end
     content:SetHeight(-cursor + 10)
 end

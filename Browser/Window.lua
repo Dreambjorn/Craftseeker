@@ -1340,6 +1340,11 @@ function Browser:RevealWhenLoaded()
     end)
 end
 
+-- The profiler's slow frames name the page the window was on; a plain field, so the profiler never wraps it
+CS.Profiler.Page = function()
+    if state.f and state.f:IsShown() then return Browser:PageName(0) end
+end
+
 -- fromTyping: the search box already holds the text, so don't overwrite it mid-edit; spot: a saved page's picks
 function Browser:Show(query, fromTyping, spot)
     if not state.f then
