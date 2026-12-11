@@ -1256,34 +1256,131 @@ function CS:Disenchants()
     return disenchants
 end
 
-local recorded, recordedFor
-local function SumRecorded(self, pause)
-    local out, peers = {}, {}
-    local function Add(npc, id, copper, e)
-        local list = out[id] or {}
-        out[id] = list
-        for i = 1, #list, 5 do
-            if list[i] == npc then return end
-        end
-        local f = e.f == 1 and 1 or e.f == 2 and 2 or 0
-        for _, v in ipairs({ npc, self:NpcName(npc) or e.n or self:GameNpcName(npc) or ("NPC " .. npc), f, e.p and e.p[1] or 0,
-            copper }) do
-            list[#list + 1] = v
+local recorded, recordedFor, recordedFrom
+local NONE = {}
+
+-- What the trainer lists were built from. Every arrival of other players' counts rebuilt them, 21 ms each, though books
+-- change only at a trainer's window; copies are replaced whole, as the shared sums' parts rely on (Changed)
+local function TrainerInputs(self)
+    local from = { own = {}, books = {}, texts = {}, count = 0, f = {}, p = {}, t = {} }
+    local lean = self:GetModule("Share").LeanNpcs()
+    local function Npc(npc)
+        local e = self.data.npcs[npc]
+        if e then
+            from.f[npc], from.p[npc] = e.f or false, e.p and e.p[1] or false
+        else
+            from.t[npc] = lean[npc] or false
         end
     end
     for npc, book in pairs(self.data.trainers or {}) do
-        for id, copper in pairs(book) do Add(npc, id, copper, self.data.npcs[npc] or {}) end
+        local copy = {}
+        for id, copper in pairs(book) do copy[id] = copper end
+        from.own[npc] = copy
+        Npc(npc)
+    end
+    for install, peer in pairs(self:Copies()) do
+        if peer.trainers and next(peer.trainers) then
+            from.books[install], from.texts[install], from.count = peer.trainers, peer.npcs or false, from.count + 1
+            for npc in pairs(peer.trainers) do Npc(npc) end
+        end
+    end
+    return from
+end
+
+local function SameBook(a, b)
+    if a == b then return true end
+    if not (a and b) then return false end
+    for id, copper in pairs(a) do
+        if b[id] ~= copper then return false end
+    end
+    for id in pairs(b) do
+        if a[id] == nil then return false end
+    end
+    return true
+end
+
+-- a player's trainer books, [npc] = book
+local function SameBooks(a, b)
+    if a == b then return true end
+    if not (a and b) then return false end
+    for npc, book in pairs(a) do
+        if not SameBook(book, b[npc]) then return false end
+    end
+    for npc in pairs(b) do
+        if a[npc] == nil then return false end
+    end
+    return true
+end
+
+local function SameInputs(self, from)
+    if not from then return false end
+    local own, count = self.data.trainers or {}, 0
+    if not SameBooks(from.own, own) then return false end
+    for install, peer in pairs(self:Copies()) do
+        local book = peer.trainers
+        if book and next(book) then
+            count = count + 1
+            if not SameBooks(from.books[install], book) then return false end
+            local before, now = from.texts[install], peer.npcs or false
+            for npc in pairs(before ~= now and book or NONE) do
+                if (before and before[npc]) ~= (now and now[npc]) then return false end
+            end
+        end
+    end
+    if count ~= from.count then return false end
+    local lean = self:GetModule("Share").LeanNpcs()
+    for _, by in ipairs({ from.f, from.t }) do
+        for npc in pairs(by) do
+            local e = self.data.npcs[npc]
+            if e then
+                if from.f[npc] ~= (e.f or false) or from.p[npc] ~= (e.p and e.p[1] or false) then return false end
+            elseif from.t[npc] ~= (lean[npc] or false) then
+                return false
+            end
+        end
+    end
+    return true
+end
+
+local function SumRecorded(self, pause)
+    local out, peers, from = {}, {}, TrainerInputs(self)
+    -- info(npc) is only asked for a trainer new to a recipe's list: most players' books repeat each other's
+    local function Add(npc, id, copper, info)
+        local list = out[id]
+        if not list then
+            list = {}
+            out[id] = list
+        end
+        for i = 1, #list, 5 do
+            if list[i] == npc then return end
+        end
+        local e, n = info(npc), #list
+        list[n + 1], list[n + 2], list[n + 3], list[n + 4], list[n + 5] = npc,
+            self:NpcName(npc) or e.n or self:GameNpcName(npc) or ("NPC " .. npc), e.f == 1 and 1 or e.f == 2 and 2 or 0,
+            e.p and e.p[1] or 0, copper
+    end
+    local function Own(npc) return self.data.npcs[npc] or NONE end
+    for npc, book in pairs(self.data.trainers or {}) do
+        for id, copper in pairs(book) do Add(npc, id, copper, Own) end
     end
     -- taken first: a paused walk never steps through a table changed meanwhile
     for _, peer in pairs(self:Copies()) do peers[#peers + 1] = peer end
     for _, peer in ipairs(peers) do
+        local read = {}
+        local function Info(npc)
+            local e = self.data.npcs[npc] or read[npc]
+            if not e then
+                e = self.ReadNpc(peer.npcs and peer.npcs[npc] or self:LeanNpc(npc)) or NONE
+                read[npc] = e
+            end
+            return e
+        end
         for npc, book in pairs(peer.trainers or {}) do
-            local e = self.data.npcs[npc] or self.ReadNpc(peer.npcs and peer.npcs[npc] or self:LeanNpc(npc)) or {}
-            for id, copper in pairs(book) do Add(npc, id, copper, e) end
+            for id, copper in pairs(book) do Add(npc, id, copper, Info) end
         end
         if pause and pause() then return nil end
     end
-    return out
+    return out, from
 end
 
 local function RecordedKey(self)
@@ -1294,7 +1391,8 @@ local function Recorded(self)
     local key = RecordedKey(self)
     if recordedFor ~= key then
         recordedFor = key
-        local function Keep(t) recorded = t end
+        if recorded and SameInputs(self, recordedFrom) then return recorded end
+        local function Keep(t, from) recorded, recordedFrom = t, from end
         if recorded then Refresh(self, "trainers", nil, SumRecorded, Keep) else Keep(SumRecorded(self)) end
     end
     return recorded
@@ -1382,9 +1480,9 @@ function CS:WarmTrainers()
     for _ = 1, WARM_TRIES do
         if recorded then return end
         local key = RecordedKey(self)
-        local t = SumRecorded(self, Hold(function() return recorded ~= nil or RecordedKey(self) ~= key end))
+        local t, from = SumRecorded(self, Hold(function() return recorded ~= nil or RecordedKey(self) ~= key end))
         if t and not recorded and RecordedKey(self) == key then
-            recorded, recordedFor = t, key
+            recorded, recordedFor, recordedFrom = t, key, from
             return
         end
     end
