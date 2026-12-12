@@ -399,6 +399,21 @@ local function SkillFirst(ids)
     end)
 end
 
+-- Each list's recipes that pass, kept while the filters and what they read stay (CS:FilterStamp): every bag change
+-- redraws the start page, and filtering all professions again took 4 ms. Callers only read what they get
+local passing = setmetatable({}, { __mode = "k" })
+local function Passing(ids, stamp)
+    local hit = stamp and passing[ids]
+    if hit and hit.stamp == stamp then return hit.kept end
+    CS.filterUnsure = nil
+    local kept = {}
+    for _, id in ipairs(ids) do
+        if CS:PassesFilters(id) then kept[#kept + 1] = id end
+    end
+    passing[ids] = stamp and not CS.filterUnsure and { stamp = stamp, kept = kept } or nil
+    return kept
+end
+
 -- A title over the start page's group of sections from row at on, with a gap above. An open section's closing gap
 -- serves, kept out of the section, so folding it in place doesn't take the title's gap along
 function private.Title(list, at, text)
@@ -458,23 +473,16 @@ do
         return byProf, others
     end
 
-    local function Passing(ids)
-        local kept = {}
-        for _, id in ipairs(ids) do
-            if CS:PassesFilters(id) then kept[#kept + 1] = id end
-        end
-        return kept
-    end
-
     -- yours with Known and To learn, then under a title of their own the professions this character doesn't have, by
     -- name, unless the settings leave them out or a filter only yours can pass is on
     function MyProfessionSections(list)
         local byProf, names = MyRecipes()
         local filtered, f = CS:AnyFilter(), CS.data.settings.filters
+        local stamp = filtered and CS:FilterStamp()
         local mineAt = #list + 1
         for _, p in ipairs(names) do
             local known, learn = byProf[p].known, byProf[p].learn
-            if filtered then known, learn = Passing(known), Passing(learn) end
+            if filtered then known, learn = Passing(known, stamp), Passing(learn, stamp) end
             local key = "mine:" .. p
             if #known + #learn > 0 then
                 list[#list + 1] = { header = true, key = key, text = ("Your %s  %s%d|r"):format(p, GREY, #known + #learn) }
@@ -501,13 +509,14 @@ do
         local none = f.mine or f.skillUp or f.learnable
         for _, p in ipairs(none and {} or others) do
             local t = lists[p]
-            local ids, key = filtered and Passing(t) or t, "other:" .. p
+            local ids, key = filtered and Passing(t, stamp) or t, "other:" .. p
             if #ids > 0 then
                 list[#list + 1] = { header = true, key = key, text = ("%s  %s%d|r"):format(p, GREY, #ids) }
                 if not IsCollapsed(key) then
                     if not t.sorted then
                         SkillFirst(t)
                         t.sorted = true
+                        -- sorted in place: the kept order is stale
                         if filtered then ids = Passing(t) end
                     end
                     for _, id in ipairs(ids) do
@@ -529,13 +538,11 @@ end
 -- A start-page section of reagents, by name; with filters on, each counts only the recipes that pass them
 local function ReagentSection(list, title, ids)
     local rows, filtered = {}, CS:AnyFilter()
+    local stamp = filtered and CS:FilterStamp()
     for _, itemID in ipairs(ids) do
         local uses = CS:GetUses(itemID)
         if uses and filtered then
-            local kept = {}
-            for _, id in ipairs(uses) do
-                if CS:PassesFilters(id) then kept[#kept + 1] = id end
-            end
+            local kept = Passing(uses, stamp)
             uses = #kept > 0 and kept or nil
         end
         if uses then

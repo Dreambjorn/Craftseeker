@@ -306,12 +306,12 @@ function Recorder:MERCHANT_UPDATE()
                 if costs then
                     sells = true
                     costs.stack, costs.name = stack, vendor
-                    changed = changed or not SameCosts(old, costs)
+                    if not SameCosts(old, costs) then changed, CS.costsVersion = true, (CS.costsVersion or 0) + 1 end
                     held = held or {}
                     CS.data.costs[itemID] = held
                     held[npc] = costs
                 elseif old and not info.hasExtendedCost then
-                    changed = true
+                    changed, CS.costsVersion = true, (CS.costsVersion or 0) + 1
                     held[npc] = nil
                     if not next(held) then CS.data.costs[itemID] = nil end
                 end

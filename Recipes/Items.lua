@@ -193,6 +193,7 @@ end
 local REFILL_DELAY = 3
 local refillAt, refillTimer, refillStop
 
+local BoughtWith
 local function Refill(self, pause)
     while UnitAffectingCombat("player") do coroutine.yield() end
     self:CountRecipes()
@@ -211,6 +212,21 @@ local function Refill(self, pause)
             pool[2](self, itemID)
             if i % 32 == 0 then pause() end
         end
+    end
+    -- the Filter menu's answers each recipe keeps, so a first click doesn't work them all out in one frame (5-7 ms a
+    -- filter). Only once the warm-up is done, which asks for this pass again: a source lookup before would add up every
+    -- loot count at once
+    if not self.readyAt.warmUp or self:WarmingUp() then return end
+    BoughtWith(self, pause)
+    wipe(ids)
+    for id in pairs(self.recipes) do
+        if self:Shown(id) then ids[#ids + 1] = id end
+    end
+    for i, id in ipairs(ids) do
+        self:LearnSources(id)
+        self:RecipeSlot(id)
+        self:RecipeNeeds(id)
+        if i % 16 == 0 then pause() end
     end
 end
 
@@ -231,6 +247,12 @@ function CS:RefillVisibilitySoon()
         end)
     end
     refillTimer = C_Timer.NewTimer(REFILL_DELAY, Check)
+end
+
+-- The warm-up is done: the Filter menu's answers waited for it. A pass waiting or under way asks them at its end, and
+-- starting it over would leave the window to answer every recipe at once if opened meanwhile (45 ms)
+function CS:FilterAnswersSoon()
+    if not (refillTimer or refillStop) then self:RefillVisibilitySoon() end
 end
 
 -- Favourites are ours, for any recipe and every character; tracking is the game's own objective tracker
@@ -369,35 +391,74 @@ function CS:RequireFilters()
     return requireFilters
 end
 
--- Bought with: [recipe item] = { ["currency:id" or "item:id"] = true } of what vendors ask besides money, built in,
--- ours and others'; rebuilt when recorded costs change
-local boughtWith, boughtWithFor = nil, nil
-local function BoughtWith(self)
-    local stamp = (self.ownVersion or 0) .. ":" .. (self.sourceVersion and self.sourceVersion.shared or 0)
-    if boughtWith and boughtWithFor == stamp then return boughtWith end
-    boughtWith, boughtWithFor = {}, stamp
-    local function Add(itemID, c)
-        local keys = boughtWith[itemID] or {}
-        boughtWith[itemID] = keys
-        for i = 1, #c, 3 do keys[(c[i] == "c" and "currency:" or "item:") .. c[i + 1]] = true end
+-- Bought with: [recipe item] = { ["currency:id" or "item:id"] = sources asking it } of what vendors ask besides money,
+-- built in, ours and each copy's. Each source's part is kept apart and only a changed one is read again (a copy by its
+-- costs table, ours by costsVersion): walking all 645 copies' 10,679 costs took 5-12 ms of a click. A source is
+-- swapped whole, so a redraw while it pauses reads each copy's old part or its new one
+local boughtWith, boughtWithFor, boughtParts = {}, nil, {}
+local function BoughtWithStamp(self)
+    return (self.costsVersion or 0) .. ":" .. (self.sourceVersion and self.sourceVersion.shared or 0)
+end
+local function CostKeys(keys, itemID, c)
+    local t = keys[itemID] or {}
+    keys[itemID] = t
+    for i = 1, #c, 3 do t[(c[i] == "c" and "currency:" or "item:") .. c[i + 1]] = true end
+end
+local function BookKeys(book)
+    local keys = {}
+    for itemID, vendors in pairs(book or {}) do
+        for _, c in pairs(vendors) do CostKeys(keys, itemID, c) end
     end
-    -- built in as npc, stack, parts, then the parts' kind, id, count
-    for itemID, built in pairs(self.BUILTIN_COSTS or {}) do
-        local i = 1
-        while built[i] do
-            local n = built[i + 2]
-            Add(itemID, { unpack(built, i + 3, i + 2 + n * 3) })
-            i = i + 3 + n * 3
+    return keys
+end
+local function SetPart(source, read, keys)
+    local old = boughtParts[source]
+    for itemID, t in pairs(old and old.keys or {}) do
+        local all = boughtWith[itemID]
+        for key in pairs(t) do all[key] = all[key] > 1 and all[key] - 1 or nil end
+        if not next(all) then boughtWith[itemID] = nil end
+    end
+    boughtParts[source] = keys and { read = read, keys = keys } or nil
+    for itemID, t in pairs(keys or {}) do
+        local all = boughtWith[itemID] or {}
+        boughtWith[itemID] = all
+        for key in pairs(t) do all[key] = (all[key] or 0) + 1 end
+    end
+end
+function BoughtWith(self, pause)
+    local stamp = BoughtWithStamp(self)
+    if boughtWithFor == stamp then return boughtWith end
+    if not boughtParts.builtin then
+        -- built in as npc, stack, parts, then the parts' kind, id, count
+        local keys = {}
+        for itemID, built in pairs(self.BUILTIN_COSTS or {}) do
+            local i = 1
+            while built[i] do
+                local n = built[i + 2]
+                CostKeys(keys, itemID, { unpack(built, i + 3, i + 2 + n * 3) })
+                i = i + 3 + n * 3
+            end
+        end
+        SetPart("builtin", true, keys)
+    end
+    local own = boughtParts.own
+    if not own or own.read ~= (self.costsVersion or 0) then SetPart("own", self.costsVersion or 0, BookKeys(self.data.costs)) end
+    local copies, n = self:Copies(), 0
+    for install, peer in pairs(copies) do
+        local part = boughtParts["copy:" .. install]
+        if not part or part.read ~= peer.costs then
+            SetPart("copy:" .. install, peer.costs, peer.costs and BookKeys(peer.costs) or {})
+            n = n + 1
+            if pause and n % 8 == 0 then pause() end
         end
     end
-    for itemID, book in pairs(self.data.costs) do
-        for _, c in pairs(book) do Add(itemID, c) end
+    -- copies changed while it paused: the next asker reads them, and the ones gone, again
+    if BoughtWithStamp(self) ~= stamp then return boughtWith end
+    for source in pairs(boughtParts) do
+        local install = source:match("^copy:(.+)$")
+        if install and not copies[install] then SetPart(source) end
     end
-    for _, peer in pairs(self:Copies()) do
-        for itemID, book in pairs(peer.costs or {}) do
-            for _, c in pairs(book) do Add(itemID, c) end
-        end
-    end
+    boughtWithFor = stamp
     return boughtWith
 end
 
@@ -515,7 +576,11 @@ function CS:PassesFilters(recipeID)
     if filters.slots and filters.slots[self:RecipeSlot(recipeID)] then return false end
     if filters.requires and Hides(filters.requires, self:RecipeNeeds(recipeID)) then return false end
     if filters.bought and Hides(filters.bought, self:RecipeBoughtWith(recipeID)) then return false end
-    if filters.quality and filters.quality[rec.o and self:ItemQuality(rec.o) or "none"] then return false end
+    if filters.quality then
+        local quality = rec.o and self:ItemQuality(rec.o)
+        if rec.o and not quality then self.filterUnsure = true end
+        if filters.quality[quality or "none"] then return false end
+    end
     return true
 end
 
@@ -529,6 +594,32 @@ function CS:HasMaterials(recipeID)
         if not r[3] and (mine and (mine.bags[r[1]] or 0) + (mine.bank[r[1]] or 0) or 0) < r[2] then return false end
     end
     return true
+end
+
+-- What the Filter menu's answers read besides the recipe, for lists kept filtered: nil while Have materials is on, as
+-- every bag change moves it. An item quality the client hadn't loaded sets filterUnsure, so that list isn't kept
+local stampParts = {}
+function CS:FilterStamp()
+    local filters = self.data.settings.filters
+    if filters.materials then return nil end
+    local parts = stampParts
+    wipe(parts)
+    for name, on in pairs(filters) do
+        if on == true then
+            parts[#parts + 1] = name
+        elseif type(on) == "table" then
+            for key, v in pairs(on) do
+                if v then parts[#parts + 1] = name .. "." .. tostring(key) end
+            end
+        end
+    end
+    table.sort(parts)
+    -- the shared counts move with each arrival: only Bought with reads them
+    local me = self.CharKey()
+    parts[#parts + 1] = table.concat({ self.visVersion or 0, tostring(self.data.skills[me]), UnitLevel("player") or 0,
+        filters.bought and BoughtWithStamp(self) or "", filters.sources and tostring(self:HasQuestieDB()) or "",
+        self.indexVersion or 0 }, ":")
+    return table.concat(parts, "|")
 end
 
 function CS:AnyFilter()
