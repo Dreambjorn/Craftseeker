@@ -1993,6 +1993,14 @@ function Browser:OnEnable()
     self:RegisterEvent("TOOLTIP_DATA_UPDATE")
     -- a reload leaves the window open without hiding it, so its page is saved here too
     self:RegisterEvent("PLAYER_LOGOUT", "SaveLastPage")
+    local function AltAlone() return IsAltKeyDown() and not IsShiftKeyDown() and not IsControlKeyDown() end
+    -- crafted gear opens on what it disenchants into. Cleared even if the page errors, or it would keep opening there
+    local function ShowAltClicked(link, onRecipe)
+        self.altClicked = not onRecipe
+        local ok, err = pcall(self.Show, self, link)
+        self.altClicked = false
+        if not ok then geterrorhandler()(err) end
+    end
     -- Alt+Click any item (bags, bank, loot...) to look it up; Shift+Click drops it into a focused search box
     -- the profession window's reagent slots answer Shift alone (Blizzard_ProfessionsRecipeSchematicForm, forever
     -- branch): Alt+Click looks a reagent up here too. Its output icon goes through HandleModifiedItemClick below.
@@ -2005,7 +2013,7 @@ function Browser:OnEnable()
                 if button and not hookedSlots[button] then
                     hookedSlots[button] = true
                     button:HookScript("PostClick", function()
-                        if not (IsAltKeyDown() and not IsShiftKeyDown() and not IsControlKeyDown()) then return end
+                        if not AltAlone() then return end
                         local schematic = slot.GetReagentSlotSchematic and slot:GetReagentSlotSchematic()
                         local reagent = schematic and schematic.reagents and schematic.reagents[1]
                         if reagent and reagent.itemID then
@@ -2023,21 +2031,39 @@ function Browser:OnEnable()
         hookedSlots[form] = true
         hooksecurefunc(form, "Init", HookSlots)
     end
-    if C_AddOns.IsAddOnLoaded("Blizzard_Professions") then HookProfessionWindow() end
+    -- the big icon of an item opened in the auction house answers Ctrl and Shift alone (AuctionHouseItemDisplayMixin,
+    -- forever branch), so Alt is free there; the rows act on any click and are left alone
+    local function HookAuctionHouse()
+        local ah = AuctionHouseFrame
+        if not ah or hookedSlots[ah] then return end
+        hookedSlots[ah] = true
+        local commodity = ah.CommoditiesBuyFrame and ah.CommoditiesBuyFrame.BuyDisplay
+        for _, page in pairs({ item = ah.ItemBuyFrame, commodity = commodity, own = ah.AuctionsFrame }) do
+            local display = page.ItemDisplay
+            if display and display.ItemButton then
+                display.ItemButton:HookScript("OnClick", function(_, button)
+                    local link = button == "LeftButton" and AltAlone() and display:GetItemLink()
+                    if not link then return end
+                    GameTooltip:Hide()
+                    ShowAltClicked(link)
+                end)
+            end
+        end
+    end
+    local hookOnLoad = { Blizzard_Professions = HookProfessionWindow, Blizzard_AuctionHouseUI = HookAuctionHouse }
+    for name, hook in pairs(hookOnLoad) do
+        if C_AddOns.IsAddOnLoaded(name) then hook() end
+    end
     self:RegisterEvent("ADDON_LOADED", function(_, name)
-        if name == "Blizzard_Professions" then HookProfessionWindow() end
+        if hookOnLoad[name] then hookOnLoad[name]() end
     end)
     hooksecurefunc("HandleModifiedItemClick", function(link)
         if not link or CS.IsSecret(link) or not link:find("item:") then return end
-        if IsAltKeyDown() and not IsShiftKeyDown() and not IsControlKeyDown() then
-            -- the profession window's output icon opens on the recipe; elsewhere crafted gear opens on what it
-            -- disenchants into. Cleared even if the page errors, or it would keep opening there
+        if AltAlone() then
+            -- the profession window's output icon opens on the recipe
             local form = ProfessionsFrame and ProfessionsFrame.CraftingPage and ProfessionsFrame.CraftingPage.SchematicForm
             local output = form and form.OutputIcon
-            self.altClicked = not (output and output:IsVisible() and output:IsMouseOver())
-            local ok, err = pcall(self.Show, self, link)
-            self.altClicked = false
-            if not ok then geterrorhandler()(err) end
+            ShowAltClicked(link, output and output:IsVisible() and output:IsMouseOver())
         elseif IsShiftKeyDown() and state.searchBox and state.searchBox:HasFocus() then
             state.searchBox:ClearFocus()
             self:Show(link)
