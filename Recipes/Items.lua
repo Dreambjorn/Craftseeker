@@ -449,11 +449,13 @@ function BoughtWith(self, pause)
         if not part or part.read ~= peer.costs then
             SetPart("copy:" .. install, peer.costs, peer.costs and BookKeys(peer.costs) or {})
             n = n + 1
-            if pause and n % 8 == 0 then pause() end
+            if pause and n % 8 == 0 then
+                pause()
+                -- costs changed meanwhile, and a click may have read them: start over, or older ones would go back in
+                if BoughtWithStamp(self) ~= stamp then return BoughtWith(self, pause) end
+            end
         end
     end
-    -- copies changed while it paused: the next asker reads them, and the ones gone, again
-    if BoughtWithStamp(self) ~= stamp then return boughtWith end
     for source in pairs(boughtParts) do
         local install = source:match("^copy:(.+)$")
         if install and not copies[install] then SetPart(source) end
