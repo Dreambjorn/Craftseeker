@@ -569,7 +569,7 @@ local function AddTable(header, rows, justify, key, group, total, columns)
         if r.click == nil then
             if r.pin then
                 r.tip[#r.tip + 1] = GOLD .. "Click to set a map pin|r"
-                r.click = function() SetPin(r.pin, r.tip[1]) end
+                r.click = function() SetPin(r.at and CS:NearestPin(r.at) or r.pin, r.tip[1]) end
             elseif r.lookup then
                 r.click = function() Browser:Show("item:" .. r.lookup) end
             else
@@ -741,7 +741,7 @@ local function AddObjects(itemID, qs, heading, key, rates)
         end
         local m = byName[e.kind .. e.name]
         if not m then
-            m = { kind = e.kind, name = e.name, zones = {}, hasZone = {}, k = 0, drops = 0, own = 0 }
+            m = { kind = e.kind, name = e.name, zones = {}, hasZone = {}, objects = {}, k = 0, drops = 0, own = 0 }
             byName[e.kind .. e.name] = m
             merged[#merged + 1] = m
         end
@@ -749,6 +749,7 @@ local function AddObjects(itemID, qs, heading, key, rates)
             if not m.hasZone[z] then m.zones[#m.zones + 1], m.hasZone[z] = z, true end
         end
         m.pin = CS.PinIn(m.zones, m.pin, e.pin)
+        if e.kind == "g" then m.objects[#m.objects + 1] = e.id end
         if e.chance then
             m.k, m.drops, m.own = m.k + e.k, m.drops + e.chance / 100 * e.k, m.own + (e.own or 0)
         end
@@ -786,7 +787,7 @@ local function AddObjects(itemID, qs, heading, key, rates)
         end
         rows[#rows + 1] = { cells = { e.name, "", zones and ZoneCell(zones) or "",
             e.chance and ("%s%.2f%%|r"):format(GOLD, e.chance) or (GREY .. "no data|r"),
-            e.chance and ("%s(%d)|r"):format(GREY, e.k) or "" }, tip = tip, pin = e.pin }
+            e.chance and ("%s(%d)|r"):format(GREY, e.k) or "" }, tip = tip, pin = e.pin, at = e }
     end
     AddTable({ "Source", "", "Zone", "Chance", "" }, rows, SOURCE_COLUMNS, key, "sources", #list, columns)
     return true
@@ -905,7 +906,8 @@ local function AddGathering(itemID, rates, qs)
         -- the profession sits in the level column, so names keep their room
         rows[#rows + 1] = { cells = { label, how, ZoneCell(zones),
             g.chance and ("%s%.2f%%|r"):format(GOLD, g.chance) or (GREY .. "no data|r"),
-            g.chance and ("%s(%d)|r"):format(GREY, g.k) or "" }, tip = tip, pin = pin }
+            g.chance and ("%s(%d)|r"):format(GREY, g.k) or "" }, tip = tip, pin = pin,
+            at = { zones = zones, npc = g.kind == "k" and g.id or nil, objects = g.kind == "g" and { g.id } or nil } }
     end
     AddHeading(("Gathered from %d source%s"):format(#list, #list == 1 and "" or "s"), "mine")
     AddTable({ "Source", "How", "Zone", "Chance", "" }, rows, SOURCE_COLUMNS, "gathering", "sources", #list, columns)
@@ -1256,7 +1258,7 @@ local function DropRow(e)
         or "No measured drop rate yet"
     if e.own and e.own > 0 then tip[#tip + 1] = ("%d of those corpses are your own"):format(e.own) end
     e.row = { cells = { name, e.level and tostring(e.level) or "", ZoneCell(e.zones), chance, corpses }, tip = tip,
-        pin = e.pin }
+        pin = e.pin, at = e }
     return e.row
 end
 

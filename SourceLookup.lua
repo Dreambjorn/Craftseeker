@@ -387,6 +387,55 @@ local function MySide()
     return UnitFactionGroup("player") == "Horde" and 2 or 1
 end
 
+local MAP_ASPECT = 1.5 -- a map is half again as wide as it is tall, while x and y both run the same length
+
+-- The known spot nearest the player of the creature at.npc, or of any object in at.objects, while the player is in one
+-- of at.zones: { uiMap, x, y }, or nil. It reads every player's copy, so only a click asks
+function CS:NearestPin(at)
+    local here = self.PlayerPin()
+    local zone = here and MapName(here[1])
+    local listed = false
+    for _, name in ipairs(zone and at.zones or {}) do listed = listed or self.ZoneKey(name) == self.ZoneKey(zone) end
+    if not listed then return nil end
+    local map, areas, best, bestX, bestY = here[1], self.BUILTIN_AREAMAPS or {}, nil, nil, nil
+    local function Try(x, y)
+        local dx, dy = (x - here[2]) * MAP_ASPECT, y - here[3]
+        local distance = dx * dx + dy * dy
+        if not best or distance < best then best, bestX, bestY = distance, x, y end
+    end
+    local function TryPin(p)
+        if p and p[1] == map then Try(p[2], p[3]) end
+    end
+    local function TrySpawns(spawns)
+        for areaID, points in pairs(type(spawns) == "table" and spawns or {}) do
+            for _, p in ipairs(areas[areaID] == map and type(points) == "table" and points or {}) do
+                if p[1] and p[2] and p[1] > 0 then Try(p[1] * 10, p[2] * 10) end
+            end
+        end
+    end
+    local npc, questie = at.npc, self:HasQuestieDB()
+    if npc then
+        local own = self.data.npcs[npc]
+        TryPin(own and own.p)
+        TryPin(self.BUILTIN_PINS and self.BUILTIN_PINS[npc])
+        local function TryText(text)
+            local e = text and self.ReadNpc(text, true)
+            TryPin(e and e.p)
+        end
+        for _, peer in pairs(self.data.peers) do TryText(peer.npcs and peer.npcs[npc]) end
+        for text in (self:GetModule("Share").LeanNpcs()[npc] or ""):gmatch("[^\n]*\t([^\n]*)") do TryText(text) end
+        if questie then TrySpawns(QuestieDB.Npc.Get(npc, "spawns")) end
+    end
+    for _, id in ipairs(at.objects or {}) do
+        TryPin(self.data.objectPins[id])
+        for _, peer in pairs(self:Copies()) do TryPin(peer.objectPins and peer.objectPins[id]) end
+        local o = self.BUILTIN_OBJECTS and self.BUILTIN_OBJECTS[id]
+        if o and o[3] > 0 and o[2] == map then Try(o[3], o[4]) end
+        if questie then TrySpawns(ObjectSpawns(id)) end
+    end
+    return best and { map, bestX / 1000, bestY / 1000 } or nil
+end
+
 local function BuiltinNpc(id)
     local name = CS:NpcName(id)
     if not name then return nil end

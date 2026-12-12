@@ -77,6 +77,7 @@ local function PlayerPin()
     if not x or CS.IsSecret(x, y) or x <= 0 or y <= 0 then return nil end
     return { map, math.floor(x * 1000 + 0.5), math.floor(y * 1000 + 0.5) }
 end
+CS.PlayerPin = PlayerPin
 
 -- What we learn about a creature the game data may leave blank: name, level range, zones and, when we stood next
 -- to it (loot, a vendor or trainer window), a map pin. New facts count as news for other Craftseeker users.
