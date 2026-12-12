@@ -113,7 +113,7 @@ end
 
 function CS:KnownChanged()
     self.knownBy = nil
-    self:VisibilityChanged()
+    self:VisibilityChanged("known recipes")
 end
 
 -- Who knows a recipe? returns "me", "alt" (with name), or nil. One pass over every character, kept until a window
@@ -223,7 +223,7 @@ end
 
 function CS:SetFavorite(recipeID, on)
     self.data.favorites[recipeID] = on or nil
-    self:VisibilityChanged()
+    self:VisibilityChanged("a favorite")
 end
 
 -- Class spells and reagent-free recipes have nothing to track

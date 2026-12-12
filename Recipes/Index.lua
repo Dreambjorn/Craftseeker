@@ -24,14 +24,15 @@ local function AddIndex(index, key, recipeID)
 end
 
 -- What is listed changes only with known recipes, proofs, favourites, new recipes or the settings: each bumps this, and
--- the visibility and use lists kept below start over
-function CS:VisibilityChanged()
+-- the visibility and use lists kept below start over. why names it in /cs profiler
+function CS:VisibilityChanged(why)
+    self.Profiler:Note("Visibility answers cleared", why or "settings")
     self.visVersion = (self.visVersion or 0) + 1
     self:RefillVisibilitySoon()
 end
 
 function CS:IndexRecipe(recipeID, rec)
-    self:VisibilityChanged()
+    self:VisibilityChanged("a new recipe")
     -- which items are counted changes only here and in RebuildIndex
     self.indexVersion = (self.indexVersion or 0) + 1
     -- a built-in record indexes from its flat list, so its reagent tables are only made when something reads them
@@ -127,7 +128,7 @@ end
 function CS:Prove(recipeID)
     if self.data.proven[recipeID] then return end
     self.data.proven[recipeID] = true
-    self:VisibilityChanged()
+    self:VisibilityChanged("a recipe proved")
     if self:NeedsProof(recipeID) then
         self:News()
         self:CountsChanged(true)

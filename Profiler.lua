@@ -2,7 +2,7 @@
 local _, CS = ...
 
 local Profiler = { active = false, stats = {}, depth = 0, childMs = {}, childKB = {}, originals = {}, hitches = {},
-    labels = {}, tallies = {} }
+    labels = {}, tallies = {}, notes = {} }
 CS.Profiler = Profiler
 
 local HITCH_MS = 25  -- a frame this long is logged with what Craftseeker did in it
@@ -102,6 +102,20 @@ function Profiler:Tally(name, own)
     t[root] = (t[root] or 0) + 1
 end
 
+-- Logs when something happened and why, under the outermost measured call, for a cost that follows it: the first
+-- NOTE_MAX, as the ones near login matter
+local NOTE_MAX = 10
+function Profiler:Note(name, why)
+    if not self.active then return end
+    local t = self.notes[name] or { n = 0 }
+    self.notes[name] = t
+    t.n = t.n + 1
+    if #t < NOTE_MAX then
+        t[#t + 1] = ("%.1f s %s%s"):format(GetTime() - self.startedAt, why,
+            self.depth > 0 and (" (" .. self.labels[1] .. ")") or "")
+    end
+end
+
 local function WrapTable(t, prefix)
     for key, fn in pairs(t) do
         if type(key) == "string" and type(fn) == "function" and not SKIP[key] then
@@ -176,6 +190,7 @@ function Profiler:Start(fromLogin)
     wipe(self.stats)
     wipe(self.hitches)
     wipe(self.tallies)
+    wipe(self.notes)
     self.frames, self.frameSum, self.framePeak, self.depth, self.busy = 0, 0, 0, 0, 0
     self.startedAt, self.stoppedAt = GetTime(), nil
     self.memAtStart, self.memAtStop = AddonMemory(), nil
@@ -276,6 +291,9 @@ function Profiler:ReportLines()
         local parts = {}
         for i = 1, math.min(5, #by) do parts[i] = ("%s %d"):format(by[i][1], by[i][2]) end
         lines[#lines + 1] = ("%s %d times, set going by: %s"):format(name, n, table.concat(parts, ", "))
+    end
+    for name, t in pairs(self.notes) do
+        lines[#lines + 1] = ("%s %d times: %s%s"):format(name, t.n, table.concat(t, ", "), t.n > #t and ", ..." or "")
     end
     -- one fact after another, never padded columns: the copy box and chat both use proportional fonts
     local function Rows(title, key)
