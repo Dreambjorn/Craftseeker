@@ -2077,6 +2077,51 @@ local function DrawItemPage(itemID)
     content:SetHeight(-cursor + 12)
 end
 
+-- One line of a "How to use" list, bulleted in gold as the Adventure Guide's overviews are bulleted
+local function AddTip(text)
+    AddText(NORMAL_FONT_COLOR:WrapTextInColorCode("•") .. "  " .. text)
+end
+
+-- Beside the start page: what it lists, what a click does, then what the list's colours and icons mean
+local function DrawStartHelp()
+    AddSection("Recipe workbench")
+    AddText("Every profession's recipes, how to learn them, and what your reagents can make.")
+    AddSection("How to use")
+    AddTip("Alt+Click an item in your bags, or type in the search box.")
+    AddTip("Alt+Click gear to see what it disenchants into.")
+    AddTip("Click an item to see what it's used in.")
+    AddTip("Right-click an item to see how it's made.")
+    AddTip("Right-click a recipe to favorite or track it.")
+    AddTip("Shift+Click an item to link it in chat.")
+    AddTip("Click a column title to sort a table.")
+    AddTip("Click a vendor, trainer, creature or node to pin it on your map.")
+    AddSection("Legend")
+    AddText("|A:Professions-Icon-Skill-High:15:13|a  Guaranteed skill-up")
+    AddText("|A:Professions-Icon-Skill-Medium:15:13|a  Likely skill-up")
+    AddText("|A:Professions-Icon-Skill-Low:15:13|a  Small chance of a skill-up")
+    AddText("|A:common-icon-checkmark:14:14|a  You know this recipe")
+    AddText(RED .. "Red name|r  Your skill is too low")
+    AddText("|cff66bbffBlue name|r  One of your alts knows it, hover to see which")
+    if CS.data.settings.unconfirmed then AddText(GREY .. "Grey name|r  Not seen in game yet, it may not exist") end
+    if CS.data.settings.opposite then
+        AddText((CS.PlayerFaction() == 2 and "|A:AllianceSymbol:16:16|a" or "|A:HordeSymbol:16:16|a") .. "  Only the opposite faction can learn it")
+    end
+end
+
+-- Beside the compendium with no reagent picked
+local function DrawCompendiumHelp()
+    AddSection("Reagent compendium")
+    AddText("Every reagent the professions use, and where to find it.")
+    AddSection("How to use")
+    AddTip("Click a reagent to see where to get it and how many you have.")
+    AddTip("Right-click a crafted reagent to see how it's made.")
+    AddTip("Pick a zone at the top to see what you can find there. \"This zone\" follows you as you travel.")
+    AddTip("List reagents by kind, or by the profession that gets them.")
+    AddTip("Type a name in the search box to narrow the list.")
+    AddTip("Open Filter to list only what you can use, gather or already have.")
+    AddTip("Click Home to come back here.")
+end
+
 function private.DrawDetail(keep)
     local key = ShownKey()
     keep = keep and key == shownRecipe
@@ -2094,30 +2139,8 @@ function private.DrawDetail(keep)
     state.detail.SetBackground(atlas)
     if not keep then state.detail.scroll:SetVerticalScroll(0) end
     cursor = 8 -- the first section's gap brings it to the top
-    if not rec and state.compendium then
-        AddSection("Reagent compendium")
-        AddText("Pick a zone at the top. Click a reagent to see where it comes from.")
-        content:SetHeight(-cursor)
-        return
-    end
     if not rec then
-        AddSection("How to use")
-        AddText("Alt+Click an item in your bags, or type in the search box.")
-        AddText("Click an item to see what it's used in.")
-        AddText("Right-click an item to see how it's made.")
-        AddText("Right-click a recipe to favorite or track it.")
-        AddText("Click a column title to sort a table.")
-        AddText("Click a vendor, trainer or creature to pin it on your map.")
-        AddSection("Legend")
-        AddText("|A:Professions-Icon-Skill-High:15:13|a  Guaranteed skill-up")
-        AddText("|A:Professions-Icon-Skill-Medium:15:13|a  Likely skill-up")
-        AddText("|A:Professions-Icon-Skill-Low:15:13|a  Small chance of a skill-up")
-        AddText("|A:common-icon-checkmark:14:14|a  You know this recipe")
-        AddText(RED .. "Red name|r  Your skill is too low")
-        AddText("|cff66bbffBlue name|r  One of your alts knows it, hover to see which")
-        if CS.data.settings.opposite then
-            AddText((CS.PlayerFaction() == 2 and "|A:AllianceSymbol:16:16|a" or "|A:HordeSymbol:16:16|a") .. "  Only the opposite faction can learn it")
-        end
+        if state.compendium then DrawCompendiumHelp() else DrawStartHelp() end
         content:SetHeight(-cursor)
         return
     end
