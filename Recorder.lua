@@ -3,7 +3,7 @@ local _, CS = ...
 local Recorder = CS:NewModule("Recorder", "AceEvent-3.0")
 
 local guidNames, guidCount = {}, 0 -- creature GUID -> name, from target and mouseover; also marks creatures learned
-local lastCast                     -- last spell target, e.g. "Copper Vein"
+local lastCast                     -- what the last opening or gathering cast was sent at, e.g. "Copper Vein"
 local lootCounted = false          -- LOOT_READY can fire more than once for one loot window
 
 -- Recipes learned with no trainer, recipe item or quest: a book on the ground (Felcloth Bag) or an NPC's gossip. Every
@@ -158,6 +158,36 @@ end
 local disenchanting -- { id, at }: the item a Disenchant cast was sent at
 local DISENCHANT = 13262 -- the only Disenchant in SpellName, build 71139
 
+-- Profession casts that open a loot window: skinning, mining or herb gathering a corpse, or a node, and the tauren
+-- Cultivation, for herbs only it can pick. Told by ID in every language (SpellEffect in build 71139: skinning, and
+-- opening herb and ore locks); the English names are for any the list lacks
+local GATHER_IDS = {}
+for prof, ids in pairs({ Skinning = { 8613, 8617, 8618, 10768 },
+    Mining = { 2575, 2576, 2577, 2578, 2579, 3564, 10248, 1235230, 1264639 },
+    Herbalism = { 2366, 2368, 2369, 2371, 3570, 11993, 1235236 }, Cultivation = { 1312650 },
+    Disenchanting = { DISENCHANT } }) do
+    for _, id in ipairs(ids) do GATHER_IDS[id] = prof end
+end
+local GATHER_SPELLS = { Skinning = "Skinning", Mining = "Mining", Herbalism = "Herbalism", ["Herb Gathering"] = "Herbalism",
+    Cultivation = "Cultivation" }
+
+-- The profession a cast gathers with, or nil
+local function GatherCast(spellID)
+    local name = not GATHER_IDS[spellID] and C_Spell.GetSpellName(spellID)
+    return GATHER_IDS[spellID] or name and not CS.IsSecret(name) and GATHER_SPELLS[name] or nil
+end
+
+-- True for a cast that opens an object: one of the many spells named Opening or Pick Lock, told by name in any language
+local OPENINGS = { 3365, 1804 }
+local function OpeningCast(spellID)
+    local name = C_Spell.GetSpellName(spellID)
+    if not name or CS.IsSecret(name) then return false end
+    for _, id in ipairs(OPENINGS) do
+        if name == C_Spell.GetSpellName(id) then return true end
+    end
+    return false
+end
+
 -- Pick Pocket opens a loot window like a corpse's, with the living creature as its source. What is left in the pocket can
 -- turn up on the corpse, before its own loot or with it, so the corpse counts only once its pocket was seen emptied
 local PICK_POCKET = 921
@@ -203,7 +233,10 @@ function Recorder:UNIT_SPELLCAST_SENT(_, unit, target, _, spellID)
     -- the whole payload can be secret, and comparing a secret value errors
     if CS.IsSecret(unit) or CS.IsSecret(target) or CS.IsSecret(spellID) or unit ~= "player" then return end
     if spellID == RECIPE_ITEM_USE then itemUsedAt = GetTime() end
-    lastCast = target and target ~= "" and { target = target, t = GetTime() } or nil
+    -- other casts name whoever was healed or hit, which once named a chest opened just after
+    if target and target ~= "" and (GatherCast(spellID) or OpeningCast(spellID)) then
+        lastCast = { target = target, t = GetTime() }
+    end
     if spellID == DISENCHANT and target and target ~= "" then
         local id = BagItemNamed(target)
         disenchanting = id and { id = id, at = GetTime() } or nil
@@ -335,6 +368,14 @@ local function ContainerID(guid)
     return ok and type(id) == "number" and not CS.IsSecret(id) and id or nil
 end
 
+-- A node or chest's name: the game's own for its GUID (as QuestieTrace reads it), or where that is hidden, the cast's
+local CAST_NAMES = 8 -- seconds from the cast being sent
+local function ObjectName(guid)
+    local name = UnitNameFromGUID(guid)
+    if name and not CS.IsSecret(name) and name ~= "" and name ~= UNKNOWNOBJECT then return name end
+    return lastCast and GetTime() - lastCast.t < CAST_NAMES and lastCast.target or nil
+end
+
 local function RecordSource(itemID, guid, gathering)
     if not guid or CS.IsSecret(guid) then return end
     local kind = guid:match("^(%a+)")
@@ -349,26 +390,13 @@ local function RecordSource(itemID, guid, gathering)
             Bump(Bucket(itemID, "loot"), name .. " (" .. (Zone() or "?") .. ")")
         end
     elseif kind == "GameObject" then
-        local how = lastCast and GetTime() - lastCast.t < 8 and lastCast.target or "Node/object"
-        Bump(Bucket(itemID, "gather"), how .. " (" .. (Zone() or "?") .. ")")
+        Bump(Bucket(itemID, "gather"), (ObjectName(guid) or "Node/object") .. " (" .. (Zone() or "?") .. ")")
     elseif kind == "Item" then
         local id = ContainerID(guid)
         Bump(Bucket(itemID, "container"), id and CS:ItemName(id) or "Container")
     end
 end
 
--- Profession casts that open a loot window: skinning, mining or herb gathering a corpse, or a node, and the tauren
--- Cultivation, for herbs only it can pick. Told by ID in every language (SpellEffect in build 71139: skinning, and
--- opening herb and ore locks); the English names are for any the list lacks
-local GATHER_IDS = {}
-for prof, ids in pairs({ Skinning = { 8613, 8617, 8618, 10768 },
-    Mining = { 2575, 2576, 2577, 2578, 2579, 3564, 10248, 1235230, 1264639 },
-    Herbalism = { 2366, 2368, 2369, 2371, 3570, 11993, 1235236 }, Cultivation = { 1312650 },
-    Disenchanting = { DISENCHANT } }) do
-    for _, id in ipairs(ids) do GATHER_IDS[id] = prof end
-end
-local GATHER_SPELLS = { Skinning = "Skinning", Mining = "Mining", Herbalism = "Herbalism", ["Herb Gathering"] = "Herbalism",
-    Cultivation = "Cultivation" }
 local GATHER_WINDOW = 1.5   -- seconds from the cast finishing to its loot window
 local LOOTED_TTL = 600      -- a corpse or node reopened within this (full bags) counts once
 local lastGather            -- { prof, at } of the last gathering cast
@@ -407,11 +435,7 @@ function Recorder:QUEST_TURNED_IN() questDoneAt = GetTime() end
 function Recorder:UNIT_SPELLCAST_SUCCEEDED(_, unit, _, spellID)
     if CS.IsSecret(unit, spellID) or unit ~= "player" or not spellID then return end
     if spellID == RECIPE_ITEM_USE then itemUsedAt = GetTime() end
-    local prof = GATHER_IDS[spellID]
-    if not prof then
-        local name = C_Spell.GetSpellName(spellID)
-        prof = name and not CS.IsSecret(name) and GATHER_SPELLS[name]
-    end
+    local prof = GatherCast(spellID)
     if prof then lastGather = { prof = prof, at = GetTime() } end
 end
 
@@ -565,7 +589,6 @@ function Recorder:LOOT_READY()
             end
         end
     end
-    local node = lastCast and now - lastCast.t < 8 and lastCast.target or nil
     for guid, items in pairs(gathered) do
         -- a stack of containers shares one GUID, so each opening counts; loot left in one and reopened counts twice
         local container = guid:match("^Item") and ContainerID(guid)
@@ -575,7 +598,7 @@ function Recorder:LOOT_READY()
             looted["g" .. guid] = now
             local id = tonumber((select(6, strsplit("-", guid))))
             if id and guid:match("^GameObject") then
-                Gather("g", id, gathering or "Chest", node, items)
+                Gather("g", id, gathering or "Chest", ObjectName(guid), items)
             elseif id then
                 Gather("k", id, gathering, nil, items)
                 -- a corpse we looted told its place then
@@ -588,6 +611,7 @@ function Recorder:LOOT_READY()
         looted["d" .. guid] = now
         Met(NpcOf(guid), guid)
     end
+    lastCast = nil
     if next(opened) or next(gathered) or fished then
         CS:News()
         CS:CountsChanged(true)
