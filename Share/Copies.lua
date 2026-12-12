@@ -10,7 +10,7 @@ local PEER_MAX = 3 * 1024 * 1024  -- and one of them: the longest text a real on
 local PEER_ROOM = 128 * 1024      -- bytes that must be free before a new one is asked for: nearly all take less
 local PEER_SILENT = 7 * 86400     -- one that sent nothing new for this long may make room for a new one
 -- Players without room for a whole copy are kept compact: the same data, as compressed text, about 4 KB each, so some
--- 2,600 fit. Updated daily as Drop Tables refreshes well-known mobs, or 15 s per copy held, so updates stay near 200 B/s
+-- 2,600 fit. Updated daily, or 15 s per copy held, so updates stay near 200 B/s
 local LEAN_MAX = 10 * 1024 * 1024 -- bytes all compact copies may take: each read one holds some 50 KB of memory
 local LEAN_ROOM = 16 * 1024       -- bytes that must be free before a new one is asked for
 local LEAN_EVERY, LEAN_PER_COPY = 86400, 15

@@ -292,7 +292,7 @@ function CS.HideChannel(name)
     end
 end
 
--- Hidden channels are joined and left only when safe, as Drop Tables does it: not in combat or a messaging lockdown,
+-- Hidden channels are joined and left only when safe: not in combat or a messaging lockdown,
 -- where the game may block it. Instances are fine: a login in one still shares. A join never takes /1, nor, right
 -- after a loading screen, a number below one of the player's channels, which the game may still be joining: theirs
 -- would come back under another number. One join at a time, JOIN_GAP apart; a failed one waits longer each time

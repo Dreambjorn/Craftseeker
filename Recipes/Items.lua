@@ -189,7 +189,7 @@ end
 
 -- The kept answers start over on any change and were asked again one by one by the next drawing: a window opened after
 -- one took 28 ms, a search 8 ms more. Asked again here in the frame share once changes settle, as the warm-up asks them
--- after login and Questie keeps its journey's data (JourneyThread.StartInBackground)
+-- after login
 local REFILL_DELAY = 3
 local refillAt, refillTimer, refillStop
 

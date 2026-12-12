@@ -8,7 +8,7 @@ local lootCounted = false          -- LOOT_READY can fire more than once for one
 
 -- Recipes learned with no trainer, recipe item or quest: a book on the ground (Felcloth Bag) or an NPC's gossip. Every
 -- recipe item teaches through one use spell (ItemXItemEffect), so its cast tells those apart; an object names itself
--- only in its tooltip, without a GUID on Forever (as QuestieTrace found), so the last one hovered names it
+-- only in its tooltip, without a GUID on Forever, so the last one hovered names it
 local RECIPE_ITEM_USE = 402265
 local LEARN_GRACE, OBJECT_GRACE = 3, 30
 local trainerOpen, gossipOpen = false, false
@@ -369,7 +369,7 @@ local function ContainerID(guid)
     return ok and type(id) == "number" and not CS.IsSecret(id) and id or nil
 end
 
--- A node or chest's name: the game's own for its GUID (as QuestieTrace reads it), or where that is hidden, the cast's
+-- A node or chest's name: the game's own for its GUID, or where that is hidden, the cast's
 local CAST_NAMES = 8 -- seconds from the cast being sent
 local function ObjectName(guid)
     local name = UnitNameFromGUID(guid)

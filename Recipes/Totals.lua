@@ -300,8 +300,7 @@ local function Part(peer)
 end
 
 -- Installs whose copy changed since parts were read: out with what was counted then, in as they are now. Adding every
--- player up again for each arrival made 2-5 MB of garbage a time; Auctionator writes each scan into its price table
--- in place (Database/Mixin.lua), SilverDragon each synced mob. Paused between installs, never inside one
+-- player up again for each arrival made 2-5 MB of garbage a time. Paused between installs, never inside one
 local function Changed(self, parts, apply, pause)
     local _, now = self:Installs()
     for install, part in pairs(parts) do
@@ -884,7 +883,7 @@ local WARM_TRIES = 3
 -- player waits on it: each with 3 ms of its own, they met in one frame at up to 11.5 ms
 local SHARE_MS, HURRY_MS = 4, 12
 -- Behind the loading screen a long frame only makes it last longer, but timers wait for it to go; the client stops a
--- script that runs too long, on Forever at seconds of work (Polestar #5770): all the warm-up there, at most 1 s
+-- script that runs too long, on Forever at seconds of work: all the warm-up there, at most 1 s
 local LOGIN_MS = 1000
 local warmUntil, warmed, warming, warmStep = 0, false, nil, nil
 local warmLoading = { ms = 0, ended = false, there = false } -- what the warm-up did behind the loading screen

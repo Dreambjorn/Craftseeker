@@ -43,7 +43,7 @@ local function FillSlot(slot, itemID, spellID)
     slot:Show()
 end
 
--- An offset on the nearest whole screen pixel, as Blizzard's PixelUtil.SetPoint and Details place theirs: text between
+-- An offset on the nearest whole screen pixel, as Blizzard's PixelUtil.SetPoint places its own: text between
 -- pixels is drawn soft, and a page that scrolls by whole pixels then moves it evenly
 local function Px(v)
     return PixelUtil.GetNearestPixelSize(v, content:GetEffectiveScale())
@@ -277,9 +277,9 @@ local function AddRow(columns, tip, font, onClick, arrow, item)
     return row
 end
 
--- A table's body rows are laid out as bands and drawn only near the view, as Polestar's lookup list and Blizzard's
--- lists do: a 600-row table built every row on each Show more. A drawn row keeps its frame while it stays in view,
--- found by its data as Blizzard's list does (ValidateDataRange)
+-- A table's body rows are laid out as bands and drawn only near the view, as Blizzard's lists do: a 600-row
+-- table built every row on each Show more. A drawn row keeps its frame while it stays in view, found by its data as
+-- Blizzard's list does (ValidateDataRange)
 local bands, drawnRows, spareRows, spareAt = {}, {}, {}, {}
 local redrawn -- the page was drawn again since the last paint
 local wanted = {}
@@ -354,7 +354,7 @@ end
 private.PaintRows = PaintRows
 
 -- Table columns are as wide as their longest cell, measured here; the first column takes the room left over. Widths
--- are kept, as Details keeps its bars' width: the same cells come back on every draw of a page
+-- are kept: the same cells come back on every draw of a page
 local measure
 local widthOf, widthsKept = {}, 0
 local function TextWidth(text, font)
@@ -1748,7 +1748,7 @@ local function BuildDetail(panel)
     ScrollUtil.InitScrollFrameWithScrollBar(scroll, bar)
     -- hooked: the scroll bar's own handler stays
     scroll:HookScript("OnVerticalScroll", PaintRows)
-    -- the bar's glide stops on whole screen pixels, as Polestar's does: between them the page's text jumped a pixel
+    -- the bar's glide stops on whole screen pixels: between them the page's text jumped a pixel
     -- back and forth while it scrolled. Same owner, so this replaces the bar's own callback
     bar:RegisterCallback(BaseScrollBoxEvents.OnScroll, function(_, percentage)
         local offset = percentage * scroll:GetVerticalScrollRange()
@@ -1768,7 +1768,7 @@ local function BuildDetail(panel)
     state.detail.Sub:SetWidth(DETAIL_W - SLOT - 12)
     state.detail.Name:SetWidth(DETAIL_W - SLOT - 12 - 120)
     -- the tools and station a recipe needs, as the profession window shows them; one that is an item links to its page,
-    -- on a frame that takes the mouse only while it holds a link (as ForeverDungeonJournal's item text)
+    -- on a frame that takes the mouse only while it holds a link
     local needsLinks = CreateFrame("Frame", nil, content)
     needsLinks:SetHyperlinksEnabled(true)
     state.detail.NeedsLinks = needsLinks

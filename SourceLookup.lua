@@ -82,7 +82,7 @@ function CS:QuestiePin(npcID)
     return self:HasQuestieDB() and SpawnPin(QuestieDB.Npc.Get(npcID, "spawns")) or nil
 end
 
--- Questie's corrections empty the spawns of 24 herb and ore nodes in the shared QuestieDB, as it never maps them;
+-- Corrections empty the spawns of 24 herb and ore nodes in QuestieDB, which its own addon never maps;
 -- the uncorrected base data still holds them
 local function ObjectSpawns(id)
     local spawns = QuestieDB.Object.Get(id, "spawns")

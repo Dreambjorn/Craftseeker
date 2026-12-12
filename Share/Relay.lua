@@ -808,7 +808,7 @@ function Share:RelayAsked(key, have, chatType, sender, bnAccount)
 end
 
 -- Digests -------------------------------------------------------------------------
--- Like Details' guild sync: "S" lists every source we hold with its stamp, ours included. Whoever reads it asks for
+-- "S" lists every source we hold with its stamp, ours included. Whoever reads it asks for
 -- each source the list holds newer, one at a time and each from one holder only, and answers with its own list once,
 -- so both sides fill in. Digests start only with players answering us directly, so a crowded channel never floods
 -- a newcomer.

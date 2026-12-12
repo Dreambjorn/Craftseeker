@@ -268,7 +268,7 @@ local function Build()
     local function NarrowCompendium(text)
         state.cmpSearch = strtrim(text):lower()
         Browser:CompendiumChanged()
-        -- the page beside the list reads no search, so the list alone, as WhatsTraining's search filters its list
+        -- the page beside the list reads no search, so the list alone
         private.Render(true, true)
     end
     state.searchBox:SetScript("OnEnterPressed", function(self)
@@ -785,7 +785,7 @@ local function BuildRows(zone, index, ranks, pause)
 end
 
 -- The rows are built a share of a frame at a time: all at once took 58 ms of one frame. The rows shown before stay
--- until the new ones are done, and a change meanwhile starts the build again (Auctionator, Polestar)
+-- until the new ones are done, and a change meanwhile starts the build again
 local cmpBuild, cmpTicking = nil, false
 local pageLater = false -- the first opening's page beside the list is drawn next frame, before more rows
 
@@ -860,7 +860,7 @@ end
 -- the tauren's Cultivation aren't professions
 local OTHER_WAYS = "Not from professions"
 local GATHERING = { Herbalism = true, Mining = true, Skinning = true, Fishing = true }
--- The title each profession stands under, as Polestar sorts its profession guides
+-- The title each profession stands under
 local function ProfessionTitle(p)
     return p == OTHER_WAYS and "Other sources" or GATHERING[p] and "Gathering" or "Crafting"
 end
@@ -1509,8 +1509,8 @@ local function Remember(query, typed, cmp)
     Push(h, { query = query, typed = typed, cmp = cmp })
 end
 
--- A recipe or the item's own page picked on the left: a step of its own, as the compendium's reagents and Questie's
--- journey links are, so Back returns to the page it was picked from
+-- A recipe or the item's own page picked on the left: a step of its own, as the compendium's reagents are, so
+-- Back returns to the page it was picked from
 function Browser:PickRecipe(recipeID)
     local h = History()
     local e = h[h.at]
@@ -1529,7 +1529,7 @@ function Browser:StopTyping()
 end
 
 -- A typed search finds in the frame share the player waits on, then draws the list the frame after: in one frame
--- "le" took 33.6 ms. Questie's journey searches in a thread, AllTheThings and Auctionator fill results over frames
+-- "le" took 33.6 ms
 function Browser:SearchTyped(text)
     self.finding = CS:InFrames("Typed search", function(pause)
         local found = Find(text, pause)
@@ -1952,8 +1952,8 @@ local function ReagentLine(tooltip, data)
         GREY), 1, 1, 1)
 end
 
--- What the player waits on uses up this frame's share of background work first, as Polestar_Nav cuts its path work to
--- the room the frame has left (Routing/PathJobs.lua): the page and the compendium's rows met in a 35 ms frame
+-- What the player waits on uses up this frame's share of background work first: the page and the
+-- compendium's rows met in a 35 ms frame
 local drawingAt
 local function Waited(fn)
     return function(...)
