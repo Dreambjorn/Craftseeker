@@ -1619,10 +1619,17 @@ local function AddLearn(recipeID, rec)
     if info.skill > 0 then AddText(("Requires %s (%d)"):format(rec.p or "?", info.skill)) end
     if CS:LevelNeeded(recipeID) then AddText(("Requires level %d"):format(CS:LevelNeeded(recipeID))) end
     AddSkill(recipeID, rec)
+    -- your side's standing only, unless the recipe is the other side's alone (listed with Show opposite faction)
+    local mineOnly = false
+    for i = 1, #info.rep, 2 do mineOnly = mineOnly or CS:ForMyFaction(info.rep[i]) end
     for i = 1, #info.rep, 2 do
-        local fdata = C_Reputation.GetFactionDataByID(info.rep[i])
-        local standing = _G["FACTION_STANDING_LABEL" .. info.rep[i + 1]] or info.rep[i + 1]
-        AddText(("Requires %s with %s"):format(standing, fdata and fdata.name or ("faction " .. info.rep[i])))
+        if not mineOnly or CS:ForMyFaction(info.rep[i]) then
+            local fdata = C_Reputation.GetFactionDataByID(info.rep[i])
+            local standing = _G["FACTION_STANDING_LABEL" .. info.rep[i + 1]] or info.rep[i + 1]
+            -- the client names only factions in this character's reputation list, not the other side's
+            local name = fdata and fdata.name or CS.BUILTIN_FACTION_NAMES and CS.BUILTIN_FACTION_NAMES[info.rep[i]]
+            AddText(("Requires %s with %s"):format(standing, name or ("faction " .. info.rep[i])))
+        end
     end
     if info.favor > 0 then AddText(("Costs %d Merchant's Favor"):format(info.favor)) end
     if info.side > 0 then AddText(FACTION_NAME[info.side] .. " only") end

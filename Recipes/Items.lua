@@ -43,6 +43,7 @@ end
 -- they come from
 local function Baked(self, itemID)
     return self.BUILTIN_ITEMS and self.BUILTIN_ITEMS[itemID] or self.BUILTIN_SOURCE_ITEMS and self.BUILTIN_SOURCE_ITEMS[itemID]
+        or self.BUILTIN_COST_ITEMS and self.BUILTIN_COST_ITEMS[itemID]
 end
 
 -- A cached item's name never changes in a session; searches and list sorts ask for thousands. nameEpoch moves with
@@ -403,7 +404,10 @@ function CS:BoughtWithFilters()
                     local ok, info = pcall(C_CurrencyInfo.GetCurrencyInfo, id)
                     name = ok and type(info) == "table" and info.name or ("Currency " .. id)
                 else
-                    name = self:ItemName(id) or ("Item " .. id)
+                    name = self:ItemName(id)
+                    -- a recorded token the built-in names lack: asked for, so the menu names it next time
+                    if not name then self:LoadItem(id) end
+                    name = name or ("Item " .. id)
                 end
                 list[#list + 1] = { key, name }
             end
@@ -440,6 +444,11 @@ end
 function CS:NeedsReputation(recipeID)
     local row = self:LearnRow(recipeID)
     return row ~= nil and row[10] ~= nil and #row[10] > 0
+end
+
+-- A faction this character's side can hold: a recipe sold on both sides asks each side's own (the Supply factions)
+function CS:ForMyFaction(factionID)
+    return self.ForMe(self.BUILTIN_FACTION_SIDE and self.BUILTIN_FACTION_SIDE[factionID] or 0, self.PlayerFaction())
 end
 
 local function Hides(hidden, shown)
