@@ -61,7 +61,10 @@ def notes():
             continue
         if lookup(skip, full_hash) is not None:
             continue
-        lines.append(lookup(rename, full_hash) or subject)
+        line = lookup(rename, full_hash) or subject
+        # commits saying the same are listed once
+        if line not in lines:
+            lines.append(line)
     # Additions first and fixes last, the rest in commit order
     first = lambda line: line.split()[0]
     return ([l for l in lines if first(l) == "Add"]

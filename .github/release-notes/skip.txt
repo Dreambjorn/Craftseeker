@@ -23,3 +23,71 @@ e22ecdf Keep the profiler buttons when minimized
 fd1e7cb Check the spell name before comparing it
 a4839b2 Remove a stale comment
 5952388 Regenerate data with recipe tools and new counts
+b85f061 Stop the browser stalling as it opens
+ec80915 Stop stutters while sending shared data
+387c00f Reword the channel sharing debug message
+65280d9 Stop rereading others' data every few minutes
+19d4a6b Keep others' data until a release includes it
+9a1d08d Read arriving shared data only once
+8843fb7 Split sharing code into smaller files
+fb14193 Split browser window code into smaller files
+b0b91b6 Split recipe lookups into smaller files
+0fee417 Load the compendium's zone list faster
+7c14f68 Stop stutters when new disenchants arrive
+d125c22 Open gear pages without a stutter
+143e8bf Stop a stutter while the compendium loads vendors
+013395d Redraw node pages without a stutter
+befa1cb Open the window early without a stutter
+d713edd Stop a long freeze when opening the compendium early
+05fc304 Load other players' data faster at login
+ff2f989 Stop a stutter a few seconds after login
+0d8b99e Cut memory churn while drop rates load
+7acf9f2 Show vendor prices faster on item pages
+2235226 Build the reagent compendium's zones faster
+f83d50b Stop the freeze when opening the window right after login
+0b27d12 Shorten the freeze after changing favourites or settings
+54ae150 Speed up searches for items without a name yet
+0775351 Load item names in the background after login
+93ba126 Keep the profiler measuring when Escape closes it
+7bde451 List busy frames in the profiler however long
+80068b6 Stop the profiler counting paused work as one call
+f41c6bb Update recipe data with new sources and counts
+e89bb6b Show loading screen timing in the profiler
+089fd73 Keep loot records that newer shared copies lack
+e660d06 Prefer baked counts over shared ones just as new
+f29f750 Update drop rates with more players' counts
+a7f5cf3 Reduce stutter when background jobs overlap
+bec75bd Finish more startup work behind the loading screen
+1042349 Reduce stutter while drop counts are totalled
+5841411 Reduce stutter when the compendium lists reagents
+07f71f1 Add an On reload button to the profiler
+9519191 Remove a hitch just after the loading screen
+6415d3e Mark garbage collection pauses in the profiler
+084c67b Count what redraws the item page in the profiler
+003cd04 Split the first window opening over two frames
+01016db Reduce stutter while other players' counts load
+66d3c0c Speed up clicking items in the list
+0fba4bb Reduce stutter right after opening the window
+b655f69 Speed up searching in the compendium
+2275e8e Reduce stutter when other players' counts arrive
+ccabae8 Speed up Show more on item pages
+3e03d8b Speed up drawing long recipe lists
+c08cc86 Reduce stutter opening the window after recipe changes
+0a85aeb Stop rebuilding trainer lists when nothing changed
+b7414b5 Prepare the window's first page after login
+307d592 Show Disenchanting for disenchanted compendium reagents
+389579a List no reagents when every way is unticked
+8e6c7c9 Widen the compendium's grouping dropdown
+a34e7c7 Update recipe data with stations and new counts
+b51933c Update recipe data with fewer alchemy reagents
+cf47055 Keep the gap above start page titles when folding
+24dabe5 Show in the profiler why lists were redrawn
+0ab7417 Redraw lists faster when others share recipes
+6b9b209 Speed up filter clicks and filtered list redraws
+5c17bb5 Correct the note on compendium loading time
+4161964 Update drop rates and loot counts
+96f9019 Say the compendium covers every profession
+6ed7de8 Group compendium professions under titles
+b85bc6f Shorten a setting name that was cut off
+c8bd811 Group the settings under titles
+e5379e7 Set map pins in the zone a row shows first

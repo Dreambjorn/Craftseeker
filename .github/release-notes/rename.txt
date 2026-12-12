@@ -3,3 +3,16 @@ eb7b9fa Show reagent counts in your bags and bank separately
 43e8da2 Add /cs profiler, showing Craftseeker's time and memory use
 ffb8937 Stop the window showing before its art has loaded
 45c1988 Update drop rates with the latest players' counts
+6cf1192 Stop stutters while sharing data with other players
+6ab8e35 Share every recipe you confirm with other players
+1776738 Load the reagent compendium faster, without stutters
+05125ca Redraw lists faster after folding, filtering and changing zones or favorites
+fcd77e5 Show what caused each slow frame in /cs profiler
+ac4d7cc Open the window faster, without freezing
+587aa5f Open item pages faster
+7a53784 Speed up searches
+3d86010 List nothing when every source or way to get it is unticked
+49ab395 Group the start page and the settings under titles
+bfa915c Show only your side's reputation on recipe pages
+26848f4 Update drop rates and recipe data with the latest players' counts
+2633e1f Set map pins at the closest known spot, in the zone shown
