@@ -33,6 +33,8 @@ function Options:BuildSettings()
     local data = CS.data
     layout:AddInitializer(CreateSettingsButtonInitializer("", "Open Craftseeker", OpenBrowser,
         "Opens the Craftseeker window, as /cs and the minimap button do.", true))
+    local function Title(text) layout:AddInitializer(CreateSettingsListSectionHeaderInitializer(text)) end
+    Title("General")
     AddCheckbox(category, "minimap", "Minimap button", "Shows the Craftseeker button on the minimap.",
         function() return not data.minimap.hide end,
         function(value) CS:SetMinimapButton(value) end)
@@ -40,23 +42,17 @@ function Options:BuildSettings()
         "/cs and the minimap button open the window as you closed it: the same page, recipe and scroll. Untick it to open the start page each time. Looking up an item always opens that item.",
         function() return data.settings.reopen end,
         function(value) data.settings.reopen = value end, false)
+    AddCheckbox(category, "tooltip", "Reagent line in tooltips",
+        "Adds how many recipes use a crafting reagent to its item tooltip.",
+        function() return data.settings.tooltip end,
+        function(value) data.settings.tooltip = value end)
+    Title("Recipe lists")
     AddCheckbox(category, "others", "Show other professions",
         "Lists the professions this character hasn't learned on the start page, folded, below your own.",
         function() return data.settings.others end,
         function(value)
             data.settings.others = value
             self:SendMessage("CRAFTSEEKER_FILTER")
-        end)
-    AddCheckbox(category, "tooltip", "Reagent line in tooltips",
-        "Adds how many recipes use a crafting reagent to its item tooltip.",
-        function() return data.settings.tooltip end,
-        function(value) data.settings.tooltip = value end)
-    AddCheckbox(category, "share", "Share data with other players",
-        "Trades what you record with every Craftseeker user online: drops, gathering, fishing, vendor prices, creatures, places, quests and recipes seen. What others sent you is passed on too, through a hidden channel, your guild, your group and your friends lists, so everyone's data fills in.",
-        function() return data.settings.share end,
-        function(value)
-            data.settings.share = value
-            CS:GetModule("Share"):Apply()
         end)
     AddCheckbox(category, "opposite", "Show opposite faction",
         "Also lists recipes only the opposite faction can learn. The factions can't trade, so they are hidden unless you tick this.",
@@ -74,6 +70,14 @@ function Options:BuildSettings()
             CS:VisibilityChanged()
             self:SendMessage("CRAFTSEEKER_FILTER")
         end, false)
+    Title("Sharing")
+    AddCheckbox(category, "share", "Share data with other players",
+        "Trades what you record with every Craftseeker user online: drops, gathering, fishing, vendor prices, creatures, places, quests and recipes seen. What others sent you is passed on too, through a hidden channel, your guild, your group and your friends lists, so everyone's data fills in.",
+        function() return data.settings.share end,
+        function(value)
+            data.settings.share = value
+            CS:GetModule("Share"):Apply()
+        end)
     AddCheckbox(category, "debug", "Show debug messages",
         "Prints what sharing does (channel test, data received and sent, failed whispers).",
         function() return data.settings.debug end,
