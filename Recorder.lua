@@ -439,9 +439,25 @@ function Recorder:UNIT_SPELLCAST_SUCCEEDED(_, unit, _, spellID)
     if prof then lastGather = { prof = prof, at = GetTime() } end
 end
 
--- A corpse we stood at, when its creature's details are kept
-local function Met(npc, guid)
-    if CS:IsSourceNpc(npc) then Learn(npc, guidNames[guid], nil, true) end
+-- The level of the corpse being looted. Instances hide who a unit is but not its level, so the corpse is told by being
+-- under the mouse or the interact key's pick. Never the target: the interact key leaves the last kill targeted
+local LOOTED_UNITS = { "mouseover", "softinteract" }
+local function CorpseLevel(npc)
+    local found
+    for _, unit in ipairs(LOOTED_UNITS) do
+        local dead, player, guid, level = UnitIsDead(unit), UnitIsPlayer(unit), UnitGUID(unit), UnitLevel(unit)
+        if not CS.IsSecret(dead, player, level) and dead and not player and level and level > 0
+            and (CS.IsSecret(guid) or NpcOf(guid) == npc) then
+            if found and found ~= level then return nil end
+            found = level
+        end
+    end
+    return found
+end
+
+-- A corpse we stood at, when its creature's details are kept. lone: the one kind of creature the loot came from, if one
+local function Met(npc, guid, lone)
+    if CS:IsSourceNpc(npc) then Learn(npc, guidNames[guid], lone == npc and CorpseLevel(npc) or nil, true) end
 end
 
 -- Own drop counts feed CS:GetDropRates: each corpse counts once as opened, and reagents and recipe items count per
@@ -554,6 +570,7 @@ function Recorder:LOOT_READY()
         if link and NpcOf(guid) and CS.SKINS[CS.ItemIDFromText(link)] then gathering = "Skinning" end
     end
     local opened, gathered, placed, fished = {}, {}, {}, false
+    local lone -- the one kind of creature the loot came from, or false for several
     for slot = 1, GetNumLootItems() do
         local link = GetLootSlotLink(slot)
         local itemID = link and CS.ItemIDFromText(link)
@@ -563,6 +580,8 @@ function Recorder:LOOT_READY()
         local src = { GetLootSourceInfo(slot) }
         for i = 1, #src, 2 do
             local guid = src[i]
+            local creature = NpcOf(guid)
+            if creature then lone = (lone == nil or lone == creature) and creature end
             if guid and not CS.IsSecret(guid) and not fishing then
                 local object = guid:match("^GameObject") ~= nil
                 if gathering or object or guid:match("^Item") then
@@ -602,14 +621,14 @@ function Recorder:LOOT_READY()
             elseif id then
                 Gather("k", id, gathering, nil, items)
                 -- a corpse we looted told its place then
-                if not looted["d" .. guid] or not CS.data.npcs[id] then Met(id, guid) end
+                if not looted["d" .. guid] or not CS.data.npcs[id] then Met(id, guid, lone) end
             end
         end
     end
     -- last, as a first find makes a creature one whose place is kept
     for guid in pairs(opened) do
         looted["d" .. guid] = now
-        Met(NpcOf(guid), guid)
+        Met(NpcOf(guid), guid, lone)
     end
     lastCast = nil
     if next(opened) or next(gathered) or fished then
