@@ -231,7 +231,9 @@ as facts.
 
 ## Read in game, not shipped
 
-- Creature, vendor, quest and item names and creatures' faction templates from an installed QuestieDB; none of it is stored in Craftseeker.
+- From an installed QuestieDB, none of it stored in Craftseeker: what drops, sells, holds or rewards each item; the names, zones and map
+  positions of creatures, chests and nodes; creatures' levels, ranks, factions and faction templates; quests' names, levels, zones, givers
+  and the races they are for; and item names.
 - Loot counts that other players' loot addons, Drop Tables among them, trade in game, read through those
   addons' own messages while playing, kept in the player's saved data and passed on to other Craftseeker users.
   No code of those addons is part of Craftseeker.
