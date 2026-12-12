@@ -627,15 +627,22 @@ local function WithSeen(seen, zones)
     return #seen == 0 and zones or CS.JoinZones(seen, zones)
 end
 
--- Adds what we and other Craftseeker users saw: zones and wider levels always, rank and map pin where the game data
--- left blanks; seen, when given, is SeenNpc(npc) already asked
+-- Adds what we and other Craftseeker users saw: zones and wider levels always, rank where the game data left it
+-- blank, and the map pin of the zone then first; seen, when given, is SeenNpc(npc) already asked
 local function FillSeen(entry, npc, seen)
     if not npc then return end
     seen = seen or CS:SeenNpc(npc)
     entry.zones = WithSeen(seen.zones, entry.zones)
     if entry.npc then entry.level = CS.SeenLevel(entry.level, seen) end
     if entry.npc and not entry.rank then entry.rank = seen.rank end
-    entry.pin = entry.pin or seen.pin
+    local at
+    entry.pin, at = CS.PinIn(entry.zones, entry.pin, seen.pin)
+    -- QuestieDB's spawns are slow to read: asked once, and only when no other pin is in the zone the row shows
+    if at ~= 1 and not entry.askedPin and not (CS.BUILTIN_INSTANCES and CS.BUILTIN_INSTANCES[entry.zones[1]]) then
+        entry.askedPin = true
+        local pin, pinAt = CS.PinIn(entry.zones, CS:QuestiePin(npc))
+        if pinAt and pinAt < (at or math.huge) then entry.pin = pin end
+    end
 end
 
 -- The world map's dungeon and raid icons in front of an instance's name
@@ -730,18 +737,18 @@ local function AddObjects(itemID, qs, heading, key, rates)
                     or ("Object " .. e.id), qzones, qpin
             end
             e.zones = WithSeen(CS:SeenObjectZones(e.id), e.zones)
-            e.pin = e.pin or CS:SeenObjectPin(e.id)
+            e.pin = CS.PinIn(e.zones, e.pin, CS:SeenObjectPin(e.id))
         end
         local m = byName[e.kind .. e.name]
         if not m then
-            m = { kind = e.kind, name = e.name, zones = {}, hasZone = {}, pin = e.pin, k = 0, drops = 0, own = 0 }
+            m = { kind = e.kind, name = e.name, zones = {}, hasZone = {}, k = 0, drops = 0, own = 0 }
             byName[e.kind .. e.name] = m
             merged[#merged + 1] = m
         end
         for _, z in ipairs(e.zones or {}) do
             if not m.hasZone[z] then m.zones[#m.zones + 1], m.hasZone[z] = z, true end
         end
-        m.pin = m.pin or e.pin
+        m.pin = CS.PinIn(m.zones, m.pin, e.pin)
         if e.chance then
             m.k, m.drops, m.own = m.k + e.k, m.drops + e.chance / 100 * e.k, m.own + (e.own or 0)
         end
@@ -805,7 +812,7 @@ local function AddGathering(itemID, rates, qs)
                 end
             end
             list[#list + 1] = { kind = "g", id = o.id, label = o.name, zones = zones,
-                pin = o.pin or CS:SeenObjectPin(o.id), k = 0, own = 0, p = p }
+                pin = CS.PinIn(zones, o.pin, CS:SeenObjectPin(o.id)), k = 0, own = 0, p = p }
         end
     end
     if #list == 0 then return false end
@@ -821,13 +828,13 @@ local function AddGathering(itemID, rates, qs)
             local entry = { zones = CS:GetPlaces(g.id), npc = g.id, level = CS:NpcLevel(g.id) }
             if #entry.zones == 0 then entry.zones = CS:NpcZones(g.id) or {} end
             FillSeen(entry, g.id)
-            g.zones, g.pin, g.level = entry.zones, entry.pin or CS:GetPin(g.id), entry.level
+            g.zones, g.pin, g.level = entry.zones, CS.PinIn(entry.zones, entry.pin, CS:GetPin(g.id)), entry.level
         else
             local qname, qzones, qpin = CS:ObjectInfo(g.id)
             g.label = qname or g.n or ("Object " .. g.id)
             -- players' zones, then Forever's from the built-in data, then QuestieDB's, which are classic's
             g.zones = WithSeen(CS:SeenObjectZones(g.id), WithSeen(CS:NodeZones(g.id) or {}, qzones))
-            g.pin = qpin or CS:SeenObjectPin(g.id)
+            g.pin = CS.PinIn(g.zones, qpin, CS:SeenObjectPin(g.id))
         end
     end
     -- a node's skill levels, or a corpse's at its lowest level after its highest level when it has a range
@@ -1269,6 +1276,7 @@ local function AddDrops(itemID, qs, heading, key)
         if e.source then
             CS:FillDropper(e.source)
             e.zones, e.pin, e.level, e.rank, e.source = e.source.zones, e.source.pin, e.source.level, e.source.rank, nil
+            e.askedPin = true
         end
         if not e.level and not e.levelAsked then
             local level, rank = CS:NpcLevel(e.npc)
@@ -1566,7 +1574,7 @@ local function AddLearnedAt(recipeID)
         if best then zones[1] = best end
         if #zones == 0 and e.npc then zones = CS:GetPlaces(e.npc) end
         e.name = e.name or e.npc and (CS:NpcName(e.npc) or CS:GameNpcName(e.npc))
-        e.zone, e.pin = zones[1], e.pin or e.npc and CS:GetPin(e.npc)
+        e.zone, e.pin = zones[1], CS.PinIn(zones, e.pin, e.npc and CS:GetPin(e.npc) or nil)
         list[#list + 1] = e
     end
     list = Keep(list, function(e) return Passes({ e.zone }) end)

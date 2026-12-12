@@ -54,14 +54,32 @@ local function FriendlyToMe(flag)
     return flag == (UnitFactionGroup("player") == "Horde" and "H" or "A")
 end
 
--- A map pin from QuestieDB spawns ({ [areaID] = { { x, y }, ... } }), on a zone the built-in data can map
-local function SpawnPin(spawns)
-    if type(spawns) ~= "table" then return nil end
-    local maps = CS.BUILTIN_AREAMAPS or {}
-    for areaID, points in pairs(spawns) do
+local function MoreSpawns(a, b)
+    if a.n ~= b.n then return a.n > b.n end
+    return a[1] < b[1]
+end
+
+-- A map pin from QuestieDB spawns ({ [areaID] = { { x, y }, ... } }): one per zone the built-in data can map, most
+-- spawns first, then the built-in pin. The first is returned; all of them are in its .all, which CS.PinIn chooses from
+local function SpawnPin(spawns, builtin)
+    local maps, all = CS.BUILTIN_AREAMAPS or {}, {}
+    for areaID, points in pairs(type(spawns) == "table" and spawns or {}) do
         local p = maps[areaID] and type(points) == "table" and points[1]
-        if type(p) == "table" and p[1] and p[2] and p[1] > 0 then return { maps[areaID], p[1] / 100, p[2] / 100 } end
+        if type(p) == "table" and p[1] and p[2] and p[1] > 0 then
+            all[#all + 1] = { maps[areaID], p[1] / 100, p[2] / 100, n = #points, all = all }
+        end
     end
+    table.sort(all, MoreSpawns)
+    if builtin then
+        builtin.all = all
+        all[#all + 1] = builtin
+    end
+    return all[1]
+end
+
+-- A creature's pin from QuestieDB's spawns alone, or nil
+function CS:QuestiePin(npcID)
+    return self:HasQuestieDB() and SpawnPin(QuestieDB.Npc.Get(npcID, "spawns")) or nil
 end
 
 -- Questie's corrections empty the spawns of 24 herb and ore nodes in the shared QuestieDB, as it never maps them;
@@ -221,16 +239,17 @@ function CS:ObjectInfo(objectID)
     local hit = objectInfo[objectID]
     if hit then return hit[1], hit[2], hit[3] end
     local name = self:HasQuestieDB() and QuestieDB.Object.Get(objectID, "name")
+    local o = self.BUILTIN_OBJECTS and self.BUILTIN_OBJECTS[objectID]
+    local pin = o and o[3] > 0 and { o[2], o[3] / 1000, o[4] / 1000 } or nil
     if name then
         local spawns = ObjectSpawns(objectID)
-        hit = { name, Zones(spawns, QuestieDB.Object.Get(objectID, "zoneID")), SpawnPin(spawns) }
+        hit = { name, Zones(spawns, QuestieDB.Object.Get(objectID, "zoneID")), SpawnPin(spawns, pin) }
         objectInfo[objectID] = hit
         return hit[1], hit[2], hit[3]
     end
-    local o = self.BUILTIN_OBJECTS and self.BUILTIN_OBJECTS[objectID]
     if not o then return nil end
     local map = o[2] > 0 and C_Map.GetMapInfo(o[2])
-    return o[1], { map and map.name or nil }, o[3] > 0 and { o[2], o[3] / 1000, o[4] / 1000 } or nil
+    return o[1], { map and map.name or nil }, pin
 end
 
 -- ObjectInfo's name alone, without reading the spawns
@@ -267,8 +286,9 @@ local function NpcEntry(id)
     if not name then return nil end
     local level = Level(id)
     local spawns = QuestieDB.Npc.Get(id, "spawns")
-    return { npc = id, name = name, level = level, rank = RANK[QuestieDB.Npc.Get(id, "rank")],
-        zones = Zones(spawns, QuestieDB.Npc.Get(id, "zoneID")), pin = SpawnPin(spawns) or CS:GetPin(id) }
+    local zones = Zones(spawns, QuestieDB.Npc.Get(id, "zoneID"))
+    return { npc = id, name = name, level = level, rank = RANK[QuestieDB.Npc.Get(id, "rank")], zones = zones,
+        pin = CS.PinIn(zones, SpawnPin(spawns, CS:GetPin(id))) }
 end
 
 local function NpcEntries(ids, onlyFriendly)
@@ -299,7 +319,7 @@ function CS:FillDropper(e)
     if not e.lazy then return end
     e.lazy = nil
     local spawns = QuestieDB.Npc.Get(e.npc, "spawns")
-    e.zones, e.pin = Zones(spawns, QuestieDB.Npc.Get(e.npc, "zoneID")), SpawnPin(spawns) or CS:GetPin(e.npc)
+    e.zones, e.pin = Zones(spawns, QuestieDB.Npc.Get(e.npc, "zoneID")), SpawnPin(spawns, CS:GetPin(e.npc))
     e.level, e.rank = Level(e.npc), RANK[QuestieDB.Npc.Get(e.npc, "rank")]
 end
 
@@ -472,9 +492,16 @@ local function Merge(a, b)
         end
     end
     local objects, quests = {}, {}
-    for _, o in ipairs(a.objects) do objects[o.id] = true end
+    for _, o in ipairs(a.objects) do objects[o.id] = o end
     for _, o in ipairs(b.objects) do
-        if not objects[o.id] then a.objects[#a.objects + 1] = o end
+        local have = objects[o.id]
+        if not have then
+            a.objects[#a.objects + 1] = o
+        elseif not have.pin then
+            have.pin = o.pin
+        elseif o.pin then
+            have.pin.all = o.pin.all
+        end
     end
     for _, q in ipairs(a.quests) do quests[q.quest] = true end
     for _, q in ipairs(b.quests) do

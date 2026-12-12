@@ -53,6 +53,39 @@ function CS.ZoneKey(zone)
     return (zone:lower():gsub("^the ", ""))
 end
 
+local NO_PINS = {}
+-- Of the pins given, and the others in their .all, the one in the first of the zones that has any, and which
+-- zone that is: a row's pin lands where its zone column says. The first given alone when none of the zones has one
+function CS.PinIn(zones, ...)
+    local first, at = nil, {}
+    local function Add(pin)
+        local name = MapName(pin[1])
+        local key = name and CS.ZoneKey(name)
+        if key and not at[key] then at[key] = pin end
+    end
+    for i = 1, select("#", ...) do
+        local pin = select(i, ...)
+        if pin then
+            first = first or pin
+            Add(pin)
+            for _, other in ipairs(pin.all or NO_PINS) do Add(other) end
+        end
+    end
+    for i, zone in ipairs(first and zones or NO_PINS) do
+        local pin = at[CS.ZoneKey(zone)]
+        if pin then return pin, i end
+    end
+    return first
+end
+
+-- Adds a pin in thousandths to a list that keeps one per map, for PinIn
+local function AddPin(all, p)
+    for _, had in ipairs(all) do
+        if had[1] == p[1] then return end
+    end
+    all[#all + 1] = { p[1], p[2] / 1000, p[3] / 1000, all = all }
+end
+
 -- Azeroth and its continents, which the built-in data names where it knows no better
 local WIDE, wide = { [947] = true, [1414] = true, [1415] = true }, nil
 local function IsWide(zone)
@@ -208,8 +241,8 @@ local function Note(t, n, who)
     end
 end
 
--- What we and other Craftseeker users saw of a creature: name, "lo-hi" level, zones (most seen first), pin, and the
--- lowest (sureLo) and highest (sureHi) level that we or two players saw.
+-- What we and other Craftseeker users saw of a creature: name, "lo-hi" level, zones (most seen first), pin (its .all
+-- has one per map), and the lowest (sureLo) and highest (sureHi) level that we or two players saw.
 -- Kept until players' data changes or we learn the creature again: a table can ask for hundreds of creatures per redraw.
 -- An arrival forgets only the creatures whose texts it changed, by what was last read of each install
 local seenCache, seenZones, seenVersion = {}, {}, nil
@@ -278,15 +311,15 @@ function CS:SeenNpc(npc)
     local hit = seenCache[npc]
     if hit then return hit end
     local own = self.data.npcs[npc]
-    local name, lo, hi, pin, times = own and own.n, own and own.lo, own and own.hi, own and own.p, {}
+    local name, lo, hi, pins, times = own and own.n, own and own.lo, own and own.hi, {}, {}
+    if own and own.p then AddPin(pins, own.p) end
     local rank, faction = own and own.r, own and own.f
     local sureLo, sureHi, lows, highs = lo, hi, {}, {}
     for zone, n in pairs(own and own.z or {}) do times[zone] = n end
     local function Add(text, who)
         local e = self.ReadNpc(text, true)
         if e then
-            -- the read's tables are refilled by the next one: the pin is copied
-            if not pin and e.p then pin = { e.p[1], e.p[2], e.p[3] } end
+            if e.p then AddPin(pins, e.p) end
             name, rank, faction = name or e.n, rank or e.r, faction or e.f
             if e.lo then Note(lows, e.lo, who) end
             if e.hi then Note(highs, -e.hi, who) end
@@ -307,7 +340,7 @@ function CS:SeenNpc(npc)
     for zone in pairs(times) do zones[#zones + 1] = zone end
     table.sort(zones, function(a, b) return times[a] > times[b] end)
     local level = lo and (hi and hi > lo and (lo .. "-" .. hi) or tostring(lo)) or nil
-    hit = { name = name, level = level, zones = zones, pin = pin and { pin[1], pin[2] / 1000, pin[3] / 1000 },
+    hit = { name = name, level = level, zones = zones, pin = pins[1],
         rank = SEEN_RANK[rank or 0], faction = faction, sureLo = sureLo, sureHi = sureHi }
     seenCache[npc] = hit
     return hit
@@ -367,7 +400,7 @@ function CS:SeenQuests(itemID)
         local name = own and q.n ~= "" and q.n or built and built[1] ~= "" and built[1] or q.n ~= "" and q.n
         local e = { quest = id, name = name or ("Quest " .. id), unnamed = not name,
             giver = q.g and (self:NpcName(q.g) or who.name), zone = zones[1] or (who and who.zones[1]),
-            pin = q.g and (self:GetPin(q.g) or who.pin), opposite = not ours }
+            pin = q.g and CS.PinIn(zones[1] and zones or who.zones, self:GetPin(q.g), who.pin), opposite = not ours }
         seen[id] = e
         out[#out + 1] = e
     end
@@ -378,20 +411,8 @@ function CS:SeenQuests(itemID)
     return out
 end
 
--- Where we or another Craftseeker user stood looting an object
-function CS:SeenObjectPin(objectID)
-    local p = self.data.objectPins[objectID]
-    if not p then
-        for _, peer in pairs(self:Copies()) do
-            p = peer.objectPins and peer.objectPins[objectID]
-            if p then break end
-        end
-    end
-    return p and { p[1], p[2] / 1000, p[3] / 1000 } or nil
-end
-
 -- Other players' loots of an object, kept until their copies change: { order = zones as first read, n = { [zone] =
--- times } }. A page of nodes read every copy for each node, up to 26 ms
+-- times }, pins = one per map }. A page of nodes read every copy for each node, up to 26 ms
 local objectTimes, objectTimesFor = {}, nil
 local function SharedObjectTimes(self, objectID)
     local version = self.sourceVersion and self.sourceVersion.shared or 0
@@ -401,8 +422,10 @@ local function SharedObjectTimes(self, objectID)
     end
     local hit = objectTimes[objectID]
     if hit then return hit end
-    hit = { order = {}, n = {} }
+    hit = { order = {}, n = {}, pins = {} }
     for _, peer in pairs(self:Copies()) do
+        local pin = peer.objectPins and peer.objectPins[objectID]
+        if pin then AddPin(hit.pins, pin) end
         for zone, n in pairs(peer.objects and peer.objects[objectID] or NONE) do
             if not hit.n[zone] then hit.order[#hit.order + 1] = zone end
             hit.n[zone] = (hit.n[zone] or 0) + n
@@ -410,6 +433,12 @@ local function SharedObjectTimes(self, objectID)
     end
     objectTimes[objectID] = hit
     return hit
+end
+
+-- Where we stood looting an object, then where other Craftseeker users did; either can be nil
+function CS:SeenObjectPin(objectID)
+    local p = self.data.objectPins[objectID]
+    return p and { p[1], p[2] / 1000, p[3] / 1000 } or nil, SharedObjectTimes(self, objectID).pins[1]
 end
 
 -- Zones an object was looted in, by us and other Craftseeker users, most loots first. Ours are read live: a loot
