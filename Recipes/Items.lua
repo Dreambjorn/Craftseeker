@@ -162,6 +162,23 @@ function CS:Shown(recipeID, who)
     return hit
 end
 
+-- Shared proofs of these recipes changed, from version on: each kept answer asked again, true when one flipped. The
+-- answers then stay with the next version, which the other kept lists start over on
+function CS:ProofsChanged(ids, version)
+    if shownState.vis ~= (self.visVersion or 0) or shownState.shared ~= version then return true end
+    local flipped = false
+    for id in pairs(ids) do
+        local was = shownCache[id]
+        -- one never asked is in no kept list
+        if was ~= nil then
+            local now = self:IsShown(id)
+            if now ~= was then shownCache[id], flipped = now, true end
+        end
+    end
+    if flipped then shownState.shared = version + 1 end
+    return flipped
+end
+
 function CS:IsShown(recipeID, who)
     local rec = self.recipes[recipeID]
     local settings = self.data.settings

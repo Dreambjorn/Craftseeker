@@ -417,7 +417,7 @@ do
     -- table): every bag change redraws the start page, and only the Filter menu is read again
     local mineCache
     local function MyRecipes()
-        local ranks, vis, shared = CS.data.skills[CS.CharKey()], CS.visVersion or 0, CS:ProofVersion()
+        local ranks, vis, shared = CS.data.skills[CS.CharKey()], CS.visVersion or 0, CS:ShownVersion()
         local c = mineCache
         if c and c.ranks == ranks and c.vis == vis and c.shared == shared then return c.byProf, c.names end
         local skills, byProf, names = ranks or {}, {}, {}
@@ -441,7 +441,7 @@ do
     -- set of professions changes; nothing you know is in them, and each is sorted when first unfolded
     local othersCache
     local function OtherRecipes(names)
-        local vis, shared, have = CS.visVersion or 0, CS:ProofVersion(), table.concat(names, ",")
+        local vis, shared, have = CS.visVersion or 0, CS:ShownVersion(), table.concat(names, ",")
         local c = othersCache
         if c and c.vis == vis and c.shared == shared and c.have == have then return c.byProf, c.names end
         local skills, books, byProf, others = CS.data.skills[CS.CharKey()] or {}, CS:ClassBooks(), {}, {}
@@ -823,7 +823,7 @@ end)
 local function CompendiumRows(zone, index)
     -- recipes shown, proofs shared and skill ranks change the rows too; a skill scan replaces the ranks table
     local ranks = CS.data.skills[CS.CharKey()]
-    local sig = table.concat({ zone or "", cmpVersion, CS.visVersion or 0, CS:ProofVersion(), tostring(ranks) }, "|")
+    local sig = table.concat({ zone or "", cmpVersion, CS.visVersion or 0, CS:ShownVersion(), tostring(ranks) }, "|")
     local c = cmpCache
     if c and c.sig == sig and c.index == index then return c.sections end
     local b = cmpBuild

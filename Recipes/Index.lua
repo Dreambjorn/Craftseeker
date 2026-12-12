@@ -142,8 +142,11 @@ function CS:ProveItem(itemID)
 end
 
 -- Recipes other Craftseeker users proved, counted by sender so one player's made-up installs unhide nothing.
--- proofVersion moves only when that list does: few arrivals prove anything new, and visibility is costly to redo
-local sharedProof, sharedProofFor, proofVersion = nil, nil, 0
+-- proofVersion moves only when that list does: few arrivals prove anything new, and visibility is costly to redo.
+-- shownVersion moves only when that changes whether a recipe is listed: a proof is asked again for its own recipe
+-- alone (CS:ProofsChanged), as answering all 2,500 afresh took 46 ms of a redraw after login
+local sharedProof, sharedProofFor, proofVersion, shownVersion = nil, nil, 0, 0
+local recipeCount, countVis, countShared -- CS:CountRecipes below
 
 local function SameSet(a, b)
     if not a then return false end
@@ -165,7 +168,28 @@ local function ReadSharedProof(self)
             if next(senders[id], next(senders[id])) then sharedProof[id] = true end
         end
     end
-    if not SameSet(was, sharedProof) then proofVersion = proofVersion + 1 end
+    if SameSet(was, sharedProof) then return end
+    local changed = {}
+    for id in pairs(sharedProof) do
+        if not (was and was[id]) then changed[id] = true end
+    end
+    for id in pairs(was or {}) do
+        if not sharedProof[id] then changed[id] = true end
+    end
+    -- the proven count moves by the changed recipes nothing else proves; counted afresh it took 4 ms of a redraw
+    if recipeCount and countShared == proofVersion and countVis == (self.visVersion or 0) then
+        for id in pairs(changed) do
+            if self.recipes[id] and self:NeedsProof(id) and not self.data.proven[id] and self:WhoKnows(id) == nil then
+                recipeCount = recipeCount + (sharedProof[id] and 1 or -1)
+            end
+        end
+        countShared = proofVersion + 1
+    end
+    proofVersion = proofVersion + 1
+    if not was or self:ProofsChanged(changed, shownVersion) then
+        shownVersion = shownVersion + 1
+        self.Profiler:Note("Visibility answers cleared", "shared proofs")
+    end
 end
 
 function CS:SharedProof(recipeID)
@@ -178,19 +202,24 @@ function CS:ProofVersion()
     return proofVersion
 end
 
+-- What is listed changes with this and visVersion; CS:ProofVersion for what reads the proofs themselves
+function CS:ShownVersion()
+    ReadSharedProof(self)
+    return shownVersion
+end
+
 -- True when the kept visibility answers still hold: ours and the shared proofs' versions are unchanged. Two numbers,
 -- not a string, so the check makes no garbage on every call; the shared proofs are read again only once they moved
 local function StillVisible(self, cache)
     local sv = self.sourceVersion
     local vis = self.visVersion or 0
-    local shared = sharedProof and sharedProofFor == (sv and sv.shared or 0) and proofVersion or self:ProofVersion()
+    local shared = sharedProof and sharedProofFor == (sv and sv.shared or 0) and shownVersion or self:ShownVersion()
     if cache.vis == vis and cache.shared == shared then return true end
     cache.vis, cache.shared = vis, shared
     return false
 end
 
 -- Kept until a recipe, proof or known list changes: the start page redraws on every bag change
-local recipeCount, countVis, countShared
 function CS:CountRecipes()
     local vis, shared = self.visVersion or 0, self:ProofVersion()
     if recipeCount and countVis == vis and countShared == shared then return recipeCount end
