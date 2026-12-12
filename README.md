@@ -29,11 +29,13 @@ What it shows:
 
 ---
 
-Workbench holds your favorites, tracked recipes, reagents and professions, while Compendium lists every reagent by kind or zone. You can search, filter, sort source tables, and hide any profession or class in the settings. Tick "Reopen where you left off" to have `/cs` bring back the page you closed.
+Workbench holds your favorites, tracked recipes, reagents and professions, while Compendium lists every reagent by kind, profession or zone. You can search, filter, sort source tables, and hide any profession or class in the settings. Tick "Reopen where you left off" to have `/cs` bring back the page you closed.
+
+<img alt="Reagent compendium grouped by profession" src="https://raw.githubusercontent.com/Dreambjorn/Craftseeker/main/.github/images/compendium.webp" />
 
 <img alt="Shopping list with the cheapest vendor" src="https://raw.githubusercontent.com/Dreambjorn/Craftseeker/main/.github/images/shopping-list.webp" />
 
-<img alt="Filter menu with source and slot filters" src="https://raw.githubusercontent.com/Dreambjorn/Craftseeker/main/.github/images/filter-menu.webp" />
+<img alt="Filter menu with source, slot, tool, currency and quality filters" src="https://raw.githubusercontent.com/Dreambjorn/Craftseeker/main/.github/images/filter-menu.webp" />
 
 <img alt="A pattern's page with what it teaches and who sells it" src="https://raw.githubusercontent.com/Dreambjorn/Craftseeker/main/.github/images/recipe-item-page.webp" />
 
