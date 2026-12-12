@@ -414,7 +414,7 @@ local function Passing(ids, stamp)
     return kept
 end
 
--- A title over the start page's group of sections from row at on, with a gap above. An open section's closing gap
+-- A title over a group of sections from row at on, with a gap above. An open section's closing gap
 -- serves, kept out of the section, so folding it in place doesn't take the title's gap along
 function private.Title(list, at, text)
     table.insert(list, at, { divider = true, title = true, key = "title:" .. text, text = text })
@@ -856,10 +856,14 @@ local function CompendiumRows(zone, index)
 end
 
 -- The compendium grouped by profession instead of by kind: a reagent under each profession that gets it, gathering
--- before crafting, this character's own first, then those no profession gets. Class books (Poisons, Warlock) and
+-- before crafting, this character's own first in each, then those no profession gets. Class books (Poisons, Warlock) and
 -- the tauren's Cultivation aren't professions
 local OTHER_WAYS = "Not from professions"
 local GATHERING = { Herbalism = true, Mining = true, Skinning = true, Fishing = true }
+-- The title each profession stands under, as Polestar sorts its profession guides
+local function ProfessionTitle(p)
+    return p == OTHER_WAYS and "Other sources" or GATHERING[p] and "Gathering" or "Crafting"
+end
 local function ByProfession()
     return CS.data.settings.cmpGroup == "profession"
 end
@@ -896,7 +900,7 @@ local function ProfessionRows(index)
     end
     local function Rank(p)
         if p == OTHER_WAYS then return 4 end
-        return (CS:SkillOf(me, p) ~= nil and 0 or 2) + (GATHERING[p] and 0 or 1)
+        return (GATHERING[p] and 0 or 2) + (CS:SkillOf(me, p) ~= nil and 0 or 1)
     end
     table.sort(order, function(a, b)
         local ra, rb = Rank(a), Rank(b)
@@ -999,7 +1003,13 @@ local function CompendiumView(zone)
     end
     if ByProfession() then
         local byProf, order = ProfessionRows(index)
-        for _, prof in ipairs(order) do Section("reagents:by:" .. prof, prof, byProf[prof]) end
+        local titled
+        for _, prof in ipairs(order) do
+            local at, title = #list + 1, ProfessionTitle(prof)
+            Section("reagents:by:" .. prof, prof, byProf[prof])
+            if title ~= titled then private.Title(list, at, title) end
+            titled = title
+        end
     else
         for kind, t in ipairs(CS.REAGENT_TYPES) do
             if sections[kind] then Section("reagents:" .. t[2], t[2], sections[kind]) end
