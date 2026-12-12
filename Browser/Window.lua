@@ -1267,11 +1267,16 @@ local function BuildView(query)
     return PickerView(hits, uses, items, profs, recipes, query)
 end
 
--- Each section or category lists LIST_ROWS rows, then a "Show all" row; the selected recipe stays listed
+-- Each section or category lists LIST_ROWS rows, then a "Show all" row, and in full a "Show fewer" row at its end; the
+-- selected recipe stays listed
 local function Trim(list)
     local out, key, n, held = {}, "", 0, 0 -- "": rows before any header, as a search of one kind has
     local function Close()
-        if held > 0 then out[#out + 1] = { more = key, left = GOLD .. ("Show all %d|r"):format(n) } end
+        if held > 0 then
+            out[#out + 1] = { more = key, left = GOLD .. ("Show all %d|r"):format(n) }
+        elseif n > LIST_ROWS and listedAll[key] then
+            out[#out + 1] = { fewer = key, left = GOLD .. "Show fewer|r" }
+        end
         n, held = 0, 0
     end
     for _, e in ipairs(list) do

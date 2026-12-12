@@ -164,6 +164,14 @@ local function OnRowClick(self, button)
     if self.more then
         listedAll[self.more] = true
         return private.Render(true)
+    elseif self.fewer then
+        local key = self.fewer
+        listedAll[key] = nil
+        private.Render(true)
+        -- the rows around the click are gone: the section's header comes to the top; rows without one start the list
+        if key == "" then return state.scrollBox:ScrollToBegin(ScrollBoxConstants.NoScrollInterpolation) end
+        return state.scrollBox:ScrollToElementDataByPredicate(function(node) return node:GetData().key == key end,
+            ScrollBoxConstants.AlignBegin, 0, ScrollBoxConstants.NoScrollInterpolation)
     end
     if self.page and button ~= "RightButton" and not IsShiftKeyDown() then
         Browser:PickRecipe(nil)
@@ -284,7 +292,7 @@ local function InitRow(row, data)
     end
     row.itemID, row.lookup, row.recipeID, row.spellID, row.page = data.itemID, data.lookup, data.recipeID, data.spellID,
         data.page == true
-    row.more, row.action = data.more, data.action
+    row.more, row.fewer, row.action = data.more, data.fewer, data.action
     -- the compendium's zone row is one dropdown showing the zone, the game's own selector look
     if data.zoneMenu and not row.ZoneButton then
         -- the zones, then how the list is grouped, each the game's own selector
@@ -334,7 +342,7 @@ local function InitRow(row, data)
     end
     row.Selected:SetShown(IsSelected(row))
     row.Highlight:SetShown(data.recipeID ~= nil or data.lookup ~= nil or data.page ~= nil or data.more ~= nil
-        or data.action ~= nil)
+        or data.fewer ~= nil or data.action ~= nil)
 end
 
 local function InitHeader(button, data)
