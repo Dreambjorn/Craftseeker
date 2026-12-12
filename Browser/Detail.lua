@@ -1564,7 +1564,6 @@ local function AddClassSpell(recipeID, rec, level)
     end
 end
 
--- The trainers of a recipe, or which kind teaches it where none is recorded; false when trainers don't
 -- Where players learned it with no trainer, recipe item or quest: an object (a book on the ground) or an NPC's gossip
 local function AddLearnedAt(recipeID)
     local list = {}
@@ -1594,6 +1593,7 @@ local function AddLearnedAt(recipeID)
     return true
 end
 
+-- The trainers of a recipe, or which kind teaches it where none is recorded; false when trainers don't
 local function AddTaughtBy(recipeID, rec, info)
     if AddTrainers(recipeID) then return true end
     if not info.how:find("t") then return false end

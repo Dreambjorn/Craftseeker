@@ -198,8 +198,8 @@ function CS:LikelyTrainers(recipeID)
     return SeenNpcs(flat, 5)
 end
 
--- A creature this account or another player found something counted on, by loot or by gathering its corpse. Other
--- Craftseeker players' are listed once per change, as every creature under the mouse and every empty record asks
+-- Creatures whose corpses count even when they held nothing counted: a rate needs every try. Without one that gave
+-- something, such corpses say nothing, and there are very many
 function CS:CountsEmpty(npc)
     return self:IsRelevantNpc(npc) or self:HasFinds(npc)
 end

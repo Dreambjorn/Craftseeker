@@ -1489,6 +1489,8 @@ function CS:WarmTrainers()
     end
 end
 
+-- A creature this account or another player found something counted on, by loot or by gathering its corpse. Other
+-- Craftseeker players' are listed once per change, as every creature under the mouse and every empty record asks
 function CS:HasFinds(npc)
     ReadPeerFinds(self)
     local own, b = self.data.gather.k[npc], self.data.bridges
@@ -1518,9 +1520,6 @@ function CS:NodeHasFinds(id)
     local own = self.data.gather.g[id]
     return builtinNodes[id] or peerNodes[id] or own and Counted(own.i) or self:GetModule("Listener").HasFinds("g" .. id)
 end
-
--- Creatures whose corpses count even when they held nothing counted: a rate needs every try. Without one that gave
--- something, such corpses say nothing, and there are very many
 
 -- for the later Recipes files
 private.Recorded = Recorded
