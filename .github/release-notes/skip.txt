@@ -91,3 +91,5 @@ cf47055 Keep the gap above start page titles when folding
 b85bc6f Shorten a setting name that was cut off
 c8bd811 Group the settings under titles
 e5379e7 Set map pins in the zone a row shows first
+2769dda Keep older costs out of the Bought with filter
+1daa264 Put misplaced comments back on their functions
