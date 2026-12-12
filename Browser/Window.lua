@@ -399,10 +399,16 @@ local function SkillFirst(ids)
     end)
 end
 
--- A title over the start page's group of sections from row at on, with a gap above when the section before is folded
+-- A title over the start page's group of sections from row at on, with a gap above. An open section's closing gap
+-- serves, kept out of the section, so folding it in place doesn't take the title's gap along
 function private.Title(list, at, text)
     table.insert(list, at, { divider = true, title = true, key = "title:" .. text, text = text })
-    if at > 1 and not list[at - 1].spacer then table.insert(list, at, { spacer = true, top = true }) end
+    if at == 1 then return end
+    if list[at - 1].spacer then
+        list[at - 1].top = true
+    else
+        table.insert(list, at, { spacer = true, top = true })
+    end
 end
 
 local MyProfessionSections
