@@ -93,3 +93,4 @@ c8bd811 Group the settings under titles
 e5379e7 Set map pins in the zone a row shows first
 2769dda Keep older costs out of the Bought with filter
 1daa264 Put misplaced comments back on their functions
+49099e5 Shorten comments that compared other addons
