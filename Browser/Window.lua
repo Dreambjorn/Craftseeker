@@ -87,10 +87,10 @@ local function Build()
     home:SetSize(56, 22)
     home:SetText("Home")
     home:SetPoint("RIGHT", state.navBack, "LEFT", -4, 0)
-    home:SetScript("OnClick", function() Browser:Show("") end)
+    home:SetScript("OnClick", function() Browser:GoHome() end)
     home:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_NONE")
-        GameTooltip_AddHighlightLine(GameTooltip, "The start page")
+        GameTooltip_AddHighlightLine(GameTooltip, state.compendium and "The reagent compendium" or "The start page")
         GameTooltip:Show()
         PlaceTip(self)
     end)
@@ -1695,7 +1695,18 @@ function Browser:PickReagent(itemID)
     UpdateNav()
 end
 
--- A tab returns to where it was left, adding no step; only Home goes to the start page
+-- Home opens the shown tab's own first page, as the Adventure Guide's does: the start page, or the whole compendium
+-- with no reagent picked and no search
+function Browser:GoHome()
+    if not state.compendium then return self:Show("") end
+    if state.cmpSearch ~= "" then
+        state.cmpSearch = ""
+        self:CompendiumChanged()
+    end
+    self:Show("reagents:")
+end
+
+-- A tab returns to where it was left, adding no step; only Home goes to its first page
 function Browser:SwitchTab(tab)
     if (state.compendium and 2 or 1) == tab then return end
     SaveSpot()
