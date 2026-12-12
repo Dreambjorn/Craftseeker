@@ -100,7 +100,7 @@ local function Build()
     -- two tabs under the window, as the game's panels have: each returns to where it was left
     local tabs = {
         { "Workbench", "Your favorite and tracked recipes, your reagents, and any item or recipe you look up" },
-        { "Compendium", "Every reagent your recipes use, by kind or by zone, and where each comes from" },
+        { "Compendium", "Every reagent the professions use, by kind, profession or zone, and where each comes from" },
     }
     for i, t in ipairs(tabs) do
         local tab = CreateFrame("Button", nil, state.f, "PanelTabButtonTemplate")
@@ -975,7 +975,7 @@ local function CompendiumView(zone)
     -- one zone under several spellings ("Atal'Hakkar", "Atal'hakkar") is shown under the one the index keeps
     if zone and index then zone = index.lookup[CS.ZoneKey(zone)] or zone end
     SetHeading("Interface\\Icons\\INV_Misc_Book_09", "Reagent compendium",
-        zone and ("Reagents from %s"):format(zone) or "Every reagent your recipes use")
+        zone and ("Reagents from %s"):format(zone) or "Reagents across every profession")
     local list = { { zoneMenu = true, zoneText = zone or "All zones",
         groupText = ByProfession() and "By profession" or "By kind" }, { spacer = true } }
     -- the filters on how to get a reagent need the index too: without it they'd let everything through; so does
@@ -1007,7 +1007,7 @@ local function CompendiumView(zone)
     end
     if #list == 2 then
         list[3] = { left = GREY .. (AnyCompendiumFilter() and "No reagent matches the filters."
-            or "No reagent your recipes use comes from this zone.") .. "|r" }
+            or "No reagent the professions use comes from this zone.") .. "|r" }
     end
     return list
 end
