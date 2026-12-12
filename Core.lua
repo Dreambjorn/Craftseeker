@@ -199,8 +199,8 @@ function CS:OnEnable()
     self.listsMs = debugprofilestop() - since
     -- the window's first page is built from login: a piece behind the loading screen, the rest a little each frame
     self:WarmUp()
-    -- then the compendium's index, so its first opening doesn't wait: the client stops a script past about 200 ms, too
-    -- short behind the loading screen for both
+    -- then the compendium's index, so its first opening doesn't wait: a little each frame, as behind the loading screen
+    -- its 0.7 s would lengthen every login and reload
     self:ReagentIndex(function()
         self.readyAt.index = self.readyAt.index or GetTime()
         -- then the window's frames, hidden, out of combat
