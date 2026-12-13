@@ -656,27 +656,108 @@ local ReadPeer
 do
     local Parse, PackPeer = Share.Parse, Share.PackPeer
 
+    local function Zones(new, old)
+        new = new or {}
+        for zone, n in pairs(old or {}) do new[zone] = new[zone] or n end
+        return new
+    end
+
+    -- Older versions pass a copy on without the kinds of fact they don't know: where the newer copy has none of a kind,
+    -- what we hold of it stays. Not recipes proven or learned, as an owner's newer version takes wrong ones out on purpose
+    local function KeepKinds(peer, held, ours, pause)
+        local stands, stocks = false, false
+        for _, vendors in pairs(peer.prices) do
+            for _, p in pairs(vendors) do stands, stocks = stands or p.s ~= nil, stocks or p.l ~= nil end
+        end
+        for item, vendors in pairs(stands and stocks and {} or held.prices or {}) do
+            local new = peer.prices[item]
+            for npc, old in pairs(new and (type(vendors) == "string" and CS.ReadPrices(vendors) or vendors) or {}) do
+                local p = new[npc]
+                if p and p[1] == old[1] and p[2] == old[2] then
+                    if not stands then p.s = old.s end
+                    if not stocks then p.l = old.l end
+                end
+            end
+            if pause then pause() end
+        end
+        peer.costs = peer.costs or held.costs
+        if not next(peer.trainers) then peer.trainers = held.trainers or {} end
+        for npc, book in pairs(next(peer.trainerPrices) and {} or held.trainerPrices or {}) do
+            local now, was = peer.trainers[npc] or {}, held.trainers and held.trainers[npc] or {}
+            for id, prices in pairs(book) do
+                if now[id] and now[id] == was[id] then
+                    peer.trainerPrices[npc] = peer.trainerPrices[npc] or {}
+                    peer.trainerPrices[npc][id] = prices
+                end
+            end
+        end
+        if ours and not next(peer.fish) then peer.fish = held.fish or {} end
+        for key, n in pairs(not peer.misses and held.misses or {}) do
+            local kind, id = key:match("^(%a)(%d+)")
+            id = tonumber(id)
+            -- gear once saved as a container opened counts as disenchanted
+            local book, other = peer.gather[kind], kind == "e" and peer.gather.c
+            if book and not book[id] and not (other and other[id]) then
+                peer.misses = peer.misses or {}
+                peer.misses[key] = n
+            end
+        end
+    end
+
     -- An install's counts only grow, but copies passed on by other players have arrived short of some: the creatures
-    -- and sources the copy we hold has and this one lacks stay. Where both have one, this newer copy's record counts
+    -- and sources the copy we hold has and this one lacks stay. Where both have one, this newer copy's record counts.
+    -- A copy that came through a client in another language has lost its names, and the zones sent without an area id:
+    -- those we hold stay too. Only then: a copy with its names that lacks a zone lost it on purpose
     local function Fill(peer, install, pause)
-        local held, counts, gather = CS.data.peers[install], nil, nil
-        if held then
-            counts, gather = held.counts, held.gather
-        else
+        local held = CS.data.peers[install]
+        if not held then
             local l = CS.data.lean[install]
             local text = l and type(l.packed) == "string" and Unpack(l.packed)
             if not text then return end
+            held = {}
             local _
-            counts, _, _, _, _, gather = (pause and Parse or Share.Parse)(text, pause)
+            held.counts, held.prices, held.objects, _, held.npcs, held.gather, held.quests, _, held.fish, held.locale,
+                held.trainers, held.trainerPrices, held.misses, _, held.costs, held.learned =
+                (pause and Parse or Share.Parse)(text, pause)
         end
-        for npc, c in pairs(counts or {}) do
+        local ours, foreign = Language(held.locale) == Language(GetLocale()), false
+        for npc, c in pairs(held.counts or {}) do
             if peer.counts[npc] == nil then peer.counts[npc] = c end
         end
-        for kind, book in pairs(gather or {}) do
+        for kind, book in pairs(held.gather or {}) do
             local mine = peer.gather[kind]
             for id, e in pairs(mine and book or {}) do
-                if mine[id] == nil then mine[id] = e end
+                if mine[id] == nil then
+                    mine[id] = e
+                    if not ours then e.n = nil end
+                elseif ours and e.n and not mine[id].n then
+                    mine[id].n, foreign = e.n, true
+                end
             end
+        end
+        KeepKinds(peer, held, ours, pause)
+        for id, q in pairs(held.quests or {}) do
+            if peer.quests[id] == nil then
+                peer.quests[id] = q
+                if not ours then q.n = nil end
+            end
+        end
+        if not ours then return end
+        for npc, e in pairs(peer.npcs) do
+            local old = not e.n and held.npcs and held.npcs[npc]
+            if type(old) == "string" then old = CS.ReadNpc(old) end
+            if old then e.n, e.z, foreign = old.n, Zones(e.z, old.z), true end
+            if pause then pause() end
+        end
+        for id, q in pairs(peer.quests) do q.n = q.n or held.quests and held.quests[id] and held.quests[id].n end
+        for id, e in pairs(peer.learned or {}) do
+            local old = not e.n and held.learned and held.learned[id]
+            if old then e.n, e.z = old.n, Zones(e.z, old.z) end
+        end
+        if not foreign then return end
+        for _, book in ipairs({ "objects", "fish" }) do
+            for id, zones in pairs(peer[book] or {}) do peer[book][id] = Zones(zones, held[book] and held[book][id]) end
+            if pause then pause() end
         end
     end
 
