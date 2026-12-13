@@ -1576,6 +1576,7 @@ function Share:OnEnable()
     CS.data.peers[CS.CLASHED_INSTALL], CS.data.lean[CS.CLASHED_INSTALL] = nil, nil
     -- a date from a clock that was far ahead: others refuse it
     if CS.IsFuture(CS.data.countsStamp or 0) then CS:News() end
+    Share.DropWrongNames()
     Share.Trim()
     Share.TrimLean()
     CS.PruneUnreachable()

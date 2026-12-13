@@ -276,7 +276,9 @@ local function SerializeSource(src, own, cap, pause)
     for kind, book in pairs(src.gather or {}) do
         for id, e in pairs(book) do
             if (e.k or 0) > 0 and e.i and next(e.i) then
-                local fields = { kind .. id, e.p or "", e.k, Escape(e.n or "") }
+                -- of our own, only a name that is certain
+                local name = (not own or kind ~= "g" or CS:IsSureObjectName(id, e)) and e.n or ""
+                local fields = { kind .. id, e.p or "", e.k, Escape(name) }
                 for item, n in pairs(e.i) do fields[#fields + 1] = item .. ":" .. n end
                 Add(fields)
             end
@@ -678,14 +680,31 @@ do
         end
     end
 
+    -- With the install, an arriving copy: names known to be wrong are left out (see Share.DropWrongNames)
     function ReadPeer(text, peer, pause, install)
         local areas
         peer.counts, peer.prices, peer.objects, peer.objectPins, peer.npcs, peer.gather, peer.quests, peer.proven,
             peer.fish, peer.locale, peer.trainers, peer.trainerPrices, peer.misses, areas, peer.costs, peer.learned =
             (pause and Parse or Share.Parse)(text, pause)
+        KeepNames(peer, nil, areas, pause)
         if install and install ~= CS.data.install then Fill(peer, install, pause) end
-        return (pause and PackPeer or Share.PackPeer)(KeepNames(peer, nil, areas, pause), pause)
+        for id, e in pairs(install and peer.gather.g or {}) do
+            if e.n and CS:IsWrongObjectName(id, e.n) then e.n = nil end
+        end
+        return (pause and PackPeer or Share.PackPeer)(peer, pause)
     end
+end
+
+-- A copy's text without the object names known to be wrong, and the game's "Unknown" for creatures
+function Share.WithoutWrongNames(text)
+    text = (";" .. text):gsub("(;g(%d+),%a*,%d+,)([^,;]*)", function(head, id, name)
+        name = Unescape(name)
+        if name and CS:IsWrongObjectName(tonumber(id), name) then return head end
+    end)
+    text = text:gsub("(;n%d+,)([^,;]*)", function(head, name)
+        if not CS.RealName(Unescape(name)) then return head end
+    end)
+    return text:sub(2)
 end
 
 -- for the other Share files

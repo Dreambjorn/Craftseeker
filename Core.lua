@@ -24,7 +24,7 @@ local defaults = {
         -- Craftseeker users' data. shared held it to 1.4.0 and stays empty, so going back to it works, only without them
         peers = {}, shared = {}, lean = {},
         objects = {},              -- [objectID] = { [zone] = times }: where we looted reagents and recipes from objects
-        gather = { k = {}, g = {}, c = {}, e = {} }, -- skinning etc. by creature (k), nodes/chests by object (g), containers (c) and disenchanted items (e) by item: { p, k, i, n }
+        gather = { k = {}, g = {}, c = {}, e = {} }, -- skinning etc. by creature (k), nodes/chests by object (g), containers (c) and disenchanted items (e) by item: { p, k, i, n, l = the language the game gave n in }
         objectPins = {},           -- [objectID] = { uiMap, x, y } in thousandths, where we stood looting it
         npcs = {},                 -- [npcID] = { n = name, lo, hi = level range, z = { [zone] = times }, p = pin }
         quests = {},               -- [questID] = { n = name, g = giver npcID, s = factions (1, 2, 3 both), i = { [itemID] = true } }

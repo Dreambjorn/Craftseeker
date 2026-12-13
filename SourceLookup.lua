@@ -260,6 +260,114 @@ function CS:ObjectName(objectID)
     return o and o[1] or nil
 end
 
+-- True for a node's or chest's name that neither the built-in data nor QuestieDB has for it, where one of them has one.
+-- Only on an English client: the built-in names are English
+local ENGLISH = { enUS = true, enGB = true }
+function CS:IsWrongObjectName(objectID, name)
+    if not ENGLISH[GetLocale()] then return false end
+    local known = self:ObjectName(objectID)
+    local o = self.BUILTIN_OBJECTS and self.BUILTIN_OBJECTS[objectID]
+    return known ~= nil and name ~= known and not (o and o[1] == name)
+end
+
+-- True for the built-in (English) name of any node or chest
+local objectNames, objectNamesFor
+function CS:IsObjectName(name)
+    if not objectNames or objectNamesFor ~= self.BUILTIN_OBJECTS then
+        objectNames, objectNamesFor = {}, self.BUILTIN_OBJECTS
+        for _, o in pairs(self.BUILTIN_OBJECTS or {}) do objectNames[o[1]] = true end
+    end
+    return objectNames[name] == true
+end
+
+-- True when the name in our own record e of a node or chest is certain: the game gave it in this language (e.l, set by
+-- Recorder), or on an English client a known name fits. Versions before 1.9.0 could save a healed player's name
+function CS:IsSureObjectName(objectID, e)
+    if not e.n then return false end
+    local locale = GetLocale()
+    if e.l == locale then return true end
+    if not ENGLISH[locale] then return false end
+    if ENGLISH[e.l] then return true end
+    if self:ObjectName(objectID) then return not self:IsWrongObjectName(objectID, e.n) end
+    return self:IsObjectName(e.n)
+end
+
+-- Our own wrong names, cleared at login. A record's goes when a known name disproves it. A source text
+-- ("Copper Vein (Westfall)") was saved with the record of the object looted, so one that fits none of the objects that
+-- gave its item is wrong, if all their names are sure; its place and times stay. Versions to 1.9.0 also saved the game's
+-- "Unknown" for creatures
+function CS:CleanOwnNames()
+    local data, byItem = self.data, {}
+    local unsure = false
+    for _, e in pairs(data.npcs) do
+        if e.n and not self.RealName(e.n) then e.n, unsure = nil, true end
+    end
+    for _, c in pairs(data.counts) do c.name = self.RealName(c.name) end
+    for id, e in pairs(data.gather.g) do
+        local sure = self:IsSureObjectName(id, e)
+        unsure = unsure or e.n ~= nil and not sure
+        -- one the game gave in another language is right, only not here
+        local foreign = e.l and not sure
+        if e.n and not sure and not foreign and self:IsWrongObjectName(id, e.n) then e.n = nil end
+        local name = not foreign and (sure and e.n or ENGLISH[GetLocale()] and self:ObjectName(id))
+        for item in pairs(e.i or {}) do
+            local from = byItem[item] or { names = {}, all = true }
+            byItem[item] = from
+            if name then
+                from.only = (from.only == nil or from.only == name) and name
+                from.names[name], from.names[self:ObjectName(id) or name] = true, true
+            else
+                from.all = false
+            end
+        end
+    end
+    local function Fits(text, names)
+        for name in pairs(names) do
+            if text:sub(1, #name + 2) == name .. " (" then return true end
+        end
+        return self.IsPlainGather(text) or self:IsObjectName(text:match("^(.-) %(")) or self:IsObjectName(text:match("^(.*) %("))
+    end
+    for item, from in pairs(byItem) do
+        local texts = from.all and data.sources[item] and data.sources[item].gather
+        local wrong = {}
+        for text in pairs(texts or {}) do
+            if text:find(" (", 1, true) and not Fits(text, from.names) then wrong[#wrong + 1] = text end
+        end
+        for _, text in ipairs(wrong) do
+            local right = (from.only or "Node/object") .. text:match(" %(.*$")
+            texts[right], texts[text] = (texts[right] or 0) + texts[text], nil
+        end
+    end
+    -- those sent before this version replace them: once, as unsure names are no longer sent
+    if unsure and not data.ownNamesSent then self:News() end
+    data.ownNamesSent = true
+end
+
+-- An item's gather records as its page shows them. In other languages nothing tells a wrong name in one from a
+-- translated one, so it stays saved; but when one object gave the item, each names that object, and its known name shows
+function CS:ShownGather(itemID)
+    local texts = self.data.sources[itemID].gather
+    local id, own
+    for object, e in pairs(self.data.gather.g) do
+        if e.i and e.i[itemID] then
+            if id then return texts end
+            id, own = object, e
+        end
+    end
+    local known = id and (self:IsSureObjectName(id, own) and own.n or self:ObjectName(id))
+    if not known then return texts end
+    local shown = {}
+    for text, times in pairs(texts) do
+        if not self.IsPlainGather(text) then
+            -- past the saved name, which may have brackets of its own
+            local from = own.n and text:sub(1, #own.n + 2) == own.n .. " (" and #own.n + 1 or text:find(" (", 1, true)
+            text = from and known .. text:sub(from) or text
+        end
+        shown[text] = (shown[text] or 0) + times
+    end
+    return shown
+end
+
 -- QuestieDB's zones for a creature (dungeon bosses have a main zone but often no spawns), or nil
 function CS:NpcZones(npcID)
     if not npcID or not self:HasQuestieDB() then return nil end

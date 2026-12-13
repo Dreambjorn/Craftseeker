@@ -639,12 +639,18 @@ local function AddTries(tries, key, n)
     local all = (tries[key] or 0) + n
     tries[key] = (n > 0 or all > NOTHING) and all or nil
 end
-local function AddPlayer(index, tries, gather, misses, sign)
+local function AddPlayer(index, tries, gather, misses, names, sign)
     gather, sign = gather or {}, sign or 1
     wipe(playerTries)
     for kind, book in pairs(gather) do
         for id, e in pairs(book) do
             if (e.k or 0) > 0 then
+                if kind == "g" and e.n then
+                    local given = names[id] or {}
+                    names[id] = given
+                    local n = (given[e.n] or 0) + sign
+                    given[e.n] = n > 0 and n or nil
+                end
                 local key = SourceKey(kind, id, e.p)
                 playerTries[key] = (playerTries[key] or misses and misses[key] or 0) + e.k
             end
@@ -657,6 +663,21 @@ local function AddPlayer(index, tries, gather, misses, sign)
     for kind, book in pairs(gather) do
         for id, e in pairs(book) do AddGather(index, kind, id, e, nil, playerTries, sign) end
     end
+end
+
+-- What other players call a node or chest: the name most of them gave, if two did or a built-in object has it too.
+-- Versions before 1.9.0 could save a healed player's name for one, and their copies still go around
+local function AgreedName(self, given)
+    local best, most = nil, 0
+    for name, n in pairs(given or {}) do
+        if n > most or n == most and name < best then best, most = name, n end
+    end
+    if most ~= 1 then return best end
+    best = nil
+    for name in pairs(given) do
+        if self:IsObjectName(name) and (not best or name < best) then best = name end
+    end
+    return best
 end
 
 -- As CountCreature, for a gathering record
@@ -731,15 +752,15 @@ local function SumBuiltinGather(self, pause)
 end
 
 local function SumSharedGather(self, pause)
-    local index, tries, pool, parts = {}, {}, {}, {}
+    local index, tries, names, pool, parts = {}, {}, {}, {}, {}
     local _, by = self:Installs()
     for install, peer in pairs(by) do
         local _, gather, misses = LootView(peer, pool, "gather")
-        AddPlayer(index, tries, gather, misses)
+        AddPlayer(index, tries, gather, misses, names)
         parts[install] = Part(peer)
         if pause and pause() then return nil end
     end
-    partsOf[index] = { by = parts, everything = everything }
+    partsOf[index] = { by = parts, everything = everything, names = names }
     return index, tries
 end
 
@@ -750,7 +771,7 @@ local function UpdateSharedGather(self, pause)
     if not parts or parts.everything ~= everything then return SumSharedGather(self, pause) end
     local function Apply(peer, sign)
         local _, gather, misses = LootView(peer, pool, "gather")
-        AddPlayer(index, tries, gather, misses, sign)
+        AddPlayer(index, tries, gather, misses, parts.names, sign)
     end
     if Changed(self, parts.by, Apply, pause) then return index, tries end
 end
@@ -813,8 +834,9 @@ end
 local function GatherRates(self, itemID)
     BuildGather(self)
     local merged = {}
-    -- names come in the sender's language: ours wins, then the one most times gathered
-    local nameK = {}
+    -- ours wins, then the one most times gathered; a node's or chest's, the one other players agree on, which also beats
+    -- one of ours that isn't certain
+    local nameK, names = {}, partsOf[sharedGather].names
     for _, index in ipairs({ ownGather, sharedGather, dtGather, fdGather }) do
         for key, t in pairs(index[itemID] or {}) do
             local m = merged[key]
@@ -826,8 +848,15 @@ local function GatherRates(self, itemID)
             -- Drop Tables' skins stand in for the built-in ones, so they count only where the built-in ones don't
             if index == dtGather then m.k = m.k + dtTries[key] end
             m.p = Prof(m.p, t.p)
-            if t.n and (nameK[key] or 0) < (index == ownGather and math.huge or t.k) then
-                m.n, nameK[key] = t.n, index == ownGather and math.huge or t.k
+            local name = t.n
+            if index == sharedGather and t.kind == "g" then
+                name = AgreedName(self, names[t.id])
+            elseif index == ownGather and t.kind == "g" then
+                local own = self.data.gather.g[t.id]
+                if own and not self:IsSureObjectName(t.id, own) then name = AgreedName(self, names[t.id]) or name end
+            end
+            if name and (nameK[key] or 0) < (index == ownGather and math.huge or t.k) then
+                m.n, nameK[key] = name, index == ownGather and math.huge or t.k
             end
         end
     end

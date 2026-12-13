@@ -108,10 +108,16 @@ local function TopEntries(bucket, limit, fmt)
     return out
 end
 
+local GATHER_WORDS = { Skinning = true, Mining = true, Herbalism = true, Cultivation = true, Fishing = true }
+-- True for a gather record that names no object: a corpse's ("Skinning Young Wolf (Westfall)"), or one with no name known
+function CS.IsPlainGather(text)
+    local name = text:match("^(.-) %(") or text
+    return name == "Node/object" or GATHER_WORDS[name:match("^(%a+) ") or ""] == true
+end
+
 -- Names of herb and ore nodes, built in and as players' gathering records name them, read again when ours change:
 -- what a gather record says it came from
 local nodeNames, nodeNamesFor
-local GATHER_WORDS = { Skinning = true, Mining = true, Herbalism = true, Cultivation = true, Fishing = true }
 function CS:IsChestRecord(text)
     if not nodeNames or nodeNamesFor ~= self.ownVersion then
         nodeNames, nodeNamesFor = {}, self.ownVersion
@@ -119,13 +125,17 @@ function CS:IsChestRecord(text)
             local name = self:ObjectName(id)
             if name then nodeNames[name] = true end
         end
-        for _, e in pairs(self.data.gather.g or {}) do
-            if e.n and e.p and e.p ~= "Chest" then nodeNames[e.n] = true end
+        for id, e in pairs(self.data.gather.g or {}) do
+            -- its known name too: source texts have that one where its own is wrong (CleanOwnNames, ShownGather)
+            if e.p and e.p ~= "Chest" then
+                local known = self:ObjectName(id)
+                if e.n then nodeNames[e.n] = true end
+                if known then nodeNames[known] = true end
+            end
         end
     end
-    local name = text:match("^(.-) %(") or text
-    if name == "Node/object" or GATHER_WORDS[name:match("^(%a+) ") or ""] then return false end
-    return not nodeNames[name]
+    if self.IsPlainGather(text) then return false end
+    return not nodeNames[text:match("^(.-) %(") or text]
 end
 
 -- { label, text } pairs for where an item has come from
@@ -145,7 +155,7 @@ function CS:SourceLines(itemID, limit)
         end
         if s.gather then
             -- objects share one record with herbs and ore: a chest's is looted, a node's gathered
-            for _, t in ipairs(TopEntries(s.gather, limit, function(k) return k end)) do
+            for _, t in ipairs(TopEntries(self:ShownGather(itemID), limit, function(k) return k end)) do
                 lines[#lines + 1] = { self:IsChestRecord(t) and "Looted" or "Gathered", t }
             end
         end

@@ -493,7 +493,8 @@ local function Gather(kind, id, prof, name, items)
         book[id] = e
     end
     e.k, e.p = e.k + 1, prof
-    if name then e.n = name end
+    -- the language marks the name as the game's own (CS:IsSureObjectName)
+    if name then e.n, e.l = name, GetLocale() end
     for item in pairs(items) do e.i[item] = (e.i[item] or 0) + 1 end
 end
 
@@ -772,6 +773,7 @@ function Recorder:LOOT_CLOSED()
 end
 
 function Recorder:OnEnable()
+    CS:CleanOwnNames()
     self:RegisterEvent("PLAYER_TARGET_CHANGED")
     self:RegisterEvent("UPDATE_MOUSEOVER_UNIT")
     self:RegisterEvent("UNIT_SPELLCAST_SENT")

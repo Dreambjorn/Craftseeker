@@ -3,7 +3,8 @@ local _, CS = ...
 local Share = CS:GetModule("Share")
 local private = Share.private
 
-local Unpack, KeepNames, Bytes, ReadPeer = private.Unpack, private.KeepNames, private.Bytes, private.ReadPeer
+local Pack, Unpack, KeepNames, Bytes, ReadPeer = private.Pack, private.Unpack, private.KeepNames, private.Bytes,
+    private.ReadPeer
 
 local PEERS_MAX = 8 * 1024 * 1024 -- bytes of memory all installs we keep may take: a few hundred players
 local PEER_MAX = 3 * 1024 * 1024  -- and one of them: the longest text a real one sends takes less
@@ -564,6 +565,36 @@ function Share.TrimLean(keep)
     leanCount = 0
     for _ in pairs(lean) do leanCount = leanCount + 1 end
     LeanChanged()
+end
+
+-- Drops the node and chest names known to be wrong from the copies we hold, whole and compact: versions before 1.9.0
+-- could save a healed player's name for one. Run at login, before anything adds the copies up. The first time the game's
+-- "Unknown" for creatures goes too: what arrives since comes without it, and it takes reading every text
+function Share.DropWrongNames()
+    local first = not CS.data.copiesCleaned
+    CS.data.copiesCleaned = true
+    for _, peer in pairs(CS.data.peers) do
+        for npc, text in pairs(first and peer.npcs or {}) do
+            local name, rest = text:match("^([^,]*)(,.*)$")
+            if name and not CS.RealName(name) then peer.npcs[npc] = rest end
+        end
+        for id, e in pairs(peer.gather and peer.gather.g or {}) do
+            if e.n and CS:IsWrongObjectName(id, e.n) then e.n = nil end
+        end
+    end
+    for _, l in pairs(CS.data.lean) do
+        -- its lists tell whether its text has one: reading every text would take seconds
+        local g, wrong, i = Kept(l) and l.loot.g or {}, false, 1
+        while g[i] do
+            if g[i] == "g" and g[i + 4] and CS:IsWrongObjectName(g[i + 1], g[i + 4]) then g[i + 4], wrong = false, true end
+            i = i + 6 + 2 * g[i + 5]
+        end
+        local text = (wrong or first) and Unpack(l.packed)
+        wrong = wrong or text and text:find("," .. UNKNOWNOBJECT .. ",", 1, true)
+        local clean = wrong and text and Share.WithoutWrongNames(text) or text
+        -- its kept reading goes with the old text
+        if clean ~= text then l.packed, l.read = Pack(clean) or l.packed, nil end
+    end
 end
 
 -- Stores a compact copy of what we read in free room, or also in what a new one may push out unless freeOnly. packed,
