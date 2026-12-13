@@ -101,6 +101,12 @@ function CS.IsSecret(...)
     return false
 end
 
+-- A name the game gave, or nil for none: hidden, empty or its "Unknown", which stands in until a name has loaded
+function CS.RealName(name)
+    if CS.IsSecret(name) or type(name) ~= "string" or name == "" or name == UNKNOWNOBJECT then return nil end
+    return name
+end
+
 -- Forever returns "" for realm names; its character names are region-unique
 function CS.CharKey()
     return UnitName("player") or "?"

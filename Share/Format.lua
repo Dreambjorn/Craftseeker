@@ -76,7 +76,7 @@ end
 --   prices[itemID] = "npc:copper:stack:at:copper:...,npc:...", at = standing * 10 + Bartering rank; "L" ends one
 --   whose stock sells out
 local function NpcText(e)
-    local fields = { Escape(e.n or ""), e.lo or 0, e.hi or 0,
+    local fields = { Escape(CS.RealName(e.n) or ""), e.lo or 0, e.hi or 0,
         e.p and ("@%d:%d:%d"):format(e.p[1], e.p[2], e.p[3]) or "@" }
     for zone, n in pairs(e.z or {}) do fields[#fields + 1] = Escape(zone) .. ":" .. n end
     local text = table.concat(fields, ",")
@@ -122,7 +122,7 @@ do
         local name, lo, hi, pin, zones, rank, faction = text:match("^([^,]*),([^,]*),([^,]*),([^,;]*)([^;]*);?([^,]*),?(.*)$")
         local z = ReadZones(zones or "", reuse and wipe(keptZones) or {})
         local e = reuse and kept or {}
-        e.n, e.lo, e.hi, e.p, e.z, e.r, e.f = name and Unescape(name), Known(lo), Known(hi), ParsePin(pin, reuse and keptPin),
+        e.n, e.lo, e.hi, e.p, e.z, e.r, e.f = name and CS.RealName(Unescape(name)), Known(lo), Known(hi), ParsePin(pin, reuse and keptPin),
             z, Known(rank), Known(faction)
         return e
     end

@@ -17,10 +17,8 @@ local objectSeen -- { name, at } of the last object tooltip
 
 local function ObjectTooltip(_, data)
     local line = type(data) == "table" and data.lines and data.lines[1]
-    local name = line and line.leftText
-    if type(name) == "string" and not CS.IsSecret(name) and name ~= "" then
-        objectSeen = { name = name, at = GetTime() }
-    end
+    local name = line and CS.RealName(line.leftText)
+    if name then objectSeen = { name = name, at = GetTime() } end
 end
 
 local function Bucket(itemID, kind)
@@ -90,7 +88,8 @@ local function Learn(npc, name, level, near, unit)
         e, news = { z = {} }, true
         CS.data.npcs[npc] = e
     end
-    if name and not CS.IsSecret(name) and e.n ~= name then e.n, news = name, true end
+    name = CS.RealName(name)
+    if name and e.n ~= name then e.n, news = name, true end
     if level and not CS.IsSecret(level) and level > 0 then
         if not e.lo or level < e.lo then e.lo, news = level, true end
         if not e.hi or level > e.hi then e.hi, news = level, true end
@@ -126,8 +125,8 @@ local function Remember(unit)
     if guidNames[guid] then return end
     local npc = NpcOf(guid)
     if npc and CS:IsSourceNpc(npc) then Learn(npc, UnitName(unit), UnitLevel(unit), false, unit) end
-    local name = UnitName(unit)
-    if not name or CS.IsSecret(name) then return end
+    local name = CS.RealName(UnitName(unit))
+    if not name then return end
     -- session-only cache; drop it rather than let it grow all evening
     if guidCount >= 1000 then
         wipe(guidNames)
@@ -295,8 +294,9 @@ end
 function Recorder:MERCHANT_UPDATE()
     local vendor = UnitName("npc")
     if not vendor or CS.IsSecret(vendor) then return end
-    local key = vendor .. " (" .. (Zone() or "?") .. ")"
     local npc = NpcOf(UnitGUID("npc"))
+    vendor = CS.RealName(vendor) or npc and (CS:NpcName(npc) or "NPC #" .. npc) or vendor
+    local key = vendor .. " (" .. (Zone() or "?") .. ")"
     local changed, sells = false, false
     -- the game shows prices after our discounts, so each is kept with what they depend on
     local standing = UnitReaction("npc", "player")
@@ -372,8 +372,8 @@ end
 -- A node or chest's name: the game's own for its GUID, or where that is hidden, the cast's
 local CAST_NAMES = 8 -- seconds from the cast being sent
 local function ObjectName(guid)
-    local name = UnitNameFromGUID(guid)
-    if name and not CS.IsSecret(name) and name ~= "" and name ~= UNKNOWNOBJECT then return name end
+    local name = CS.RealName(UnitNameFromGUID(guid))
+    if name then return name end
     return lastCast and GetTime() - lastCast.t < CAST_NAMES and lastCast.target or nil
 end
 
@@ -417,7 +417,7 @@ function Recorder:NEW_RECIPE_LEARNED(_, recipeID)
     local npc = NpcOf(guid)
     local name = (npc or guid and guid:find("^GameObject")) and UnitName("npc")
         or objectSeen and now - objectSeen.at < OBJECT_GRACE and objectSeen.name
-    if CS.IsSecret(name) or name == "" then name = nil end
+    name = CS.RealName(name)
     local e = CS.data.learned[recipeID] or { z = {} }
     CS.data.learned[recipeID] = e
     e.g, e.n, e.p = npc or e.g, name or e.n, e.p or PlayerPin()

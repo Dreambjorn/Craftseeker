@@ -105,8 +105,8 @@ local NAME_TRIES, NAMES_PER_FRAME = 3, 20
 local function AskGame(npcID)
     local data = C_TooltipInfo.GetHyperlink(("unit:Creature-0-0-0-0-%d-0000000000"):format(npcID))
     local line = data and not CS.IsSecret(data) and data.lines and data.lines[1]
-    local name = line and line.leftText
-    if name and not CS.IsSecret(name) and name ~= "" then
+    local name = line and CS.RealName(line.leftText)
+    if name then
         gameNames[npcID] = name
         return name
     end
