@@ -1517,17 +1517,24 @@ function Share:ChannelJoined()
     channelId = CS.ChannelNumber(CHANNEL)
     if not channelId then return end
     CS.HideChannel(CHANNEL)
-    local token = math.random(100000, 999999)
-    pingToken = token
+    pingToken = math.random(100000, 999999)
+    self:PingChannel(pingToken, 1)
+end
+
+-- A busy server brings a ping back late, so each is waited for longer; one token for all, so a late one counts too
+local PING_WAITS = { 20, 60, 180 }
+function Share:PingChannel(token, try)
     -- the wait starts once the ping leaves: messaging lockdown can hold it back for a whole boss fight
     Send("CHANNEL", channelId, "P" .. VERSION .. "," .. CS.data.install .. "," .. token, nil, function()
-        self:ScheduleTimer("ChannelChecked", 20, token)
+        self:ScheduleTimer("ChannelChecked", PING_WAITS[try], token, try)
     end)
 end
 
--- No ping back: this client doesn't carry addon messages there, so the channel is left until the next login
-function Share:ChannelChecked(token)
+-- No ping back after the last: this client doesn't carry addon messages there, so the channel is left until the next
+-- login
+function Share:ChannelChecked(token, try)
     if token ~= pingToken or channelOk or not channelId then return end
+    if PING_WAITS[try + 1] then return self:PingChannel(token, try + 1) end
     CS:Debug("sharing channel %s carries no addon messages; left until the next login", CHANNEL)
     channelOk, channelId = false, nil
     CS.LeaveHidden(CHANNEL)
