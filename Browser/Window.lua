@@ -627,8 +627,13 @@ function Browser.IndexReady()
     if state.f and state.f:IsShown() and state.currentQuery:match("^reagents:") then private.Render(true) end
 end
 
-function private.ZoneMenuItems(_, root)
+local zonesAwaited = false -- the zone menu was last filled before the first index was ready
+function private.ZoneMenuItems(button, root)
+    -- a redraw of the list refreshes an open menu, whose scroll list would keep its old rows with the new ones piled on
+    -- top: the game empties it only on closing (Menu.lua PerformLayout, forever branch)
+    if button.menu then button.menu.ScrollBox:RemoveDataProvider() end
     local index, done = CS:ReagentIndex(Browser.IndexReady)
+    zonesAwaited = index == nil
     root:SetScrollMode(400)
     root:CreateButton("All zones", function() Browser:Show("reagents:") end)
     local here = CS.ZoneHere()
@@ -642,9 +647,10 @@ function private.ZoneMenuItems(_, root)
     end
 end
 
--- An open zone menu follows the index as it is built, then lists the zones once it is done
+-- An open zone menu follows the first index as it is built, then lists the zones once it is done. A later index leaves
+-- it be, as a refresh would scroll it back to the top
 CS.OnIndexProgress = function()
-    if not (state.f and state.f:IsShown()) then return end
+    if not (zonesAwaited and state.f and state.f:IsShown()) then return end
     state.scrollBox:ForEachFrame(function(row)
         if row.ZoneButton and row.ZoneButton:IsShown() and row.ZoneButton:IsMenuOpen() then row.ZoneButton:GenerateMenu() end
     end)
