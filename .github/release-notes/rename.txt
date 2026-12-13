@@ -16,3 +16,6 @@ ac4d7cc Open the window faster, without freezing
 bfa915c Show only your side's reputation on recipe pages
 26848f4 Update drop rates and recipe data with the latest players' counts
 2633e1f Set map pins at the closest known spot, in the zone shown
+4d6a16a Hide every "No player named" message caused by sharing
+8159dc7 Keep names and prices when data passes through players on older versions
+6bd462b Correct drop rates, now counted per looted corpse, with the latest players' counts
