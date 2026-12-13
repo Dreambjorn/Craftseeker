@@ -250,6 +250,12 @@ function CS:GetLearnInfo(recipeID)
     } or nil
 end
 
+-- Whether a quest is known to teach a recipe, or to give its recipe item, to either faction
+function CS:IsQuestTaught(recipeID)
+    local row = self:LearnRow(recipeID)
+    return self.BUILTIN_QUESTS ~= nil and self.BUILTIN_QUESTS[recipeID] ~= nil or row ~= nil and row[2]:find("q") ~= nil
+end
+
 -- A recipe's BUILTIN_SOURCES row, or nil: [1] skill, [2] how, [4] recipe item, [7] faction, [8] vendors, [9] quests
 function CS:LearnRow(recipeID)
     return self.BUILTIN_SOURCES and self.BUILTIN_SOURCES[recipeID]

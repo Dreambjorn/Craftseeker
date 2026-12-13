@@ -12,7 +12,8 @@ local lootCounted = false          -- LOOT_READY can fire more than once for one
 local RECIPE_ITEM_USE = 402265
 local LEARN_GRACE, OBJECT_GRACE = 3, 30
 local trainerOpen, gossipOpen = false, false
-local itemUsedAt, questDoneAt = -LEARN_GRACE, -LEARN_GRACE
+local itemUsedAt, questDoneAt, trainerClosedAt = -LEARN_GRACE, -LEARN_GRACE, -LEARN_GRACE
+local rewardOpen = false -- a quest's reward page is open: Forever can tell of the hand-in a minute late, or never
 local objectSeen -- { name, at } of the last object tooltip
 
 local function ObjectTooltip(_, data)
@@ -407,7 +408,8 @@ function Recorder:NEW_RECIPE_LEARNED(_, recipeID)
     if CS.IsSecret(recipeID) or not CS.recipes[recipeID] then return end
     if CS.BUILTIN_CLASS and CS.BUILTIN_CLASS[recipeID] then return end
     local now = GetTime()
-    if trainerOpen or now - itemUsedAt < LEARN_GRACE or now - questDoneAt < LEARN_GRACE then return end
+    if trainerOpen or rewardOpen or now - itemUsedAt < LEARN_GRACE or now - questDoneAt < LEARN_GRACE
+        or now - trainerClosedAt < LEARN_GRACE or CS:IsQuestTaught(recipeID) then return end
     -- learned with the profession or with another recipe
     local row = CS:LearnRow(recipeID)
     if row and row[2]:find("[al]") then return end
@@ -428,10 +430,17 @@ function Recorder:NEW_RECIPE_LEARNED(_, recipeID)
     CS:CountsChanged(true)
 end
 
-function Recorder:TRAINER_CLOSED() trainerOpen = false end
+function Recorder:TRAINER_CLOSED() trainerOpen, trainerClosedAt = false, GetTime() end
 function Recorder:GOSSIP_SHOW() gossipOpen = true end
 function Recorder:GOSSIP_CLOSED() gossipOpen = false end
 function Recorder:QUEST_TURNED_IN() questDoneAt = GetTime() end
+function Recorder:QUEST_COMPLETE(event)
+    rewardOpen = true
+    self:QuestRewards(event)
+end
+function Recorder:QUEST_FINISHED()
+    if rewardOpen then rewardOpen, questDoneAt = false, GetTime() end
+end
 
 function Recorder:UNIT_SPELLCAST_SUCCEEDED(_, unit, _, spellID)
     if CS.IsSecret(unit, spellID) or unit ~= "player" or not spellID then return end
@@ -798,7 +807,8 @@ function Recorder:OnEnable()
     self:RegisterEvent("TRAINER_SHOW")
     self:RegisterEvent("TRAINER_UPDATE")
     self:RegisterEvent("QUEST_DETAIL", "QuestRewards")
-    self:RegisterEvent("QUEST_COMPLETE", "QuestRewards")
+    self:RegisterEvent("QUEST_COMPLETE")
+    self:RegisterEvent("QUEST_FINISHED")
     self:RegisterEvent("LOOT_READY")
     self:RegisterEvent("LOOT_SLOT_CLEARED")
     self:RegisterEvent("LOOT_CLOSED")

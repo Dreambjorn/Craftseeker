@@ -790,6 +790,7 @@ end
 -- (npc, name, zone, uiMap, x, y), ours, then other players'. Each: { npc, name, zones = { [zone] = times }, pin }
 function CS:LearnedAt(recipeID)
     local out, byKey = {}, {}
+    if self:IsQuestTaught(recipeID) then return out end
     local function Take(npc, name, zones, pin)
         local key = npc or name or "?"
         local e = byKey[key]
