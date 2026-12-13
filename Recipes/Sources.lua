@@ -53,6 +53,15 @@ function CS.ZoneKey(zone)
     return (zone:lower():gsub("^the ", ""))
 end
 
+-- The zone the player is in, as the map has it: the game's text names some towns, inns and caves instead. Instances
+-- have no map of their own, and some cave mouths show only the continent's: those go by the text
+function CS.ZoneHere()
+    local map = not IsInInstance() and C_Map.GetBestMapForUnit("player")
+    local info = map and not CS.IsSecret(map) and C_Map.GetMapInfo(map)
+    if info and info.mapType == Enum.UIMapType.Zone and info.name ~= "" then return info.name end
+    return GetRealZoneText()
+end
+
 local NO_PINS = {}
 -- Of the pins given, and the others in their .all, the one in the first of the zones that has any, and which
 -- zone that is: a row's pin lands where its zone column says. The first given alone when none of the zones has one

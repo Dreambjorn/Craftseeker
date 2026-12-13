@@ -52,7 +52,7 @@ end
 local ARRIVING = 5
 local arrivedAt = -ARRIVING
 local function Zone()
-    local zone = GetRealZoneText()
+    local zone = CS.ZoneHere()
     return GetTime() - arrivedAt >= ARRIVING and zone ~= "" and zone or nil
 end
 

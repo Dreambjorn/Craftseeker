@@ -1268,7 +1268,7 @@ local function AddDrops(itemID, qs, heading, key)
     key = key or "drops"
     local list = DropList(itemID, qs, key)
     if #list == 0 then return false end
-    local here = GetRealZoneText()
+    local here = CS.ZoneHere()
     -- a light entry's main zone stands in for its places until a row shows it
     local function ZoneOf(e) return e.zones and e.zones[1] or e.main end
     local all = list
@@ -1839,7 +1839,7 @@ local function BuildDetail(panel)
         return box
     end
     state.detail.ZoneOnly = Switch("zoneOnly", function()
-        return "Only sources in " .. (GetRealZoneText() or "this zone") .. ", where you are now"
+        return "Only sources in " .. (CS.ZoneHere() or "this zone") .. ", where you are now"
     end)
     state.detail.NearLevel = Switch("nearLevel", function()
         return ("Only creatures within %d levels of yours; those of unknown level stay listed"):format(NEAR_LEVELS)
@@ -1961,7 +1961,7 @@ local function AddWhereToGet(itemID, makersShown)
     state.detail.ZoneOnly:Show()
     state.detail.NearLevel:SetShown(creatures)
     cursor = cursor - 28
-    local zone = settings.zoneOnly and GetRealZoneText() or nil
+    local zone = settings.zoneOnly and CS.ZoneHere() or nil
     if zone == "" then zone = nil end
     local level = creatures and settings.nearLevel and UnitLevel("player") or nil
     sourceFilter = (zone or level) and { zone = zone and CS.ZoneKey(zone), level = level } or nil
