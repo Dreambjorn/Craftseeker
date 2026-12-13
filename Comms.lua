@@ -23,20 +23,15 @@ local CHANNEL_GAP_MAX, CHANNEL_GAP_STEP, CHANNEL_CALM, CHANNEL_REQUESTS = 8, 0.1
 local channels = {} -- [channel number] = { gap, fullAt, timer, high = requests, low = data }, once one was refused
 
 -- Whispers the server answers with "No player named ...": offline, or the other faction, which a shared channel also
--- holds and nothing tells apart beforehand. As other Forever addons do, we whisper, hide that line for our own
+-- holds and nothing tells apart beforehand. We whisper, hide that line for our own
 -- whispers only, and leave the name alone for UNREACHABLE seconds, across reloads; a message from them by whisper,
--- guild or group clears it.
-local ERROR_WINDOW, UNREACHABLE, RECENT_MAX = 15, 3 * 3600, 30
-local recent, hiddenAt = {}, {}
+-- guild or group clears it. A busy server answers late, one line per whisper: every one within ERROR_WINDOW is hidden.
+local ERROR_WINDOW, UNREACHABLE = 60, 3 * 3600
+local whispered = {} -- [name] = GetTime() of our last whisper to them
 
--- Only the last few seconds of whispers are kept; older names and failures are forgotten
 local function Prune(now)
-    for name, list in pairs(recent) do
-        while list[1] and now - list[1].at > ERROR_WINDOW do table.remove(list, 1) end
-        if not list[1] then recent[name] = nil end
-    end
-    for name, at in pairs(hiddenAt) do
-        if now - at > ERROR_WINDOW then hiddenAt[name] = nil end
+    for name, at in pairs(whispered) do
+        if now - at > ERROR_WINDOW then whispered[name] = nil end
     end
 end
 
@@ -102,23 +97,17 @@ end
 local function Remember(m)
     local now = GetTime()
     MaybePrune(now)
-    local list = recent[m.target]
-    if not list then
-        list = {}
-        recent[m.target] = list
-    end
-    if #list >= RECENT_MAX then table.remove(list, 1) end
-    list[#list + 1] = { m = m, at = now }
+    whispered[m.target] = now
 end
 
 -- The server may name the player with a space or a dash, and without the realm
 local function WhisperedLately(name)
+    local since = GetTime() - ERROR_WINDOW
     for _, key in ipairs({ name, (name:gsub(" ", "-")), (name:gsub("-", " ")) }) do
-        local list = recent[key]
-        if list and list[#list] and GetTime() - list[#list].at <= ERROR_WINDOW then return true end
+        if whispered[key] and whispered[key] >= since then return true end
     end
-    for key, list in pairs(recent) do
-        if key:match("^[^-]+") == name and list[#list] and GetTime() - list[#list].at <= ERROR_WINDOW then return true end
+    for key, at in pairs(whispered) do
+        if key:match("^[^-]+") == name and at >= since then return true end
     end
     return false
 end
@@ -131,26 +120,20 @@ local function MarkUnreachable(name)
     if fresh then CS:Debug("%s can't be whispered: offline, opposite faction or another ruleset. Skipped for 3 hours.", CS:DebugPlayer(name)) end
     local now = time()
     for _, key in ipairs({ name, (name:gsub(" ", "-")), (name:gsub("-", " ")) }) do list[key] = now end
-    for key in pairs(recent) do
+    for key in pairs(whispered) do
         if key:match("^[^-]+") == name then list[key] = now end
     end
     -- what was queued for them moves on at once
     if fresh and CS.onUnreachable then CS.onUnreachable(name) end
 end
 
-local function NotFound(name)
-    recent[name], hiddenAt[name] = nil, GetTime()
-    MarkUnreachable(name)
-end
-
 local notFoundPattern
 local function OfflineFilter(_, _, text)
     if not notFoundPattern or type(text) ~= "string" or CS.IsSecret(text) then return false end
     local name = text:match(notFoundPattern)
-    if not name then return false end
-    -- every chat window runs the filter for the same line, so only the first acts
-    if WhisperedLately(name) then NotFound(name) return true end
-    return hiddenAt[name] ~= nil and GetTime() - hiddenAt[name] < 2
+    if not name or not WhisperedLately(name) then return false end
+    MarkUnreachable(name)
+    return true
 end
 
 if type(ERR_CHAT_PLAYER_NOT_FOUND_S) == "string" then
