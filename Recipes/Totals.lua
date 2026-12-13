@@ -393,8 +393,8 @@ local function DTCopies(self, pause)
     return out
 end
 
--- Drop Tables users' totals by creature, paused as DTCopies: in one go, the heard copies baked in took 15 ms of a frame.
--- The clock is read every DT_BATCH creatures, which take microseconds each and number thousands
+-- Drop Tables users' totals by creature, per opened corpse: for one creature they report 15% to 99% of corpses with
+-- loot, so kills count for nothing. Paused, as the baked copies took 15 ms of a frame; the clock is read every DT_BATCH
 local DT_BATCH = 32
 local function SumDT(self, pause)
     if pause then
@@ -408,10 +408,10 @@ local function SumDT(self, pause)
     if not copies then return nil end
     local totals, from = {}, {}
     for npc, origins in pairs(copies) do
-        local t = { kills = 0, lootable = 0, opened = 0, items = {} }
+        local t = { opened = 0, items = {} }
         for _, o in pairs(origins) do
             for bucket, m in pairs(o.b) do
-                t.kills, t.lootable, t.opened = t.kills + m[1], t.lootable + m[2], t.opened + m[3]
+                t.opened = t.opened + m[3]
                 for item, drops in pairs(o.i[bucket] or {}) do
                     if not SKINS[item] then
                         t.items[item] = (t.items[item] or 0) + drops
@@ -469,21 +469,21 @@ function CS:BuildTotals()
     end
 end
 
--- What Drop Tables users gained of a creature since the build behind BUILTIN_DT, summed as Drop Tables sums it: an
--- install weighs 300 kills at most, and of each group size only the kills past what the build holds count
+-- What Drop Tables users gained of a creature since the build behind BUILTIN_DT: an install weighs 300 opened corpses
+-- at most, and of each group size only the share of kills past what the build holds counts
 local function DTGrowth(self, npc, base)
     if dtGrowth[npc] ~= nil then return dtGrowth[npc] end
-    local g, built = { kills = 0, lootable = 0, opened = 0, items = {} }, DTBuilt(self, base)
+    local g, built = { opened = 0, items = {} }, DTBuilt(self, base)
     for origin, o in pairs(dtCopies[npc] or {}) do
         local all = 0
-        for _, m in pairs(o.b) do all = all + m[1] end
+        for _, m in pairs(o.b) do all = all + m[3] end
         local factor, known = all > PLAYER_WEIGHT and PLAYER_WEIGHT / all or 1, built[origin]
         if type(known) == "number" then known = { [1] = known } end
         for bucket, m in pairs(o.b) do
             local old = known and known[bucket] or 0
             local f = factor * (not known and 1 or m[1] > old and (m[1] - old) / m[1] or 0)
             if f > 0 then
-                g.kills, g.lootable, g.opened = g.kills + m[1] * f, g.lootable + m[2] * f, g.opened + m[3] * f
+                g.opened = g.opened + m[3] * f
                 for item, drops in pairs(o.i[bucket] or {}) do
                     if not SKINS[item] then g.items[item] = (g.items[item] or 0) + drops * f end
                 end
@@ -505,16 +505,16 @@ function CS:DTCovered(itemID)
 end
 
 -- Drop rates for an item: the built-in counts plus what Drop Tables users gained since (or their live counts where the
--- built-in rate isn't theirs and they have more kills), this account's own loot, other Craftseeker users' (baked or
+-- built-in rate isn't theirs and they have more corpses), this account's own loot, other Craftseeker users' (baked or
 -- live, each install once) and other loot addon users' counts.
--- { { npc, name, chance %, kills }, ... }, best first; nil when nobody has seen it drop
+-- { { npc, name, chance %, kills: the corpses looted }, ... }, best first; nil when nobody has seen it drop
 function CS:GetDropRates(itemID)
     self:BuildTotals()
     local byNpc, out = {}, {}
     local function Entry(npc, name)
         local e = byNpc[npc]
         if not e then
-            e = { npc = npc, name = name or "", drops = 0, kills = 0, sample = 0 }
+            e = { npc = npc, name = name or "", drops = 0, kills = 0 }
             byNpc[npc] = e
             out[#out + 1] = e
         end
@@ -523,7 +523,7 @@ function CS:GetDropRates(itemID)
     local r = self.BUILTIN_RATES and self.BUILTIN_RATES[itemID]
     for i = 1, r and #r or 0, 4 do
         local e = Entry(r[i], r[i + 1])
-        e.drops, e.kills, e.sample, e.baked = r[i + 2] / 10000 * r[i + 3], r[i + 3], r[i + 3], true
+        e.drops, e.kills, e.baked = r[i + 2] / 10000 * r[i + 3], r[i + 3], true
     end
     for _, from in ipairs({ sharedFrom, fdFrom, dtFrom }) do
         for npc in pairs(from[itemID] or {}) do Entry(npc, sharedTotals[npc] and sharedTotals[npc].name) end
@@ -536,24 +536,21 @@ function CS:GetDropRates(itemID)
         for i = 5, base and 4 + 2 * base[4] or 0, 2 do
             if base[i] == itemID then baseDrops = base[i + 1] end
         end
-        -- Drop Tables' database counts here, a kill without the item too, plus what its users gained since. A built-in
-        -- rate it has no drop for came from elsewhere, and their live counts replace it when they have more kills
+        -- Drop Tables' database counts here, a corpse without the item too, plus what its users gained since. A built-in
+        -- rate it has no drop for came from elsewhere, and their live counts replace it when they have more corpses
         if base and (baseDrops > 0 or not e.baked) then
             local grow = DTGrowth(self, e.npc, base)
-            local kills, lootable, opened = base[1] + grow.kills, base[2] + grow.lootable, base[3] + grow.opened
-            if (grow.kills > 0 or not e.baked) and opened > 0 and lootable > 0 then
-                e.drops = (baseDrops + (grow.items[itemID] or 0)) / opened * lootable
-                e.kills, e.sample = kills, kills * opened / lootable
+            if grow.opened > 0 or not e.baked then
+                e.drops, e.kills = baseDrops + (grow.items[itemID] or 0), base[3] + grow.opened
             end
-        elseif dt and dt.opened > 0 and dt.kills > e.kills then
-            -- sample: the rate rests on the opened corpses, scaled to kills, so it never claims more certainty than it has
-            e.drops, e.kills, e.sample = (dt.items[itemID] or 0) / dt.opened * dt.lootable, dt.kills, dt.kills * dt.opened / dt.lootable
+        elseif dt and dt.opened > e.kills then
+            e.drops, e.kills = dt.items[itemID] or 0, dt.opened
         end
         -- every opened corpse counts, also those without the item
         local s, fd, own = sharedTotals[e.npc], fdTotals[e.npc], ownTotals[e.npc]
         local drops = (s and s.items[itemID] or 0) + (fd and fd.items[itemID] or 0) + (own and own.items[itemID] or 0)
         local kills = (s and s.opened or 0) + (fd and fd.opened or 0) + (own and own.opened or 0)
-        e.drops, e.kills, e.sample = e.drops + drops, e.kills + kills, e.sample + kills
+        e.drops, e.kills = e.drops + drops, e.kills + kills
         if own and own.own > 0 then e.own = own.own end
     end
     for i = #out, 1, -1 do

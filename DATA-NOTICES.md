@@ -47,7 +47,7 @@ Forever Drop Tables contributors, https://github.com/valcheffnet/DropTables, lic
   (loot counts per creature and per install, so players' newer counts add to them), `BUILTIN_GATHER` (skinning counts), `BUILTIN_PLACES` (the maps players killed each creature on), and `BUILTIN_NAMES`
   and `BUILTIN_LEVELS` (creature names and levels).
 - Changed by Craftseeker: loot counts reduced to recipe items and skinning counts to reagents, every creature with
-  a count kept, chances worked out with Drop Tables' formula and rounded to hundredths of a percent. In the
+  a count kept, chances worked out per looted corpse and rounded to hundredths of a percent. In the
   `BUILTIN_DT` tables, loot counts reduced to recipe items, install ids numbered, and the installs Craftseeker users
   heard in game kept where they hold more kills than the database.
 

@@ -266,7 +266,7 @@ end
 -- lookup touches just the creatures that matter to the item. Our own loot is kept apart: it changes every corpse.
 --   sharedTotals, fdTotals [npc] = { opened, own, name, items = { [itemID] = drops } }   Craftseeker, other loot addon users
 --   ownTotals: the same for this account's loot
---   dtTotals[npc] = { kills, lootable, opened, items = { [itemID] = drops } }   Drop Tables users
+--   dtTotals[npc] = { opened, items = { [itemID] = drops } }   Drop Tables users
 --   sharedFrom, fdFrom, dtFrom, ownFrom [itemID] = { [npc] = true }
 --   dtGrowth[npc]: the same, only what each install gained since the build behind BUILTIN_DT; filled as asked
 

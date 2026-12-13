@@ -1233,7 +1233,7 @@ local function DropList(itemID, qs, key)
             byNpc[r.npc] = entry
             list[#list + 1] = entry
         end
-        entry.chance, entry.kills, entry.own, entry.sample = r.chance, r.kills, r.own, r.sample
+        entry.chance, entry.kills, entry.own = r.chance, r.kills, r.own
     end
     -- QuestieDB has no spawns for many Forever creatures; the built-in places, then its main zone, fill in
     for _, e in ipairs(list) do
@@ -1303,7 +1303,7 @@ local function AddDrops(itemID, qs, heading, key)
         end
     end
     local columns = { { function(e) return Lower(e.name) end }, { function(e) return (CS.LevelRange(e.level)) end },
-        { function(e) return Lower(e.zones[1]) end }, { function(e) return CS.RateFloor(e.chance and e.chance / 100, e.sample) end, true },
+        { function(e) return Lower(e.zones[1]) end }, { function(e) return CS.RateFloor(e.chance and e.chance / 100, e.kills) end, true },
         { function(e) return e.chance and e.kills end, true }, default = 4 }
     -- rows past the table's fold aren't built: a reagent can drop from hundreds of creatures, redrawn on every loot;
     -- the switches and a level or zone sort need every row's level and places, so only then are all completed
