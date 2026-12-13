@@ -292,13 +292,51 @@ function CS:IsSureObjectName(objectID, e)
     return self:IsObjectName(e.n)
 end
 
+-- Recipes named like a spell class trainers teach, in every language: versions to 1.9.0 took one for the other
+local SPELL_NAMED = { [16985] = true, [461718] = true } -- Corruption, Tranquility
+
+-- Which of those recipes a trainer's book, [recipeID] = copper, holds without one more recipe of their profession: a
+-- class trainer's, as a profession's trainer teaches others
+function CS:SpellNamed(book)
+    local found
+    for id in pairs(SPELL_NAMED) do
+        local prof, real = self.recipes[id] and self.recipes[id].p, not book[id]
+        for other in pairs(real and {} or book) do
+            real = real or not SPELL_NAMED[other] and self.recipes[other] ~= nil and self.recipes[other].p == prof
+        end
+        if not real then
+            found = found or {}
+            found[id] = true
+        end
+    end
+    return found
+end
+
+-- Takes those out of ours or another install's records, and the proof they gave. True when there were any
+function CS:DropSpellNamed(src)
+    local any = false
+    for npc, book in pairs(src.trainers or {}) do
+        for id in pairs(self:SpellNamed(book) or {}) do
+            any, book[id] = true, nil
+            if src.proven then src.proven[id] = nil end
+            local prices = src.trainerPrices and src.trainerPrices[npc]
+            if prices then
+                prices[id] = nil
+                if not next(prices) then src.trainerPrices[npc] = nil end
+            end
+        end
+        if not next(book) then src.trainers[npc] = nil end
+    end
+    return any
+end
+
 -- Our own wrong names, cleared at login. A record's goes when a known name disproves it. A source text
 -- ("Copper Vein (Westfall)") was saved with the record of the object looted, so one that fits none of the objects that
 -- gave its item is wrong, if all their names are sure; its place and times stay. Versions to 1.9.0 also saved the game's
 -- "Unknown" for creatures
 function CS:CleanOwnNames()
     local data, byItem = self.data, {}
-    local unsure = false
+    local unsure = self:DropSpellNamed(data)
     for _, e in pairs(data.npcs) do
         if e.n and not self.RealName(e.n) then e.n, unsure = nil, true end
     end

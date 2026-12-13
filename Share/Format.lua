@@ -691,8 +691,39 @@ do
         for id, e in pairs(install and peer.gather.g or {}) do
             if e.n and CS:IsWrongObjectName(id, e.n) then e.n = nil end
         end
+        if install then CS:DropSpellNamed(peer) end
         return (pause and PackPeer or Share.PackPeer)(peer, pause)
     end
+end
+
+-- A copy's text without the recipes a class trainer's spells were taken for (see CS:SpellNamed), and their proof
+function Share.WithoutSpellNamed(text)
+    local wrong, all = {}, {}
+    for npc, list in (";" .. text):gmatch(";t(%d+),([^;]*)") do
+        local book = {}
+        for id in ("," .. list):gmatch(",(%d+):") do book[tonumber(id)] = 0 end
+        wrong[npc] = CS:SpellNamed(book)
+        for id in pairs(wrong[npc] or {}) do all[id] = true end
+    end
+    if not next(wrong) then return text end
+    local out = {}
+    for entry in text:gmatch("[^;]+") do
+        local kind, npc, list = entry:match("^([tp])(%d+),(.*)$")
+        local gone = wrong[npc]
+        if not kind then
+            kind, list = entry:match("^(pr),(.*)$")
+            gone, npc = kind and all, ""
+        end
+        if gone then
+            local kept = {}
+            for field in list:gmatch("[^,]+") do
+                if not gone[tonumber(field:match("^%d+"))] then kept[#kept + 1] = field end
+            end
+            entry = #kept > 0 and kind .. npc .. "," .. table.concat(kept, ",") or nil
+        end
+        out[#out + 1] = entry
+    end
+    return table.concat(out, ";")
 end
 
 -- A copy's text without the object names known to be wrong, and the game's "Unknown" for creatures

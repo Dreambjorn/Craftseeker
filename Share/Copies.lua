@@ -569,11 +569,13 @@ end
 
 -- Drops the node and chest names known to be wrong from the copies we hold, whole and compact: versions before 1.9.0
 -- could save a healed player's name for one. Run at login, before anything adds the copies up. The first time the game's
--- "Unknown" for creatures goes too: what arrives since comes without it, and it takes reading every text
+-- "Unknown" for creatures and class trainers' spells taken for recipes go too: what arrives since comes without them, and
+-- it takes reading every text
 function Share.DropWrongNames()
     local first = not CS.data.copiesCleaned
     CS.data.copiesCleaned = true
     for _, peer in pairs(CS.data.peers) do
+        if first then CS:DropSpellNamed(peer) end
         for npc, text in pairs(first and peer.npcs or {}) do
             local name, rest = text:match("^([^,]*)(,.*)$")
             if name and not CS.RealName(name) then peer.npcs[npc] = rest end
@@ -592,6 +594,7 @@ function Share.DropWrongNames()
         local text = (wrong or first) and Unpack(l.packed)
         wrong = wrong or text and text:find("," .. UNKNOWNOBJECT .. ",", 1, true)
         local clean = wrong and text and Share.WithoutWrongNames(text) or text
+        clean = first and clean and Share.WithoutSpellNamed(clean) or clean
         -- its kept reading goes with the old text
         if clean ~= text then l.packed, l.read = Pack(clean) or l.packed, nil end
     end

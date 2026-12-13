@@ -677,15 +677,27 @@ function Recorder:QuestRewards(event)
     if news then CS:News() end
 end
 
--- A trainer's services prove the recipes they name, within the profession most names belong to; a name two recipes
--- of that profession share proves neither (Blizzard_TrainerUI reads services the same way, the step index aside)
+-- The recipe a trainer's service teaches, by the spell its tooltip is of
+local function ServiceRecipe(i)
+    local data = C_TooltipInfo.GetTrainerService(i)
+    if not data or CS.IsSecret(data.type, data.id) or data.type ~= Enum.TooltipDataType.Spell then return nil end
+    return CS.recipes[data.id] and data.id
+end
+
+-- A trainer's services prove the recipes they teach. At a profession trainer a service whose tooltip tells none goes by
+-- its name, within the profession most names belong to; a name two recipes of that profession share proves neither.
+-- Never by name at a class trainer: the spells Corruption and Tranquility are also recipes' names, and a spell's ranks
+-- share one (Blizzard_TrainerUI reads services the same way, the step index aside)
 function Recorder:TRAINER_UPDATE()
-    local names, step = {}, GetTrainerServiceStepIndex()
+    local names, taught, told, step = {}, {}, {}, GetTrainerServiceStepIndex()
+    local byName = IsTradeskillTrainer()
     for i = 1, GetNumTrainerServices() do
         local name = i ~= step and GetTrainerServiceInfo(i)
         if name and not CS.IsSecret(name) then
-            local cost = GetTrainerServiceCost(i)
-            names[name] = cost and not CS.IsSecret(cost) and cost or 0
+            local cost, id = GetTrainerServiceCost(i), ServiceRecipe(i)
+            cost = cost and not CS.IsSecret(cost) and cost or 0
+            if id then taught[id], told[name] = cost, true end
+            if byName then names[name] = cost end
         end
     end
     local byProf, best = {}, nil
@@ -700,6 +712,9 @@ function Recorder:TRAINER_UPDATE()
     for p, list in pairs(byProf) do
         if not best or Size(list) > Size(byProf[best]) then best = p end
     end
+    for name, id in pairs(best and byProf[best] or {}) do
+        if id and not told[name] then taught[id] = names[name] end
+    end
     -- and what this trainer teaches, at what price: shared, so every recipe's trainers fill in
     local npc = NpcOf(UnitGUID("npc"))
     local book = npc and CS.data.trainers[npc] or {}
@@ -708,22 +723,19 @@ function Recorder:TRAINER_UPDATE()
     local standing = UnitReaction("npc", "player")
     if CS.IsSecret(standing) then standing = nil end
     local news = false
-    for _, id in pairs(best and byProf[best] or {}) do
-        if id then
-            CS:Prove(id)
-            local cost = names[CS.recipes[id].n]
-            if npc and standing and cost > 0 then
-                local p = prices[id] or {}
-                if p[standing] ~= cost then
-                    if PriceChanged(p, standing, cost, 1) then p = {} end
-                    p[standing] = cost
-                    prices[id], news = p, true
-                end
-            elseif npc and book[id] ~= cost then
-                news = true
+    for id, cost in pairs(taught) do
+        CS:Prove(id)
+        if npc and standing and cost > 0 then
+            local p = prices[id] or {}
+            if p[standing] ~= cost then
+                if PriceChanged(p, standing, cost, 1) then p = {} end
+                p[standing] = cost
+                prices[id], news = p, true
             end
-            if npc then book[id] = cost end
+        elseif npc and book[id] ~= cost then
+            news = true
         end
+        if npc then book[id] = cost end
     end
     if news then
         CS.data.trainers[npc] = book
