@@ -252,8 +252,8 @@ local function ReplyTarget(chatType, sender, bnAccount)
 end
 
 -- Relaying --------------------------------------------------------------------
--- What we hold of other players travels on, as other loot addons do it, so data reaches players who were
--- never online with its owner. "A" names one source and its stamp, "W" asks for what is newer, "Y" carries it. Each
+-- What we hold of other players travels on, so data reaches players who were never online with
+-- its owner. "A" names one source and its stamp, "W" asks for what is newer, "Y" carries it. Each
 -- source is kept apart and replaced, never added, so copies from several relays change nothing. Keys: "c:" a
 -- Craftseeker install, "f:" another loot addon's player, "t:" a Drop Tables install. Older versions skip all three.
 local ADVERT_EVERY, ADVERTS, ADVERTS_CHANNEL = 600, 4, 2
@@ -1451,8 +1451,8 @@ local function Ago(at)
     return N(math.floor(s / 3600)) .. " h ago"
 end
 
--- /cs status: whether sharing works and what it brought. Like other sync addons' status, a label and a short
--- fragment per line, no sentences: a wrapped line loses the indent in a chat frame. Zero counts stay out.
+-- /cs status: whether sharing works and what it brought. A label and a short fragment
+-- per line, no sentences: a wrapped line loses the indent in a chat frame. Zero counts stay out.
 -- full adds the debug lines without the setting, for /cs report
 function Share:Status(full)
     -- a command in gold, as /cs help shows commands
