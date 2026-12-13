@@ -505,6 +505,7 @@ local function Gather(kind, id, prof, name, items)
     -- the language marks the name as the game's own (CS:IsSureObjectName)
     if name then e.n, e.l = name, GetLocale() end
     for item in pairs(items) do e.i[item] = (e.i[item] or 0) + 1 end
+    return e
 end
 
 -- Chests and other objects that gave a reagent or recipe: where they stand
@@ -521,6 +522,43 @@ local function RecordObject(guid)
     CS.data.objects[id] = zones
     if not zones[zone] then CS:News() end
     zones[zone] = (zones[zone] or 0) + 1
+end
+
+-- A slot whose item the game is still loading has a name but no link, and fast looting empties it before the link comes:
+-- it is counted once the item has loaded
+local LATE = 2
+local function SlotItem(slot)
+    local link = GetLootSlotLink(slot)
+    if link then return CS.ItemIDFromText(link) end
+    if GetLootSlotType(slot) ~= Enum.LootSlotType.Item then return nil end
+    local name = select(2, GetLootSlotInfo(slot))
+    return nil, name and not CS.IsSecret(name) and name ~= "" and name or nil
+end
+
+local function CountLate(late)
+    -- [name] = the reagent or recipe item of that name, false when two share it
+    local ids = {}
+    for _, s in ipairs(late) do ids[s.name] = 0 end
+    for _, set in ipairs({ CS.usedIn, CS.recipeItems }) do
+        for id in pairs(set) do
+            local name = C_Item.IsItemDataCachedByID(id) and C_Item.GetItemNameByID(id)
+            local known = name and ids[name]
+            if known and known ~= id then ids[name] = known == 0 and id end
+        end
+    end
+    local news = false
+    for _, s in ipairs(late) do
+        local id = ids[s.name]
+        if id and id ~= 0 then
+            CS:ProveItem(id)
+            s.Count(id)
+            news = true
+        end
+    end
+    if news then
+        CS:News()
+        CS:CountsChanged(true)
+    end
 end
 
 function Recorder:LOOT_READY()
@@ -559,17 +597,19 @@ function Recorder:LOOT_READY()
     if gathering == "Disenchanting" then
         local item = disenchanting and now - disenchanting.at < 10 and disenchanting.id
         disenchanting = nil
-        local items = {}
+        local items, late, e = {}, {}, nil
         for slot = 1, GetNumLootItems() do
-            local link = GetLootSlotLink(slot)
-            local itemID = link and CS.ItemIDFromText(link)
+            local itemID, name = SlotItem(slot)
             if itemID and CS.usedIn[itemID] then
                 CS:ProveItem(itemID)
                 items[itemID] = true
+            elseif name and item then
+                late[#late + 1] = { name = name, Count = function(id) e.i[id] = (e.i[id] or 0) + 1 end }
             end
         end
+        if late[1] then C_Timer.After(LATE, function() CountLate(late) end) end
         if item then
-            Gather("e", item, "Disenchanting", nil, items)
+            e = Gather("e", item, "Disenchanting", nil, items)
             CS:News()
             CS:CountsChanged(true)
         end
@@ -581,14 +621,31 @@ function Recorder:LOOT_READY()
         if link and NpcOf(guid) and CS.SKINS[CS.ItemIDFromText(link)] then gathering = "Skinning" end
     end
     local opened, gathered, placed, fished = {}, {}, {}, false
+    local late, records = {}, {} -- records[guid] = the gathering record it was counted in
     local lone -- the one kind of creature the loot came from, or false for several
     for slot = 1, GetNumLootItems() do
-        local link = GetLootSlotLink(slot)
-        local itemID = link and CS.ItemIDFromText(link)
+        local itemID, name = SlotItem(slot)
         local counted = itemID and (CS.usedIn[itemID] or CS.recipeItems[itemID]) and itemID or nil
         if counted then CS:ProveItem(counted) end
         -- area loot gives guid, quantity pairs, one per corpse or node
         local src = { GetLootSourceInfo(slot) }
+        if name then
+            local zone = fishing and Zone()
+            late[#late + 1] = { name = name, Count = function(id)
+                if zone and CS.usedIn[id] then Bump(Bucket(id, "fish"), zone) end
+                for i = 1, fishing and 0 or #src, 2 do
+                    local guid = not CS.IsSecret(src[i]) and src[i] or ""
+                    local e = records[guid]
+                    if opened[guid] then CountCorpse(opened, guid, id) end
+                    if e and not gathered[guid][id] then gathered[guid][id], e.i[id] = true, (e.i[id] or 0) + 1 end
+                    if e and not placed[guid] and guid:match("^GameObject") then
+                        placed[guid] = true
+                        RecordObject(guid)
+                    end
+                    if CS.usedIn[id] and NpcOf(guid) then RecordSource(id, guid, gathering) end
+                end
+            end }
+        end
         for i = 1, #src, 2 do
             local guid = src[i]
             local creature = NpcOf(guid)
@@ -623,14 +680,14 @@ function Recorder:LOOT_READY()
         -- a stack of containers shares one GUID, so each opening counts; loot left in one and reopened counts twice
         local container = guid:match("^Item") and ContainerID(guid)
         if container then
-            Gather("c", container, "Container", nil, items)
+            records[guid] = Gather("c", container, "Container", nil, items)
         elseif not guid:match("^Item") and not looted["g" .. guid] then
             looted["g" .. guid] = now
             local id = tonumber((select(6, strsplit("-", guid))))
             if id and guid:match("^GameObject") then
-                Gather("g", id, gathering or "Chest", ObjectName(guid), items)
+                records[guid] = Gather("g", id, gathering or "Chest", ObjectName(guid), items)
             elseif id then
-                Gather("k", id, gathering, nil, items)
+                records[guid] = Gather("k", id, gathering, nil, items)
                 -- a corpse we looted told its place then
                 if not looted["d" .. guid] or not CS.data.npcs[id] then Met(id, guid, lone) end
             end
@@ -642,6 +699,7 @@ function Recorder:LOOT_READY()
         Met(NpcOf(guid), guid, lone)
     end
     lastCast = nil
+    if late[1] then C_Timer.After(LATE, function() CountLate(late) end) end
     if next(opened) or next(gathered) or fished then
         CS:News()
         CS:CountsChanged(true)
@@ -659,6 +717,11 @@ function Recorder:QuestRewards(event)
         for i = 1, kind[2] or 0 do
             local link = GetQuestItemLink(kind[1], i)
             local itemID = link and not CS.IsSecret(link) and CS.ItemIDFromText(link)
+            -- an item the game is still loading has no link yet, but its ID is known; a currency's is no item's
+            if not link and (kind[1] == "reward" or GetQuestItemInfoLootType(kind[1], i) == 0) then
+                itemID = select(6, GetQuestItemInfo(kind[1], i))
+                if CS.IsSecret(itemID) then itemID = nil end
+            end
             if itemID and (CS.usedIn[itemID] or CS.recipeItems[itemID]) then
                 items[itemID] = true
                 CS:ProveItem(itemID)
