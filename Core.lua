@@ -57,7 +57,7 @@ local defaults = {
 
 -- Lines for troubleshooting: always kept for /cs report, in chat only with "Show debug messages" ticked. They come
 -- from sharing's messages only, so keeping them costs little
-local DEBUG_KEEP = 50
+local DEBUG_KEEP = 100
 -- A ring of the last DEBUG_KEEP, debugAt the newest's slot; chat lines can't be copied. Times stay numbers until
 -- /cs report: date() would cost most of a line
 CS.debugLines, CS.debugTimes, CS.debugAt = {}, {}, 0

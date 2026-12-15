@@ -238,9 +238,17 @@ function Share:SendData(chatType, target, compressed)
     local data = reply.data
     local n = math.max(1, math.ceil(#data / CHUNK))
     local head = kind .. VERSION .. "," .. CS.data.install .. "," .. stamp .. ","
+    local function Sent(didSend) if didSend then Share:DebugSent("our counts", chatType, target) end end
     for i = 1, n do
-        Send(chatType, target, head .. i .. "," .. n .. "," .. data:sub((i - 1) * CHUNK + 1, i * CHUNK), "BULK")
+        Send(chatType, target, head .. i .. "," .. n .. "," .. data:sub((i - 1) * CHUNK + 1, i * CHUNK), "BULK",
+            i == n and Sent or nil)
     end
+end
+
+-- A debug line once a source's last piece has gone out
+function Share:DebugSent(what, chatType, target)
+    if chatType == "CHANNEL" then return CS:Debug("sent %s on the sharing channel", what) end
+    CS:Debug("sent %s to %s (%s)", what, CS:DebugSender(chatType == "BN" and "bn:" .. tostring(target) or target), chatType)
 end
 
 -- Receiving -------------------------------------------------------------------
@@ -649,9 +657,9 @@ local function PushNext()
                 built = true
                 if pushing ~= job then return end
                 local function Sent(didSend)
-                    if didSend and job.t == "CHANNEL" then
-                        CS:Debug("%s sent on the sharing channel", job.key == "c:" .. CS.data.install and "our counts"
-                            or SourceText(job.key))
+                    if didSend then
+                        Share:DebugSent(job.key == "c:" .. CS.data.install and "our counts" or SourceText(job.key),
+                            job.t, job.target)
                     end
                     Done()
                 end
@@ -1361,10 +1369,10 @@ function Share:OnMessage(msg, chatType, sender, bnAccount)
             -- owners answer with their own data as a relay too
             if key:sub(3) == install then
                 Tally(heard.data, chatType)
-                CS:Debug("counts received from %s (%s)", CS:DebugSender(who), chatType)
+                CS:Debug("received counts from %s (%s)", CS:DebugSender(who), chatType)
             else
                 Tally(heard.relayed, key:sub(1, 1))
-                CS:Debug("%s received from %s (%s)", SourceText(key), CS:DebugSender(who), chatType)
+                CS:Debug("received %s from %s (%s)", SourceText(key), CS:DebugSender(who), chatType)
             end
         end)
         if key:sub(1, 2) == "c:" then requested[key:sub(3)] = nil end
@@ -1394,7 +1402,7 @@ function Share:OnMessage(msg, chatType, sender, bnAccount)
             end
             Tally(heard.data, chatType)
             heard.lastAt = GetTime()
-            CS:Debug("counts received from %s (%s)", CS:DebugSender(who), chatType)
+            CS:Debug("received counts from %s (%s)", CS:DebugSender(who), chatType)
             CS.data.solo["c:" .. install], requested[install] = nil, nil  -- its owner sent it: vouched for
             Share.arriving.Read("c:" .. install, stamp, function(pause)
                 return ReadPeer(text, { stamp = stamp, from = sender, at = time() }, pause, install)
