@@ -143,9 +143,16 @@ function CS:GetRecipeQuests(recipeID)
     local mine, out = self.PlayerFaction(), {}
     for i = 1, #q, 7 do
         if ForMe(q[i + 4], mine) then
-            out[#out + 1] = { quest = q[i], name = q[i + 1] ~= "" and q[i + 1] or ("Quest " .. q[i]),
-                giver = q[i + 2] ~= "" and q[i + 2] or nil, zone = MapName(q[i + 3]), level = q[i + 5] > 0 and q[i + 5] or nil,
-                pin = self:GetPin(q[i + 6]) }
+            local e = { quest = q[i], name = q[i + 1] ~= "" and q[i + 1] or nil, giver = q[i + 2] ~= "" and q[i + 2] or nil,
+                zone = MapName(q[i + 3]), level = q[i + 5] > 0 and q[i + 5] or nil, pin = self:GetPin(q[i + 6]) }
+            -- AllTheThings lacks a few (the Wild Leather quests): QuestieDB's, else the game's title
+            local more = not (e.name and e.giver) and self:QuestieQuest(q[i])
+            if more then
+                e.name, e.giver = e.name or more.name, e.giver or more.giver
+                e.zone, e.pin = e.zone or more.zone, e.pin or more.pin
+            end
+            e.name = e.name or C_QuestLog.GetTitleForQuestID(q[i]) or ("Quest " .. q[i])
+            out[#out + 1] = e
         end
     end
     return #out > 0 and out or nil

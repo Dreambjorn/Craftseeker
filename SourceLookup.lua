@@ -442,6 +442,17 @@ local function NpcEntry(id)
         pin = CS.PinIn(zones, SpawnPin(spawns, CS:GetPin(id))) }
 end
 
+-- A quest's name, giver, zone and pin from QuestieDB, or nil
+function CS:QuestieQuest(id)
+    local name = self:HasQuestieDB() and QuestieDB.Quest.Get(id, "name")
+    if not name then return nil end
+    local starters = QuestieDB.Quest.Get(id, "startedBy") -- { npcs, objects, items }
+    local giver = starters and starters[1] and starters[1][1] and NpcEntry(starters[1][1])
+    local sort = QuestieDB.Quest.Get(id, "zoneOrSort") -- positive is a zone, negative a quest category
+    return { name = name, giver = giver and giver.name, pin = giver and giver.pin,
+        zone = giver and giver.zones[1] or (sort and sort > 0 and ZoneName(sort)) or nil }
+end
+
 local function NpcEntries(ids, onlyFriendly)
     local out = {}
     for _, id in ipairs(ids or {}) do
