@@ -2036,6 +2036,17 @@ function Browser:OnEnable()
         if not form or hookedSlots[form] then return end
         hookedSlots[form] = true
         hooksecurefunc(form, "Init", HookSlots)
+        -- an enchant makes no item, so its output icon passes HandleModifiedItemClick no item link: Alt opens the
+        -- recipe here. PostClick, as Init sets the icon a new OnClick
+        if form.OutputIcon then
+            form.OutputIcon:HookScript("PostClick", function()
+                local schematic = form.recipeSchematic
+                if not (AltAlone() and schematic and schematic.recipeID) or schematic.outputItemID then return end
+                local rec = CS.recipes[schematic.recipeID]
+                GameTooltip:Hide()
+                self:Show(rec and rec.n or schematic.name or "", nil, { recipe = schematic.recipeID })
+            end)
+        end
     end
     -- the big icon of an item opened in the auction house answers Ctrl and Shift alone (AuctionHouseItemDisplayMixin,
     -- forever branch), so Alt is free there; the rows act on any click and are left alone
