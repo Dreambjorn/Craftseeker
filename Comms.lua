@@ -257,6 +257,48 @@ function CS.Transmit(prefix, chatType, target, msg, prio, onSent)
     Transmit({ prefix = prefix, chatType = chatType, target = target, msg = msg, prio = prio or "NORMAL", onSent = onSent })
 end
 
+-- To one player a transfer's pieces go one at a time: ChatThrottleLib can't take back what it holds, so one who logs
+-- off got the rest anyway. No answer for PIECE_WAIT seconds sends the rest at once, as before; the channel always was
+local PIECE_WAIT = 10
+function CS.TransmitPieces(prefix, chatType, target, msgs, prio, onSent, onStopped)
+    local n = #msgs
+    if chatType == "CHANNEL" or n <= 1 then
+        for i = 1, n do CS.Transmit(prefix, chatType, target, msgs[i], prio, i == n and onSent or nil) end
+        return
+    end
+    local i, at, over, watch = 0, GetTime(), false, nil
+    local function Gone()
+        return chatType == "WHISPER" and CS.IsUnreachable(target)
+    end
+    local function Stop()
+        over = true
+        watch:Cancel()
+        if onStopped then onStopped() end
+    end
+    local Next
+    -- only the latest piece's answer moves on: a whisper refused as "First Last" answers again as "First-Last"
+    local function Piece(k)
+        return function() if i == k and not over then Next() end end
+    end
+    function Next()
+        if Gone() then return Stop() end
+        i, at = i + 1, GetTime()
+        if i == n then
+            over = true
+            watch:Cancel()
+        end
+        CS.Transmit(prefix, chatType, target, msgs[i], prio, i == n and onSent or Piece(i))
+    end
+    watch = C_Timer.NewTicker(1, function()
+        if over or GetTime() - at < PIECE_WAIT then return end
+        if Gone() then return Stop() end
+        over = true
+        watch:Cancel()
+        for k = i + 1, n do CS.Transmit(prefix, chatType, target, msgs[k], prio, k == n and onSent or nil) end
+    end)
+    Next()
+end
+
 -- Combat lockdown and boss fights hold addon messages back
 function CS.MessagingBlocked()
     return (C_ChatInfo.InChatMessagingLockdown and C_ChatInfo.InChatMessagingLockdown())

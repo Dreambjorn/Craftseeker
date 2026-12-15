@@ -94,6 +94,13 @@ local function Send(chatType, target, msg, prio, onSent)
     CS.Transmit(PREFIX, chatType, target, msg, prio, onSent)
 end
 
+-- A source's pieces; a player who logs off midway gets no more of them
+local function SendPieces(chatType, target, msgs, what, onSent)
+    CS.TransmitPieces(PREFIX, chatType, target, msgs, "BULK", onSent, function()
+        CS:Debug("stopped sending %s to %s: they can't be whispered", what, CS:DebugSender(target))
+    end)
+end
+
 -- Peers who log in later announce themselves and get ours back, so a repeat is only needed after new loot
 function Share:HelloIfChanged()
     if CS.data.countsStamp ~= self.helloStamp then self:Hello() end
@@ -238,11 +245,10 @@ function Share:SendData(chatType, target, compressed)
     local data = reply.data
     local n = math.max(1, math.ceil(#data / CHUNK))
     local head = kind .. VERSION .. "," .. CS.data.install .. "," .. stamp .. ","
-    local function Sent(didSend) if didSend then Share:DebugSent("our counts", chatType, target) end end
-    for i = 1, n do
-        Send(chatType, target, head .. i .. "," .. n .. "," .. data:sub((i - 1) * CHUNK + 1, i * CHUNK), "BULK",
-            i == n and Sent or nil)
-    end
+    local msgs = {}
+    for i = 1, n do msgs[i] = head .. i .. "," .. n .. "," .. data:sub((i - 1) * CHUNK + 1, i * CHUNK) end
+    SendPieces(chatType, target, msgs, "our counts",
+        function(didSend) if didSend then Share:DebugSent("our counts", chatType, target) end end)
 end
 
 -- A debug line once a source's last piece has gone out
@@ -603,10 +609,9 @@ function Share:SendRelay(chatType, target, key, onSent, text)
     if not data then return nil end
     local n = math.max(1, math.ceil(#data / RELAY_CHUNK))
     local head = ("Y%s,%s,%d,%s,"):format(VERSION, CS.data.install, HeldStamp(key), key)
-    for i = 1, n do
-        Send(chatType, target, head .. i .. "," .. n .. "," .. data:sub((i - 1) * RELAY_CHUNK + 1, i * RELAY_CHUNK), "BULK",
-            i == n and onSent or nil)
-    end
+    local msgs = {}
+    for i = 1, n do msgs[i] = head .. i .. "," .. n .. "," .. data:sub((i - 1) * RELAY_CHUNK + 1, i * RELAY_CHUNK) end
+    SendPieces(chatType, target, msgs, key == "c:" .. CS.data.install and "our counts" or SourceText(key), onSent)
     return n
 end
 
@@ -888,10 +893,12 @@ function Share:SendDigest(t, target, install)
         if not data then return end
         local n = math.max(1, math.ceil(#data / RELAY_CHUNK))
         local head = ("S%s,%s,%d,"):format(VERSION, CS.data.install, CS.data.countsStamp or 0)
+        local msgs = {}
         for i = 1, n do
             pause()
-            Send(t, target, head .. i .. "," .. n .. "," .. data:sub((i - 1) * RELAY_CHUNK + 1, i * RELAY_CHUNK), "BULK")
+            msgs[i] = head .. i .. "," .. n .. "," .. data:sub((i - 1) * RELAY_CHUNK + 1, i * RELAY_CHUNK)
         end
+        SendPieces(t, target, msgs, "our list")
         Tally(heard.digests, "sent")
     end)
     return true
