@@ -90,11 +90,12 @@ local function ObjectSpawns(id)
     return QuestieDB.Object.GetRaw and QuestieDB.Object.GetRaw(id, "spawns") or spawns
 end
 
--- QuestieDB's name for a creature, or nil
+-- QuestieDB's name for a creature, else the built-in one; QuestieDB calls a few placeholders "Unknown", in English
 function CS:NpcName(npcID)
     if not npcID then return nil end
-    return self:HasQuestieDB() and QuestieDB.Npc.Get(npcID, "name")
-        or (self.BUILTIN_NAMES and self.BUILTIN_NAMES[npcID]) or nil
+    local name = self:HasQuestieDB() and CS.RealName(QuestieDB.Npc.Get(npcID, "name"))
+    if name and name ~= "Unknown" then return name end
+    return self.BUILTIN_NAMES and self.BUILTIN_NAMES[npcID] or nil
 end
 
 -- The game's own name for a creature, in the player's language, from a creature tooltip. One the client hasn't cached
@@ -432,7 +433,7 @@ function CS:NpcLevel(npcID)
 end
 
 local function NpcEntry(id)
-    local name = QuestieDB.Npc.Get(id, "name")
+    local name = CS:NpcName(id)
     if not name then return nil end
     local level = Level(id)
     local spawns = QuestieDB.Npc.Get(id, "spawns")
@@ -456,7 +457,7 @@ end
 local function LightNpcs(ids)
     local out = {}
     for _, id in ipairs(ids or {}) do
-        local name = QuestieDB.Npc.Get(id, "name")
+        local name = CS:NpcName(id)
         if name then
             out[#out + 1] = { npc = id, name = name, main = ZoneName(QuestieDB.Npc.Get(id, "zoneID")), lazy = true }
         end
