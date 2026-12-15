@@ -573,6 +573,20 @@ function Share.Compacted(peer, pause)
     return Pack(SerializeSource(peer, false, RELAY_MAX_TEXT, pause))
 end
 
+-- A source for debug lines: whose data it is, by name where we know it
+local function SourceText(key)
+    local kind, id = key:sub(1, 1), key:sub(3)
+    if kind == "c" or kind == "l" then
+        local copy = CS.data.peers[id] or CS.data.lean[id]
+        return copy and copy.from and CS:DebugPlayer(copy.from) .. "'s data" or "a Craftseeker user's data"
+    end
+    if kind == "t" then
+        local name = CS:GetModule("Listener").DTSender(id)
+        return name and CS:DebugPlayer(name) .. "'s counts" or "a player's counts"
+    end
+    return "another loot addon user's counts"
+end
+
 -- Sends one source, as text if already built (false: nothing); onSent runs once its last piece is out. Returns how
 -- many pieces, or nil when there is nothing
 function Share:SendRelay(chatType, target, key, onSent, text)
@@ -634,7 +648,14 @@ local function PushNext()
                 local text = RelayText(job.key, pause)
                 built = true
                 if pushing ~= job then return end
-                local n = Share:SendRelay(job.t, job.target, job.key, Done, text or false)
+                local function Sent(didSend)
+                    if didSend and job.t == "CHANNEL" then
+                        CS:Debug("%s sent on the sharing channel", job.key == "c:" .. CS.data.install and "our counts"
+                            or SourceText(job.key))
+                    end
+                    Done()
+                end
+                local n = Share:SendRelay(job.t, job.target, job.key, Sent, text or false)
                 -- a whisper to someone who left never reports back: move on after the time its pieces need
                 if n then C_Timer.After(60 + n, Done) else Done() end
             end)
@@ -713,7 +734,6 @@ do
                 and not (kind == "l" and CS.data.peers[id])
         end
         local function Stored()
-            Tally(heard.relayed, kind)
             heard.lastAt = GetTime()
             if done then done() end
         end
@@ -1059,20 +1079,6 @@ function Share:PullTick()
     self:PullNext()
 end
 
--- A source for debug lines: whose data it is, by name where we know it
-local function SourceText(key)
-    local kind, id = key:sub(1, 1), key:sub(3)
-    if kind == "c" or kind == "l" then
-        local copy = CS.data.peers[id] or CS.data.lean[id]
-        return copy and copy.from and CS:DebugPlayer(copy.from) .. "'s data" or "a Craftseeker user's data"
-    end
-    if kind == "t" then
-        local name = CS:GetModule("Listener").DTSender(id)
-        return name and CS:DebugPlayer(name) .. "'s counts" or "a player's counts"
-    end
-    return "another loot addon user's counts"
-end
-
 -- An ask ended without the source: after TRIES they are no holder of it any more
 function Share:PullEnd(who, tries)
     local a = active[who]
@@ -1352,6 +1358,14 @@ function Share:OnMessage(msg, chatType, sender, bnAccount)
         relayFetched[key][stamp] = true
         self:StoreRelay(key, stamp, text, sender, install, solo, function()
             if solo and HeldStamp(key) > 0 then CS.data.solo[key] = who end
+            -- owners answer with their own data as a relay too
+            if key:sub(3) == install then
+                Tally(heard.data, chatType)
+                CS:Debug("counts received from %s (%s)", CS:DebugSender(who), chatType)
+            else
+                Tally(heard.relayed, key:sub(1, 1))
+                CS:Debug("%s received from %s (%s)", SourceText(key), CS:DebugSender(who), chatType)
+            end
         end)
         if key:sub(1, 2) == "c:" then requested[key:sub(3)] = nil end
         self:PullDone(key)
