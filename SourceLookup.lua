@@ -631,7 +631,8 @@ local function BuiltinLookup(itemID)
         if q and (q[4] == 0 or q[4] == mine) then
             local giver = q[2] > 0 and BuiltinNpc(q[2])
             out.quests[#out.quests + 1] = { quest = id, name = q[1] ~= "" and q[1] or ("Quest " .. id),
-                giver = giver and giver.name, zone = giver and giver.zones[1] or MapName(q[3]), pin = giver and giver.pin }
+                giver = giver and giver.name, zone = giver and giver.zones[1] or MapName(mine == 2 and q[5] or q[3]),
+                pin = giver and giver.pin }
         end
     end
     for _, id in ipairs(src[5] or {}) do out.containers[#out.containers + 1] = { id = id } end
@@ -662,7 +663,8 @@ function CS:ItemSourceIds(itemID)
             local q = self.BUILTIN_REWARDS and self.BUILTIN_REWARDS[id]
             if q and (q[4] == 0 or q[4] == mine) then
                 Add("quests", id)
-                out.questAt[id] = { q[2] > 0 and q[2] or nil, MapName(q[3]) }
+                -- q[5]: Horde's place when each faction starts it in its own city
+                out.questAt[id] = { q[2] > 0 and q[2] or nil, MapName(mine == 2 and q[5] or q[3]) }
             end
         end
     end
