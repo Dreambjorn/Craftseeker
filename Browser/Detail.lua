@@ -749,7 +749,7 @@ local function AddObjects(itemID, qs, heading, key, rates)
             if not m.hasZone[z] then m.zones[#m.zones + 1], m.hasZone[z] = z, true end
         end
         m.pin = CS.PinIn(m.zones, m.pin, e.pin)
-        if e.kind == "g" then m.objects[#m.objects + 1] = e.id end
+        if e.kind == "g" then m.objects[#m.objects + 1] = e.id else m.id = m.id or e.id end
         if e.chance then
             m.k, m.drops, m.own = m.k + e.k, m.drops + e.chance / 100 * e.k, m.own + (e.own or 0)
         end
@@ -785,9 +785,12 @@ local function AddObjects(itemID, qs, heading, key, rates)
         elseif e.chance then
             tip[#tip + 1] = "All counted by other players"
         end
+        -- a clam or crate is an item of its own: its page says where it comes from
+        if e.kind == "c" then tip[#tip + 1] = GOLD .. "Click to see where to get it|r" end
         rows[#rows + 1] = { cells = { e.name, "", zones and ZoneCell(zones) or "",
             e.chance and ("%s%.2f%%|r"):format(GOLD, e.chance) or (GREY .. "no data|r"),
-            e.chance and ("%s(%d)|r"):format(GREY, e.k) or "" }, tip = tip, pin = e.pin, at = e }
+            e.chance and ("%s(%d)|r"):format(GREY, e.k) or "" }, tip = tip, pin = e.pin, at = e,
+            lookup = e.kind == "c" and e.id or nil }
     end
     AddTable({ "Source", "", "Zone", "Chance", "" }, rows, SOURCE_COLUMNS, key, "sources", #list, columns)
     return true
