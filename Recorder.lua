@@ -722,7 +722,9 @@ function Recorder:QuestRewards(event)
                 itemID = select(6, GetQuestItemInfo(kind[1], i))
                 if CS.IsSecret(itemID) then itemID = nil end
             end
-            if itemID and (CS.usedIn[itemID] or CS.recipeItems[itemID]) then
+            -- also a key or clam a reagent comes from
+            if itemID and (CS.usedIn[itemID] or CS.recipeItems[itemID] or CS.BUILTIN_SOURCE_ITEMS
+                and CS.BUILTIN_SOURCE_ITEMS[itemID]) then
                 items[itemID] = true
                 CS:ProveItem(itemID)
             end
