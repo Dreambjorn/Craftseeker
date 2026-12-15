@@ -136,6 +136,35 @@ function CS:GetPlaces(npcID)
     return #out == 0 and continent and (self:NpcZones(npcID) or { continent }) or out
 end
 
+-- Whether a quest teaches a recipe, by the built-in list
+local recipeQuests, recipeQuestsOf
+function CS:IsRecipeQuest(id)
+    if not recipeQuests or recipeQuestsOf ~= self.BUILTIN_QUESTS then
+        recipeQuests, recipeQuestsOf = {}, self.BUILTIN_QUESTS
+        for _, q in pairs(self.BUILTIN_QUESTS or {}) do
+            for i = 1, #q, 7 do recipeQuests[q[i]] = true end
+        end
+    end
+    return recipeQuests[id] == true
+end
+
+-- A quest as we or another player recorded it, ours first: { name, giver npcID }, either may be nil
+local function RecordedQuest(self, id)
+    local name, giver
+    local function Take(q)
+        if not q then return end
+        name, giver = name or q.n ~= "" and q.n or nil, giver or q.g
+    end
+    Take(self.data.quests[id])
+    if not (name and giver) then
+        for _, peer in pairs(self:Copies()) do
+            Take(peer.quests and peer.quests[id])
+            if name and giver then break end
+        end
+    end
+    return name, giver
+end
+
 -- Quests that teach a recipe, this character's faction only: { quest, name, giver, zone, level }
 function CS:GetRecipeQuests(recipeID)
     local q = self.BUILTIN_QUESTS and self.BUILTIN_QUESTS[recipeID]
@@ -145,7 +174,17 @@ function CS:GetRecipeQuests(recipeID)
         if ForMe(q[i + 4], mine) then
             local e = { quest = q[i], name = q[i + 1] ~= "" and q[i + 1] or nil, giver = q[i + 2] ~= "" and q[i + 2] or nil,
                 zone = MapName(q[i + 3]), level = q[i + 5] > 0 and q[i + 5] or nil, pin = self:GetPin(q[i + 6]) }
-            -- AllTheThings lacks a few (the Wild Leather quests): QuestieDB's, else the game's title
+            -- AllTheThings lacks a few (the Wild Leather quests): players' records, QuestieDB's, else the game's title
+            if not (e.name and e.giver) then
+                local name, giver = RecordedQuest(self, q[i])
+                e.name = e.name or name
+                if giver and not e.giver then
+                    local who, zones = self:SeenNpc(giver), self:GetPlaces(giver) or {}
+                    e.giver = self:NpcName(giver) or who.name
+                    e.zone = zones[1] or who.zones[1] or e.zone
+                    e.pin = CS.PinIn(zones[1] and zones or who.zones, self:GetPin(giver), who.pin) or e.pin
+                end
+            end
             local more = not (e.name and e.giver) and self:QuestieQuest(q[i])
             if more then
                 e.name, e.giver = e.name or more.name, e.giver or more.giver

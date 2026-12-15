@@ -706,8 +706,8 @@ function Recorder:LOOT_READY()
     end
 end
 
--- Quests whose rewards hold a reagent or recipe item: name, giver and the factions that saw them offered. Only the offer
--- shows the giver: another creature may take the finished quest
+-- Quests whose rewards hold a reagent or recipe item, or that teach a recipe: name, giver and the factions that saw them
+-- offered. Only the offer shows the giver: another creature may take the finished quest
 function Recorder:QuestRewards(event)
     if not GetQuestID then return end
     local id = GetQuestID()
@@ -728,7 +728,7 @@ function Recorder:QuestRewards(event)
             end
         end
     end
-    if not next(items) then return end
+    if not next(items) and not CS:IsRecipeQuest(id) then return end
     local q, news = CS.data.quests[id], false
     if not q then
         q, news = { i = {} }, true

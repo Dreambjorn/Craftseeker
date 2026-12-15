@@ -319,7 +319,7 @@ local function SerializeSource(src, own, cap, pause)
         end
         if #fields > 1 then Add(fields) end
     end
-    -- quests as "q<quest>,name,giver,factions,item,...", for quests rewarding reagents or recipe items
+    -- quests as "q<quest>,name,giver,factions,item,...", for quests rewarding reagents or recipe items or teaching recipes
     for id, q in pairs(src.quests or {}) do
         local fields = { "q" .. id, Escape(q.n or ""), q.g or 0, q.s or 0 }
         for item in pairs(q.i) do fields[#fields + 1] = item end
@@ -470,7 +470,7 @@ function Share.Parse(text, pause)
             e.hi, e.p, e.z = hi and hi > 0 and hi <= 100 and hi % 1 == 0 and hi or nil, ParsePin(fields[5]), ParseZones(fields, 6, MAX_SEEN)
         end
         local quest = tonumber(fields[1]:match("^q(%d+)$"))
-        if quest and #fields >= 5 then
+        if quest and #fields >= 4 then
             local giver, sides = tonumber(fields[3]), tonumber(fields[4])
             local q = { n = Unescape(fields[2]), g = giver and giver > 0 and giver or nil,
                 s = sides and sides >= 1 and sides <= 3 and sides or nil, i = {} }
@@ -479,7 +479,7 @@ function Share.Parse(text, pause)
                 if item and item > 0 then q.i[item] = true end
             end
             -- one whose name another language dropped still names its giver and rewards
-            if q.s and next(q.i) then quests[quest] = q end
+            if q.s and (next(q.i) or CS:IsRecipeQuest(quest)) then quests[quest] = q end
         end
         local recipe = tonumber(fields[1]:match("^r(%d+)$"))
         if recipe and #fields >= 4 and recipe < 2 ^ 31 then
