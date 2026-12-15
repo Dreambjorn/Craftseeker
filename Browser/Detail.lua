@@ -339,8 +339,8 @@ local function PaintRows()
                 local was = row.tip
                 PlaceRow(row, y, r.columns, r.tip, nil, r.click or nil, nil, r.item)
                 row.painted, row.drawnWith = true, band.widths
-                -- the frame under the mouse now shows another row
-                if was ~= r.tip and row:IsMouseOver() then RowTooltip(row) end
+                -- the frame under the mouse now shows another row; IsMouseOver is true for a hidden one too
+                if was ~= r.tip and row:IsVisible() and row:IsMouseOver() then RowTooltip(row) end
             end
         end
     end
