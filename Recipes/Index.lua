@@ -31,8 +31,9 @@ function CS:VisibilityChanged(why)
     self:RefillVisibilitySoon()
 end
 
-function CS:IndexRecipe(recipeID, rec)
-    self:VisibilityChanged("a new recipe")
+-- quiet: RebuildIndex clears the answers once for all of them, as 2,500 notes swamped /cs profiler
+function CS:IndexRecipe(recipeID, rec, quiet)
+    if not quiet then self:VisibilityChanged("a new recipe") end
     -- which items are counted changes only here and in RebuildIndex
     self.indexVersion = (self.indexVersion or 0) + 1
     -- a built-in record indexes from its flat list, so its reagent tables are only made when something reads them
@@ -75,8 +76,9 @@ function CS:RebuildIndex()
     for recipeID, rec in pairs(self.data.recipes) do
         self.recipes[recipeID] = rec
     end
+    self:VisibilityChanged("the recipe index")
     for recipeID, rec in pairs(self.recipes) do
-        self:IndexRecipe(recipeID, rec)
+        self:IndexRecipe(recipeID, rec, true)
     end
     -- recipeItems[itemID] = { recipeID, ... }: what each recipe item teaches
     self.recipeItems = {}
@@ -149,33 +151,65 @@ local sharedProof, sharedProofFor, proofVersion, shownVersion = nil, nil, 0, 0
 local recipeCount, countVis, countShared -- CS:CountRecipes below
 
 local function SameSet(a, b)
-    if not a then return false end
+    if a == b then return true end
+    if not a or not b then return false end
     for k in pairs(a) do if not b[k] then return false end end
     for k in pairs(b) do if not a[k] then return false end end
     return true
 end
 
+-- Each copy's proofs are tallied once and taken out when it goes: rebuilding them all for every arrival took 20-55 ms
+-- and 4 MB, as compact copies are read again into new tables. heldProof[install] = { who, proven, pass }
+local heldProof, tally, whoCount, before, pass = {}, {}, {}, {}, 0
+local function Mark(id)
+    if before[id] == nil then before[id] = sharedProof[id] or false end
+end
+local function Tally(who, proven, step)
+    for id in pairs(proven or {}) do
+        local t = tally[id]
+        if not t then
+            t = {}
+            tally[id] = t
+        end
+        local n = (t[who] or 0) + step
+        if (n > 0) ~= ((t[who] or 0) > 0) then
+            Mark(id)
+            whoCount[id] = (whoCount[id] or 0) + step
+        end
+        t[who] = n > 0 and n or nil
+    end
+end
+
 local function ReadSharedProof(self)
     local version = self.sourceVersion and self.sourceVersion.shared or 0
     if sharedProofFor == version and sharedProof then return end
-    local was, senders = sharedProof, {}
-    sharedProofFor, sharedProof = version, {}
+    local first = not sharedProof
+    sharedProofFor, sharedProof, pass = version, sharedProof or {}, pass + 1
     for install, peer in pairs(self:Copies()) do
-        local who = peer.from or install
-        for id in pairs(peer.proven or {}) do
-            senders[id] = senders[id] or {}
-            senders[id][who] = true
-            if next(senders[id], next(senders[id])) then sharedProof[id] = true end
+        local who, proven, h = peer.from or install, peer.proven, heldProof[install]
+        if h and h[1] == who and SameSet(h[2], proven) then
+            h[2], h[3] = proven, pass
+        else
+            if h then Tally(h[1], h[2], -1) end
+            Tally(who, proven, 1)
+            heldProof[install] = { who, proven, pass }
         end
     end
-    if SameSet(was, sharedProof) then return end
+    for install, h in pairs(heldProof) do
+        if h[3] ~= pass then
+            Tally(h[1], h[2], -1)
+            heldProof[install] = nil
+        end
+    end
     local changed = {}
-    for id in pairs(sharedProof) do
-        if not (was and was[id]) then changed[id] = true end
+    for id, was in pairs(before) do
+        local now = (whoCount[id] or 0) >= 2
+        if now ~= was then changed[id] = true end
+        sharedProof[id] = now or nil
+        if not now and (whoCount[id] or 0) == 0 then tally[id], whoCount[id] = nil, nil end
     end
-    for id in pairs(was or {}) do
-        if not sharedProof[id] then changed[id] = true end
-    end
+    wipe(before)
+    if not first and not next(changed) then return end
     -- the proven count moves by the changed recipes nothing else proves; counted afresh it took 4 ms of a redraw
     if recipeCount and countShared == proofVersion and countVis == (self.visVersion or 0) then
         for id in pairs(changed) do
@@ -186,7 +220,7 @@ local function ReadSharedProof(self)
         countShared = proofVersion + 1
     end
     proofVersion = proofVersion + 1
-    if not was or self:ProofsChanged(changed, shownVersion) then
+    if first or self:ProofsChanged(changed, shownVersion) then
         shownVersion = shownVersion + 1
         self.Profiler:Note("Visibility answers cleared", "shared proofs")
     end
