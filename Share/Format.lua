@@ -319,9 +319,10 @@ local function SerializeSource(src, own, cap, pause)
         end
         if #fields > 1 then Add(fields) end
     end
-    -- quests as "q<quest>,name,giver,factions,item,...", for quests rewarding reagents or recipe items or teaching recipes
+    -- quests as "q<quest>,name,o<giver>,factions,item,...", for quests rewarding reagents or recipe items or teaching
+    -- recipes; older versions send a bare giver there, which may be the creature that took the finished quest
     for id, q in pairs(src.quests or {}) do
-        local fields = { "q" .. id, Escape(q.n or ""), q.g or 0, q.s or 0 }
+        local fields = { "q" .. id, Escape(q.n or ""), q.o and "o" .. q.o or 0, q.s or 0 }
         for item in pairs(q.i) do fields[#fields + 1] = item end
         Add(fields)
     end
@@ -471,8 +472,8 @@ function Share.Parse(text, pause)
         end
         local quest = tonumber(fields[1]:match("^q(%d+)$"))
         if quest and #fields >= 4 then
-            local giver, sides = tonumber(fields[3]), tonumber(fields[4])
-            local q = { n = Unescape(fields[2]), g = giver and giver > 0 and giver or nil,
+            local giver, sides = tonumber(fields[3]:match("^o(%d+)$")), tonumber(fields[4])
+            local q = { n = Unescape(fields[2]), o = giver and giver > 0 and giver or nil,
                 s = sides and sides >= 1 and sides <= 3 and sides or nil, i = {} }
             for i = 5, math.min(#fields, 20) do
                 local item = tonumber(fields[i])

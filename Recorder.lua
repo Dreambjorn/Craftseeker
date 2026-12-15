@@ -736,9 +736,10 @@ function Recorder:QuestRewards(event)
     end
     local title = GetTitleText()
     if title and not CS.IsSecret(title) and title ~= "" then q.n = title end
+    -- o, never g: versions before 1.5.0 saved the creature that took the finished quest as g
     local giver = event == "QUEST_DETAIL" and NpcOf(UnitGUID("npc"))
     if giver then
-        if q.g ~= giver then q.g, news = giver, true end
+        if q.o ~= giver then q.o, news = giver, true end
         Learn(giver, UnitName("npc"), UnitLevel("npc"), true, "npc")
     end
     local side = UnitFactionGroup("player") == "Horde" and 2 or 1

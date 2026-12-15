@@ -153,7 +153,7 @@ local function RecordedQuest(self, id)
     local name, giver
     local function Take(q)
         if not q then return end
-        name, giver = name or q.n ~= "" and q.n or nil, giver or q.g
+        name, giver = name or q.n ~= "" and q.n or nil, giver or q.o
     end
     Take(self.data.quests[id])
     if not (name and giver) then
@@ -448,14 +448,15 @@ function CS:SeenQuests(itemID)
             if had.unnamed and q.n and q.n ~= "" then had.name, had.unnamed = q.n, nil end
             return
         end
-        local who = q.g and self:SeenNpc(q.g)
-        local zones = q.g and self:GetPlaces(q.g) or {}
+        -- o, never g: older versions saved the creature that took the finished quest as g
+        local who = q.o and self:SeenNpc(q.o)
+        local zones = q.o and self:GetPlaces(q.o) or {}
         -- ours, then the built-in name: others' saved by older versions may be in another language
         local built = self.BUILTIN_REWARDS and self.BUILTIN_REWARDS[id]
         local name = own and q.n ~= "" and q.n or built and built[1] ~= "" and built[1] or q.n ~= "" and q.n
         local e = { quest = id, name = name or ("Quest " .. id), unnamed = not name,
-            giver = q.g and (self:NpcName(q.g) or who.name), zone = zones[1] or (who and who.zones[1]),
-            pin = q.g and CS.PinIn(zones[1] and zones or who.zones, self:GetPin(q.g), who.pin), opposite = not ours }
+            giver = q.o and (self:NpcName(q.o) or who.name), zone = zones[1] or (who and who.zones[1]),
+            pin = q.o and CS.PinIn(zones[1] and zones or who.zones, self:GetPin(q.o), who.pin), opposite = not ours }
         seen[id] = e
         out[#out + 1] = e
     end
