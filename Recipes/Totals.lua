@@ -1463,11 +1463,13 @@ end
 local function ReadPeerFinds(self, spread)
     local function Version() return self.sourceVersion and self.sourceVersion.shared or 0 end
     local version = Version()
-    if peerFinds and peerFindsFor == version then return end
+    -- a new recipe changes which items count, so what each copy found
+    if peerFinds and peerFindsFor == version and findsVis == self.indexVersion then return end
     FreshFinds(self)
     local vis, npcs, nodes = findsVis, {}, {}
     local Next = spread and Hold(function()
-        return Version() ~= version or findsVis ~= vis or peerFinds ~= nil and peerFindsFor == version
+        return Version() ~= version or findsVis ~= vis or self.indexVersion ~= vis
+            or peerFinds ~= nil and peerFindsFor == version and findsVis == self.indexVersion
     end)
     for _, peer in ipairs(self:Installs()) do
         local f = CopyFinds(peer)
@@ -1476,6 +1478,20 @@ local function ReadPeerFinds(self, spread)
         if Next and Next() then return end
     end
     peerFinds, peerNodes, peerFindsFor = npcs, nodes, version
+end
+
+-- A new recipe changes which items count, so every copy's finds: read over a few frames, the last answers given
+-- meanwhile, as a creature targeted then read them all in one frame (106 ms). An arrival reads only its own copy
+local findingAt
+local function Finds(self)
+    if not peerFinds or findsVis == self.indexVersion then return ReadPeerFinds(self) end
+    -- an error ends the job without word: one older than this has stopped
+    if findingAt and GetTime() - findingAt < 30 then return end
+    findingAt = GetTime()
+    self:InFrames("Finds", function()
+        ReadPeerFinds(self, true)
+        findingAt = nil
+    end)
 end
 
 -- In the warm-up's coroutine only
@@ -1517,7 +1533,7 @@ end
 -- A creature this account or another player found something counted on, by loot or by gathering its corpse. Other
 -- Craftseeker players' are listed once per change, as every creature under the mouse and every empty record asks
 function CS:HasFinds(npc)
-    ReadPeerFinds(self)
+    Finds(self)
     local own, b = self.data.gather.k[npc], self.data.bridges
     return peerFinds[npc] or own and Counted(own.i) or b.dt[npc] ~= nil or b.dtSkins[npc] ~= nil
         or self:GetModule("Listener").HasFinds(npc)
@@ -1541,7 +1557,7 @@ function CS:NodeHasFinds(id)
         end
         for object in ((self.BUILTIN_PLAYER_SOURCES or {})[2] or ""):gmatch(",g(%d+)") do builtinNodes[tonumber(object)] = true end
     end
-    ReadPeerFinds(self)
+    Finds(self)
     local own = self.data.gather.g[id]
     return builtinNodes[id] or peerNodes[id] or own and Counted(own.i) or self:GetModule("Listener").HasFinds("g" .. id)
 end
