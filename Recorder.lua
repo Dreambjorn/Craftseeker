@@ -474,7 +474,7 @@ end
 -- corpse they came from
 local function CountCorpse(opened, guid, itemID)
     local npc = NpcOf(guid)
-    if not npc then return end
+    if not npc or CS.DUMMIES[npc] then return end
     local c = CS.data.counts[npc]
     if not c then
         c = {}

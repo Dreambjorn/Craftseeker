@@ -554,7 +554,7 @@ function CS:GetDropRates(itemID)
         if own and own.own > 0 then e.own = own.own end
     end
     for i = #out, 1, -1 do
-        if out[i].kills <= 0 then table.remove(out, i) end
+        if out[i].kills <= 0 or CS.DUMMIES[out[i].npc] then table.remove(out, i) end
     end
     if #out == 0 then return nil end
     for _, e in ipairs(out) do

@@ -254,8 +254,7 @@ local function SureLow(list)
     return list[1] and list[1][1]
 end
 
--- Engineers' target dummies give back what they were made of, at level 1
-local DUMMIES = { [2673] = true, [2674] = true, [2675] = true }
+local DUMMIES = CS.DUMMIES
 
 -- Skinned creatures repeat across reagents: each one's level is read once a build (false for none)
 local npcLevels = {}

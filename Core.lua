@@ -107,6 +107,9 @@ function CS.RealName(name)
     return name
 end
 
+-- Engineers' target dummies give back what they were made of when looted: never a drop
+CS.DUMMIES = { [2673] = true, [2674] = true, [12426] = true }
+
 -- Forever returns "" for realm names; its character names are region-unique
 function CS.CharKey()
     return UnitName("player") or "?"
