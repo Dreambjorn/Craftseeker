@@ -491,6 +491,18 @@ function CS:IsCountedItem(itemID)
     return self.usedIn[itemID] ~= nil or self.recipeItems[itemID] ~= nil
 end
 
+-- A clam, crate or tool reagents come from: no recipe uses it, yet its page says where to get it. Never gear: some
+-- disenchants were saved as containers opened
+function CS:IsSourceItem(itemID)
+    if self.IsGear(itemID) then return false end
+    if self.BUILTIN_SOURCE_ITEMS and self.BUILTIN_SOURCE_ITEMS[itemID] then return true end
+    local own = self.data.gather.c[itemID]
+    for id in pairs(own and own.i or {}) do
+        if self:IsCountedItem(id) then return true end
+    end
+    return false
+end
+
 -- Creatures worth asking about: the built-in rates, installs or players list them, or our own loot of them held a
 -- counted item
 function CS:IsRelevantNpc(npc)

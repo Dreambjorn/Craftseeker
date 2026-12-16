@@ -2048,8 +2048,10 @@ local function DrawItemPage(itemID)
     local uses, taught = CS:GetUses(itemID), CS:GetTaught(itemID)
     -- gear is neither: its bag counts aren't kept and it has no source data, only what it disenchants into
     local counted = CS:IsCountedItem(itemID)
+    local source = not counted and CS:IsSourceItem(itemID)
     state.detail.Sub:SetText(uses and ("Used in %d recipe%s"):format(#uses, #uses == 1 and "" or "s")
         or taught and ("Teaches " .. (CS.recipes[taught[1]].n or "a recipe") .. (#taught > 1 and (" and %d more"):format(#taught - 1) or ""))
+        or source and (GREY .. "Reagents come from it|r")
         or not counted and "" or (GREY .. "Not used in any recipe you can learn|r"))
     cursor = -6 - SLOT
     -- the compendium keeps its list, so the recipes that use the reagent are one click away here
@@ -2058,19 +2060,22 @@ local function DrawItemPage(itemID)
         AddRow({ { "|A:Cursor_trainer_32:18:18|a " .. GOLD .. ("Used in %d recipe%s|r"):format(#uses, #uses == 1 and "" or "s"), DETAIL_W } },
             { "Click to see the recipes that use it" }, nil, function() Browser:Show("item:" .. itemID) end)
     end
-    if not counted then
+    if not (counted or source) then
         AddDisenchantsInto(itemID)
         content:SetHeight(-cursor + 12)
         return
     end
-    local have, alts, bank = CS:ItemCounts(itemID)
-    AddSection("You have")
-    AddText(have == 0 and (GREY .. "None on this character|r")
-        or bank > 0 and ("%d in your bags, %d in your bank"):format(have - bank, bank) or ("%d in your bags"):format(have))
-    if #alts > 0 then
-        local parts = {}
-        for k = 1, #alts do parts[k] = alts[k][1] .. " " .. alts[k][2] end
-        AddText(GREY .. "Alts: " .. table.concat(parts, ", ") .. "|r")
+    -- bag counts are kept for counted items only
+    if counted then
+        local have, alts, bank = CS:ItemCounts(itemID)
+        AddSection("You have")
+        AddText(have == 0 and (GREY .. "None on this character|r")
+            or bank > 0 and ("%d in your bags, %d in your bank"):format(have - bank, bank) or ("%d in your bags"):format(have))
+        if #alts > 0 then
+            local parts = {}
+            for k = 1, #alts do parts[k] = alts[k][1] .. " " .. alts[k][2] end
+            AddText(GREY .. "Alts: " .. table.concat(parts, ", ") .. "|r")
+        end
     end
     AddDisenchantsInto(itemID)
     local makers = CS:GetMakers(itemID)

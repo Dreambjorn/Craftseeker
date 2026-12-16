@@ -1177,7 +1177,7 @@ local function ItemView(itemID)
     local taught = not uses and CS:GetTaught(itemID)
     -- reagents and recipe items get a page of their own, opened on a new lookup; a redraw stays on what the reader
     -- picked. Other items have no source data, so they get none.
-    local hasSources = CS:IsCountedItem(itemID)
+    local hasSources = CS:IsCountedItem(itemID) or CS:IsSourceItem(itemID)
     local gear = CS:MayDisenchant(itemID)
     local hasPage = hasSources or gear
     local page = hasPage and (state.wasPage or not (state.renderKeep or state.restoring))
