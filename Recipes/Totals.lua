@@ -149,7 +149,7 @@ CS.SKINS = SKINS
 function CS.LootedCorpses(opened, items)
     local skins, most = 0, 0
     for item, n in pairs(items or {}) do
-        if SKINS[item] then skins = skins + n else most = math.max(most, n) end
+        if SKINS[item] then skins = skins + n elseif item ~= CS.CLAM_CORPSES then most = math.max(most, n) end
     end
     return skins > 0 and math.max(opened - skins, most) or opened
 end
@@ -530,28 +530,38 @@ function CS:GetDropRates(itemID)
     end
     for npc in pairs(ownFrom[itemID] or {}) do Entry(npc, ownTotals[npc].name) end
     local covered = self:DTCovered(itemID)
+    -- a clam counts against the corpses looted since clams were counted, never every corpse: loot addons' live counts
+    -- leave clams out, so only the built-in rate and Craftseeker users' counts measure them
+    local clam = self.CLAM_ITEMS[itemID]
     for _, e in ipairs(out) do
         local dt, base = dtTotals[e.npc], covered and self.BUILTIN_DT and self.BUILTIN_DT[e.npc]
         local baseDrops = 0
         for i = 5, base and 4 + 2 * base[4] or 0, 2 do
             if base[i] == itemID then baseDrops = base[i + 1] end
         end
-        -- Drop Tables' database counts here, a corpse without the item too, plus what its users gained since. A built-in
-        -- rate it has no drop for came from elsewhere, and their live counts replace it when they have more corpses
-        if base and (baseDrops > 0 or not e.baked) then
-            local grow = DTGrowth(self, e.npc, base)
-            if grow.opened > 0 or not e.baked then
-                e.drops, e.kills = baseDrops + (grow.items[itemID] or 0), base[3] + grow.opened
-            end
-        elseif dt and dt.opened > e.kills then
-            e.drops, e.kills = dt.items[itemID] or 0, dt.opened
-        end
-        -- every opened corpse counts, also those without the item
         local s, fd, own = sharedTotals[e.npc], fdTotals[e.npc], ownTotals[e.npc]
-        local drops = (s and s.items[itemID] or 0) + (fd and fd.items[itemID] or 0) + (own and own.items[itemID] or 0)
-        local kills = (s and s.opened or 0) + (fd and fd.opened or 0) + (own and own.opened or 0)
-        e.drops, e.kills = e.drops + drops, e.kills + kills
-        if own and own.own > 0 then e.own = own.own end
+        if clam then
+            local since = self.CLAM_CORPSES
+            e.drops = e.drops + (s and s.items[itemID] or 0) + (own and own.items[itemID] or 0)
+            e.kills = e.kills + (s and s.items[since] or 0) + (own and own.items[since] or 0)
+            if own and (own.items[since] or 0) > 0 then e.own = own.items[since] end
+        else
+            -- Drop Tables' database counts here, a corpse without the item too, plus what its users gained since. A
+            -- built-in rate it has no drop for came from elsewhere, and their live counts replace it when they have more
+            if base and (baseDrops > 0 or not e.baked) then
+                local grow = DTGrowth(self, e.npc, base)
+                if grow.opened > 0 or not e.baked then
+                    e.drops, e.kills = baseDrops + (grow.items[itemID] or 0), base[3] + grow.opened
+                end
+            elseif dt and dt.opened > e.kills then
+                e.drops, e.kills = dt.items[itemID] or 0, dt.opened
+            end
+            -- every opened corpse counts, also those without the item
+            local drops = (s and s.items[itemID] or 0) + (fd and fd.items[itemID] or 0) + (own and own.items[itemID] or 0)
+            local kills = (s and s.opened or 0) + (fd and fd.opened or 0) + (own and own.opened or 0)
+            e.drops, e.kills = e.drops + drops, e.kills + kills
+            if own and own.own > 0 then e.own = own.own end
+        end
     end
     for i = #out, 1, -1 do
         if out[i].kills <= 0 or CS.DUMMIES[out[i].npc] then table.remove(out, i) end

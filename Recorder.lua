@@ -480,12 +480,17 @@ local function CountCorpse(opened, guid, itemID)
         c = {}
         CS.data.counts[npc] = c
     end
+    local clams = CS:IsClamDropper(npc)
     if not opened[guid] then
         opened[guid] = true
         c.opened = (c.opened or 0) + 1
         c.name = c.name or guidNames[guid]
+        if clams then
+            c.items = c.items or {}
+            c.items[CS.CLAM_CORPSES] = (c.items[CS.CLAM_CORPSES] or 0) + 1
+        end
     end
-    if itemID then
+    if itemID and (clams or not CS.CLAM_ITEMS[itemID]) then
         c.items = c.items or {}
         c.items[itemID] = (c.items[itemID] or 0) + 1
     end
@@ -539,7 +544,7 @@ local function CountLate(late)
     -- [name] = the reagent or recipe item of that name, false when two share it
     local ids = {}
     for _, s in ipairs(late) do ids[s.name] = 0 end
-    for _, set in ipairs({ CS.usedIn, CS.recipeItems }) do
+    for _, set in ipairs({ CS.usedIn, CS.recipeItems, CS.CLAM_ITEMS }) do
         for id in pairs(set) do
             local name = C_Item.IsItemDataCachedByID(id) and C_Item.GetItemNameByID(id)
             local known = name and ids[name]
@@ -550,7 +555,7 @@ local function CountLate(late)
     for _, s in ipairs(late) do
         local id = ids[s.name]
         if id and id ~= 0 then
-            CS:ProveItem(id)
+            if not CS.CLAM_ITEMS[id] then CS:ProveItem(id) end
             s.Count(id)
             news = true
         end
@@ -627,17 +632,22 @@ function Recorder:LOOT_READY()
         local itemID, name = SlotItem(slot)
         local counted = itemID and (CS.usedIn[itemID] or CS.recipeItems[itemID]) and itemID or nil
         if counted then CS:ProveItem(counted) end
+        -- clams count on corpses and in catches only
+        local clam = itemID and CS.CLAM_ITEMS[itemID] and itemID or nil
         -- area loot gives guid, quantity pairs, one per corpse or node
         local src = { GetLootSourceInfo(slot) }
         if name then
             local zone = fishing and Zone()
             late[#late + 1] = { name = name, Count = function(id)
-                if zone and CS.usedIn[id] then Bump(Bucket(id, "fish"), zone) end
+                if zone and (CS.usedIn[id] or CS.CLAM_ITEMS[id]) then Bump(Bucket(id, "fish"), zone) end
                 for i = 1, fishing and 0 or #src, 2 do
                     local guid = not CS.IsSecret(src[i]) and src[i] or ""
                     local e = records[guid]
                     if opened[guid] then CountCorpse(opened, guid, id) end
-                    if e and not gathered[guid][id] then gathered[guid][id], e.i[id] = true, (e.i[id] or 0) + 1 end
+                    -- clams count on corpses only, as when their name is known at once
+                    if e and not CS.CLAM_ITEMS[id] and not gathered[guid][id] then
+                        gathered[guid][id], e.i[id] = true, (e.i[id] or 0) + 1
+                    end
                     if e and not placed[guid] and guid:match("^GameObject") then
                         placed[guid] = true
                         RecordObject(guid)
@@ -660,7 +670,14 @@ function Recorder:LOOT_READY()
                         RecordObject(guid)
                     end
                 elseif not looted["d" .. guid] and not (pockets[guid] and pockets[guid].open) then
-                    CountCorpse(opened, guid, counted)
+                    CountCorpse(opened, guid, counted or clam)
+                end
+            end
+            if clam and fishing then
+                local zone = i == 1 and Zone()
+                if zone then
+                    Bump(Bucket(clam, "fish"), zone)
+                    fished = true
                 end
             end
             if counted and CS.usedIn[counted] then

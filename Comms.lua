@@ -491,6 +491,28 @@ function CS:IsCountedItem(itemID)
     return self.usedIn[itemID] ~= nil or self.recipeItems[itemID] ~= nil
 end
 
+-- Clams: no recipe uses them, yet their drops are counted, each against its own corpse count below
+CS.CLAM_ITEMS = { [5523] = true, [5524] = true, [7973] = true }
+-- An id no item has: in a creature's counts, the corpses looted since clams were counted there, as every corpse
+-- before held clams uncounted. Older versions keep and pass it on like any item and never show it. A clam added
+-- later needs an id of its own: its corpses start later
+CS.CLAM_CORPSES = 2147483647
+
+-- Creatures known to drop a clam; only their corpses count toward clams
+function CS:IsClamDropper(npc)
+    if not self.clamDroppers then
+        local set = {}
+        for clam in pairs(self.CLAM_ITEMS) do
+            local src = self.BUILTIN_ITEM_SOURCES and self.BUILTIN_ITEM_SOURCES[clam]
+            for _, id in ipairs(src and src[1] or {}) do set[id] = true end
+            local r = self.BUILTIN_RATES and self.BUILTIN_RATES[clam]
+            for i = 1, r and #r or 0, 4 do set[r[i]] = true end
+        end
+        self.clamDroppers = set
+    end
+    return self.clamDroppers[npc] == true
+end
+
 -- A clam, crate or tool reagents come from: no recipe uses it, yet its page says where to get it. Never gear: some
 -- disenchants were saved as containers opened
 function CS:IsSourceItem(itemID)
