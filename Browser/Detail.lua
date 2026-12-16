@@ -1369,15 +1369,21 @@ local function AddVendors(itemID, qs, heading)
         byNpc[v.npc] = entry
         list[#list + 1] = entry
     end
+    local notSold, held = CS:NotSoldBy(itemID), {}
+    local function Listed(e)
+        local entry = { name = e.name, zones = e.zones, pin = e.pin }
+        byNpc[e.npc] = entry
+        list[#list + 1] = entry
+    end
     for _, e in ipairs(qs and qs.vendors or {}) do
         local entry = byNpc[e.npc]
         if entry then
             if #entry.zones == 0 then entry.zones = e.zones end
             entry.pin = entry.pin or e.pin
+        elseif notSold[e.npc] then
+            held[#held + 1] = e
         elseif not (e.givesIt and CS:StoreLacks(e.npc, itemID)) then
-            entry = { name = e.name, zones = e.zones, pin = e.pin }
-            byNpc[e.npc] = entry
-            list[#list + 1] = entry
+            Listed(e)
         end
     end
     -- a vendor only players have seen joins the list when this character can buy there
@@ -1392,6 +1398,10 @@ local function AddVendors(itemID, qs, heading)
     for npc, p in pairs(seen) do Seen(npc, p[3], own[npc] ~= nil) end
     local costs, ownCosts = CS:VendorCosts(itemID)
     for npc, c in pairs(costs) do Seen(npc, c.name, ownCosts[npc] ~= nil) end
+    -- vendors recorded without it come back when no other is left: a doubtful row beats none
+    if #list == 0 then
+        for _, e in ipairs(held) do Listed(e) end
+    end
     if #list == 0 then return false end
     local prices, limited = CS:VendorPrices(itemID), CS:VendorsLimited(itemID)
     for npc, entry in pairs(byNpc) do

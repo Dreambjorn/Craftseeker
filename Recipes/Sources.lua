@@ -792,6 +792,18 @@ function CS:VendorLimited(itemID, npc)
     return self:VendorsLimited(itemID)[npc] == true
 end
 
+-- Vendors the classic lists name for a reagent that every recorded visit showed without it, [npc] = true; one a
+-- player has since seen selling it is left out. Callers keep them when hiding them would leave no vendor
+function CS:NotSoldBy(itemID)
+    local list = self.BUILTIN_NOT_SOLD and self.BUILTIN_NOT_SOLD[itemID]
+    if not list then return NONE end
+    local seen, costs, out = self:SeenPrices(itemID), self:VendorCosts(itemID), {}
+    for _, npc in ipairs(list) do
+        if not seen[npc] and not costs[npc] then out[npc] = true end
+    end
+    return out
+end
+
 -- What vendors ask for an item besides money, [npc] = { kind, id, count, ..., stack = }, ours over others' over the
 -- built-in ones; and ours
 function CS:VendorCosts(itemID)

@@ -651,11 +651,14 @@ function CS:ItemSourceIds(itemID)
         end
     end
     local src, mine = self.BUILTIN_ITEM_SOURCES and self.BUILTIN_ITEM_SOURCES[itemID], MySide()
+    local notSold, held = self:NotSoldBy(itemID), {}
     if src then
         for _, id in ipairs(src[1]) do Add("drops", id) end
         for _, id in ipairs(src[2]) do
             local l = self.BUILTIN_LEVELS and self.BUILTIN_LEVELS[id]
-            if not l or l[4] == 0 or l[4] == mine then Add("vendors", id) end
+            if not l or l[4] == 0 or l[4] == mine then
+                if notSold[id] then held[#held + 1] = id else Add("vendors", id) end
+            end
         end
         for _, id in ipairs(src[3]) do Add("objects", id) end
         for _, id in ipairs(src[5] or {}) do Add("containers", id) end
@@ -684,11 +687,16 @@ function CS:ItemSourceIds(itemID)
         for _, id in ipairs(QuestieDB.Item.Get(itemID, "vendors") or {}) do
             if FriendlyToMe(QuestieDB.Npc.Get(id, "friendlyToFaction"))
                 and not (givers[id] and self:StoreLacks(id, itemID)) then
-                Add("vendors", id)
+                if notSold[id] then held[#held + 1] = id else Add("vendors", id) end
             end
         end
         for _, id in ipairs(QuestieDB.Item.Get(itemID, "objectDrops") or {}) do Add("objects", id) end
         for _, id in ipairs(QuestieDB.Item.Get(itemID, "itemDrops") or {}) do Add("containers", id) end
+    end
+    -- as the item page: vendors recorded without it stay when no other is left
+    if #held > 0 and #out.vendors == 0 and #(self:GetVendors(itemID) or {}) == 0 and not next((self:SeenPrices(itemID)))
+        and not next((self:VendorCosts(itemID))) then
+        for _, id in ipairs(held) do Add("vendors", id) end
     end
     return out
 end
