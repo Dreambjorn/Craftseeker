@@ -1434,7 +1434,7 @@ local function Recorded(self)
     return recorded
 end
 
-local peerFinds, peerNodes, peerFindsFor
+local peerFinds, peerNodes, peerFindsFor, findsDone
 local function Counted(items)
     for item in pairs(items or {}) do
         if CS:IsCountedItem(item) then return true end
@@ -1474,12 +1474,12 @@ local function ReadPeerFinds(self, spread)
     local function Version() return self.sourceVersion and self.sourceVersion.shared or 0 end
     local version = Version()
     -- a new recipe changes which items count, so what each copy found
-    if peerFinds and peerFindsFor == version and findsVis == self.indexVersion then return end
+    if peerFinds and peerFindsFor == version and findsVis == self.indexVersion and findsDone == findsVis then return end
     FreshFinds(self)
     local vis, npcs, nodes = findsVis, {}, {}
     local Next = spread and Hold(function()
         return Version() ~= version or findsVis ~= vis or self.indexVersion ~= vis
-            or peerFinds ~= nil and peerFindsFor == version and findsVis == self.indexVersion
+            or peerFinds ~= nil and peerFindsFor == version and findsVis == self.indexVersion and findsDone == findsVis
     end)
     for _, peer in ipairs(self:Installs()) do
         local f = CopyFinds(peer)
@@ -1487,19 +1487,25 @@ local function ReadPeerFinds(self, spread)
         for _, id in ipairs(f.nodes) do nodes[id] = true end
         if Next and Next() then return end
     end
-    peerFinds, peerNodes, peerFindsFor = npcs, nodes, version
+    peerFinds, peerNodes, peerFindsFor, findsDone = npcs, nodes, version, findsVis
 end
 
 -- A new recipe changes which items count, so every copy's finds: read over a few frames, the last answers given
 -- meanwhile, as a creature targeted then read them all in one frame (106 ms). An arrival reads only its own copy
 local findingAt
 local function Finds(self)
-    if not peerFinds or findsVis == self.indexVersion then return ReadPeerFinds(self) end
+    -- at once only while every copy's finds are kept: a read an arrival cut short left the rest to one frame (107 ms)
+    if not peerFinds or findsVis == self.indexVersion and findsDone == findsVis then return ReadPeerFinds(self) end
     -- an error ends the job without word: one older than this has stopped
     if findingAt and GetTime() - findingAt < 30 then return end
     findingAt = GetTime()
     self:InFrames("Finds", function()
-        ReadPeerFinds(self, true)
+        -- an arrival cuts the read short: it reads again, the copies already read kept, each try waiting a frame
+        repeat
+            findingAt = GetTime()
+            ReadPeerFinds(self, true)
+        until findsDone == findsVis and findsVis == self.indexVersion
+            and peerFindsFor == (self.sourceVersion and self.sourceVersion.shared or 0)
         findingAt = nil
     end)
 end
