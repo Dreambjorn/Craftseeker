@@ -31,6 +31,7 @@ generated from the sources below. Tables are named as `Data.lua` defines them. E
 | `BUILTIN_FACTIONS`, `BUILTIN_FACTION_NAMES`, `BUILTIN_FACTION_SIDE` | Which reputation each faction template belongs to, the names of those recipes ask for, and those only one side holds | Game client | Game data |
 | `BUILTIN_NO_DISENCHANT` | Gear that can't be disenchanted | Game client | Game data |
 | `BUILTIN_DEVICES` | Reagents made by using an item: the Salt Shaker, essences turned lesser or greater | Game client | Game data |
+| `BUILTIN_NOT_SOLD` | Vendors the classic lists name for a reagent that every recorded visit showed without it | CMaNGOS classic-db, EG Link | GPL-3.0 and CC BY 4.0; facts |
 | `BUILTIN_UNCONFIRMED` | Recipes no player has seen on WoW: Forever yet | Worked out from the sources above | MIT |
 
 `BUILTIN_RATES`, the `BUILTIN_DT` tables, `BUILTIN_GATHER`, `BUILTIN_PLACES`, `BUILTIN_NAMES` and `BUILTIN_LEVELS` hold data adapted from CC BY-SA 4.0 sources, so they are shared under CC BY-SA 4.0
@@ -108,13 +109,22 @@ licensed under GPL-3.0. Facts only: no data file or code of it is shipped.
 - Changed by Craftseeker: only quest ids, titles, giver ids and creature level ranges taken; givers only from quests
   a creature offers.
 
+## CMaNGOS classic-db
+
+The CMaNGOS project's classic world database, https://github.com/cmangos/classic-db (`Full_DB`), licensed under
+GPL-3.0. Facts only: no data file or code of it is shipped.
+
+- Used in: `BUILTIN_NOT_SOLD` (which reagents each classic vendor always stocks).
+- Changed by Craftseeker: only vendor ids, item ids and whether the stock runs out taken; a vendor is kept only where
+  EG Link recorded its wares without the reagent.
+
 ## EG Link
 
 Data from Efficient Games (https://efficient.games), licensed under CC BY 4.0
 (https://creativecommons.org/licenses/by/4.0/): EG Link's WoW Forever trainers, vendors, NPCs and creature
 details, https://github.com/JIVESCORP/eg-link-output-wowf.
 
-- Used in: `BUILTIN_TRAINERS`, `BUILTIN_TRAINERS_HONORED`, `BUILTIN_VENDORS`, `BUILTIN_HONORED`, `BUILTIN_LIMITED`, the creature names in `BUILTIN_RATES` and most map pins in `BUILTIN_PINS`.
+- Used in: `BUILTIN_TRAINERS`, `BUILTIN_TRAINERS_HONORED`, `BUILTIN_VENDORS`, `BUILTIN_HONORED`, `BUILTIN_LIMITED`, `BUILTIN_NOT_SOLD`, the creature names in `BUILTIN_RATES` and most map pins in `BUILTIN_PINS`.
 - Changed by Craftseeker: merged over every client build, reduced to recipes, recipe items and reagents, with
   prices by standing and the first recorded place and position. Where only a Honored price was seen, the full
   price is the game client's (vendors) or WhatsTraining's (trainers), if the Honored one is 10% less.
