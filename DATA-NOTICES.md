@@ -7,7 +7,7 @@ generated from the sources below. Tables are named as `Data.lua` defines them. E
 
 | Table | What it holds | Sources | Licence of the table |
 | --- | --- | --- | --- |
-| `BUILTIN_RATES` | Drop rates of recipe items, with creature names | Drop Tables, Polestar Recorder sessions, EG Link | CC BY-SA 4.0 |
+| `BUILTIN_RATES` | Drop rates of recipe items and clams, with creature names | Drop Tables, Polestar Recorder sessions, EG Link | CC BY-SA 4.0 |
 | `BUILTIN_DT`, `BUILTIN_DT_HEARD`, `BUILTIN_DT_ITEMS`, `BUILTIN_DT_IDS` | Drop Tables' loot counts behind `BUILTIN_RATES`, per creature and per install, the installs Craftseeker users heard in game since, and which items they list in full | Drop Tables, Craftseeker users | CC BY-SA 4.0 |
 | `BUILTIN_GATHER` | Gathering rates of reagents: skinned creatures, mining and herb nodes, chests | Drop Tables (skinning), Polestar Recorder sessions (objects) | CC BY-SA 4.0 |
 | `BUILTIN_INSTALLS`, `BUILTIN_COPIES_READ` | Loot and gathering counts, kept apart per Craftseeker install as it last shared them, so the addon counts each install once, and how new each install's data was when read | Craftseeker users | MIT |
@@ -47,7 +47,7 @@ Forever Drop Tables contributors, https://github.com/valcheffnet/DropTables, lic
   (loot counts per creature and per install, so players' newer counts add to them), `BUILTIN_GATHER` (skinning counts), `BUILTIN_PLACES` (the maps players killed each creature on), and `BUILTIN_NAMES`
   and `BUILTIN_LEVELS` (creature names and levels), and `BUILTIN_ITEM_SOURCES` (the creatures seen dropping clams and
   other containers, as ids only).
-- Changed by Craftseeker: loot counts reduced to recipe items and skinning counts to reagents, every creature with
+- Changed by Craftseeker: loot counts reduced to recipe items and clams, skinning counts to reagents, every creature with
   a count kept, chances worked out per looted corpse and rounded to hundredths of a percent. In the
   `BUILTIN_DT` tables, loot counts reduced to recipe items, install ids numbered, and the installs Craftseeker users
   heard in game kept where they hold more kills than the database.
@@ -95,8 +95,8 @@ counts, with names, levels and places from the NPC sightings.
 Contains data from "Polestar Recorder sessions" by the Polestar authors, https://github.com/fitzforge/polestar
 (`data/codex/recorded.json`), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).
 
-- Used in: `BUILTIN_RATES`, for recipe items Drop Tables has no rate for, and `BUILTIN_GATHER` (mining nodes, herbs and chests).
-- Changed by Craftseeker: only rows marked trusted with a chance, only recipe items (`BUILTIN_RATES`) and reagents (`BUILTIN_GATHER`).
+- Used in: `BUILTIN_RATES`, for recipe items and clams Drop Tables has no rate for, and `BUILTIN_GATHER` (mining nodes, herbs and chests).
+- Changed by Craftseeker: only rows marked trusted with a chance, only recipe items and clams (`BUILTIN_RATES`) and reagents (`BUILTIN_GATHER`).
 
 ## Polestar forever-db
 
