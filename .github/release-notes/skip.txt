@@ -97,3 +97,4 @@ e5379e7 Set map pins in the zone a row shows first
 109f8fa Shorten two comments about sharing
 359613d Update drop rates and recipe data from new counts
 f57160e Update drop rates and recipe data from the latest counts
+aa03bca Keep gear out of the baked container names
