@@ -98,3 +98,16 @@ e5379e7 Set map pins in the zone a row shows first
 359613d Update drop rates and recipe data from new counts
 f57160e Update drop rates and recipe data from the latest counts
 aa03bca Keep gear out of the baked container names
+0314ce5 Record and share quests that teach recipes
+446b9f6 Stop showing turn-in people as quest givers
+4dbdc8e Show correct names and givers for recipe quests
+af390db Update drop rates, clam sources and creature levels
+37bb0c6 Update drop rates and creature data from the latest counts
+0ffdb32 Update drop rates and creature data from the latest counts
+9d2fceb Open a clam's page from the rows that list it
+8fc774b Record clams and keys that quests give
+a686e32 Count clams you loot and fish toward their chances
+07ba4a3 Show drop chances on clam pages
+3f6777d Remove a stutter when targeting a creature
+93416ef Remove a stutter right after learning a recipe
+0b402d9 Remove a stutter when opening a profession window
