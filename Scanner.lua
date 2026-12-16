@@ -51,6 +51,23 @@ local function IndexChanged(old, new)
     return false
 end
 
+-- Nothing a rescan saves changed: the index and every answer built on it stay
+local function SameRecipe(a, b)
+    if a.n ~= b.n or a.p ~= b.p or a.o ~= b.o or a.q ~= b.q or #(a.r or {}) ~= #b.r then return false end
+    for i, r in ipairs(b.r) do
+        local o = a.r[i]
+        if o[1] ~= r[1] or o[2] ~= r[2] or o[3] ~= r[3] then return false end
+    end
+    return true
+end
+
+local function SameSet(a, b)
+    if not a then return false end
+    for k in pairs(a) do if not b[k] then return false end end
+    for k in pairs(b) do if not a[k] then return false end end
+    return true
+end
+
 function Scanner:Scan()
     if scanned or not C_TradeSkillUI.IsTradeSkillReady() then return end
     -- Only record "known" for your own professions, not linked/guild/NPC windows
@@ -68,11 +85,15 @@ function Scanner:Scan()
         listed[recipeID] = true
         local rec, info = ScanRecipe(recipeID)
         if rec and CS:SameAsBuiltin(recipeID, rec) then
+            -- the built-in record takes the saved one's place in the index
+            if data.recipes[recipeID] then rebuild = true end
             data.recipes[recipeID] = nil
         elseif rec then
-            local old = CS.recipes[recipeID]
-            if old and IndexChanged(old, rec) then rebuild = true end
-            CS:SetRecipe(recipeID, rec)
+            local old, stored = CS.recipes[recipeID], data.recipes[recipeID]
+            if not (stored and stored == old and SameRecipe(stored, rec)) then
+                if old and IndexChanged(old, rec) then rebuild = true end
+                CS:SetRecipe(recipeID, rec)
+            end
         end
         -- a window lists other seasons' recipes too; one somebody has learned is proof it exists here
         if info and info.learned then CS:Prove(recipeID) end
@@ -85,8 +106,8 @@ function Scanner:Scan()
     local prof = base and base.professionName
     -- Only a list that includes unlearned recipes is complete enough to hide built-in ones
     if ownWindow and unlearned and prof and prof ~= "" then
+        if not SameSet(data.verified[prof], listed) then rebuild = true end
         data.verified[prof] = listed
-        rebuild = true
     end
     -- IndexRecipe only adds, so drop entries for reagents a recipe no longer uses
     if rebuild then CS:RebuildIndex() end
