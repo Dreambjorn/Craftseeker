@@ -23,7 +23,7 @@ end
 -- Whether a trainer or vendor serves this character: the faction players saw when speaking to it, else the listed one,
 -- else QuestieDB's. Listed 0 often means unknown: trainers outside the built-in lists never had theirs recorded
 local function ServesMe(npc, listed, mine)
-    local side = CS:SeenNpc(npc).faction or listed ~= 0 and listed or CS:QuestieNpcSide(npc)
+    local side = CS:SeenNpcFaction(npc) or listed ~= 0 and listed or CS:QuestieNpcSide(npc)
     return not side or side == 3 or side == mine
 end
 
@@ -300,25 +300,25 @@ end
 -- has one per map), and the lowest (sureLo) and highest (sureHi) level that we or two players saw.
 -- Kept until players' data changes or we learn the creature again: a table can ask for hundreds of creatures per redraw.
 -- An arrival forgets only the creatures whose texts it changed, by what was last read of each install
-local seenCache, seenZones, seenVersion = {}, {}, nil
+local seenCache, seenZones, seenFaction, seenVersion = {}, {}, {}, nil
 local seenGeneration = 0 -- grows whenever an answer may have been forgotten
 local seenNpcsOf, seenWho, seenLean = {}, {}, nil
 
 -- nil forgets every creature
 function CS:ForgetSeenNpc(npc)
     seenGeneration = seenGeneration + 1
-    if npc then seenCache[npc], seenZones[npc] = nil, nil else wipe(seenCache) wipe(seenZones) end
+    if npc then seenCache[npc], seenZones[npc], seenFaction[npc] = nil, nil, nil else wipe(seenCache) wipe(seenZones) wipe(seenFaction) end
 end
 
 local NONE = {}
 local function Forget(old, new, all)
-    if not next(seenCache) and not next(seenZones) then return end
+    if not next(seenCache) and not next(seenZones) and not next(seenFaction) then return end
     old, new = old or NONE, new or NONE
     for npc, text in pairs(old) do
-        if all or new[npc] ~= text then seenCache[npc], seenZones[npc] = nil, nil end
+        if all or new[npc] ~= text then seenCache[npc], seenZones[npc], seenFaction[npc] = nil, nil, nil end
     end
     for npc, text in pairs(new) do
-        if all or old[npc] ~= text then seenCache[npc], seenZones[npc] = nil, nil end
+        if all or old[npc] ~= text then seenCache[npc], seenZones[npc], seenFaction[npc] = nil, nil, nil end
     end
 end
 
@@ -426,6 +426,36 @@ function CS:SeenNpcZones(npc)
     table.sort(zones, function(a, b) return times[a] > times[b] end)
     seenZones[npc] = zones
     return zones
+end
+
+-- SeenNpc(npc).faction, reading each text only up to the first faction found: every vendor list asks it of each
+-- vendor, both factions'. Kept and forgotten with SeenNpc's answers
+function CS:SeenNpcFaction(npc)
+    if seenVersion ~= (self.sourceVersion and self.sourceVersion.shared or 0) then SeenCurrent(self) end
+    local hit = seenCache[npc]
+    if hit then return hit.faction end
+    local known = seenFaction[npc]
+    if known ~= nil then return known or nil end
+    local own = self.data.npcs[npc]
+    local faction = own and own.f
+    local function Read(text)
+        return tonumber(text:match("^[^,]*,[^,]*,[^,]*,[^,;]*[^;]*;?[^,]*,?(.*)$"))
+    end
+    if not faction then
+        for _, peer in pairs(self.data.peers) do
+            local text = peer.npcs and peer.npcs[npc]
+            local f = text and Read(text)
+            if f and f ~= 0 then faction = f break end
+        end
+    end
+    if not faction then
+        for _, text in (self:GetModule("Share").LeanNpcs()[npc] or ""):gmatch("([^\n]*)\t([^\n]*)") do
+            local f = Read(text)
+            if f and f ~= 0 then faction = f break end
+        end
+    end
+    seenFaction[npc] = faction or false
+    return faction
 end
 
 -- Players' name for a creature, else the game's

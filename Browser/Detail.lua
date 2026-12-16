@@ -1403,25 +1403,32 @@ local function AddVendors(itemID, qs, heading)
         entry.unit = p and not cost and p.copper / p.stack or nil
         entry.label = p and CS.PriceLabel(p.tier, p.bartering)
         if #entry.zones == 0 then entry.zones = CS:NpcZones(npc) or {} end
-        FillSeen(entry, npc)
     end
     table.sort(list, function(a, b) return a.name < b.name end)
-    list = Keep(list, function(v) return Passes(v.zones) end)
-    if #list == 0 then return false end
     local key = heading and "buy" or "vendors"
     local columns = { { function(v) return Lower(v.name) end }, nil, { function(v) return Lower(v.zones[1]) end },
         { function(v) return v.unit end } }
+    -- rows past the fold read nothing players saw: Leaded Vial's 57 vendors took 20 ms after an arrival. The zone
+    -- switch and a zone sort need every row's zones, so only then are all filled
+    local every = sourceFilter or SortChoice(key, columns) == 3
+    if every then
+        for _, v in ipairs(list) do FillSeen(v, v.id) end
+    end
+    list = Keep(list, function(v) return Passes(v.zones) end)
+    if #list == 0 then return false end
     ApplySort(list, key, columns)
     AddHeading((heading or "Recipe sold by %d vendor%s"):format(#list, #list == 1 and "" or "s"), "buy")
     local rows = {}
-    for _, v in ipairs(list) do
+    for i = 1, math.min(#list, TableLimit(key)) do
+        local v = list[i]
+        if not every then FillSeen(v, v.id) end
         local tip = { v.name }
         ZoneTip(tip, v.zones)
         PriceTip(tip, v)
         rows[#rows + 1] = { cells = { v.name, "", ZoneCell(v.zones), v.price, v.label and (GREY .. v.label .. "|r") or "" },
             tip = tip, pin = v.pin }
     end
-    AddTable({ "Vendor", "", "Zone", "Price", "" }, rows, SOURCE_COLUMNS, key, "sources", nil, columns)
+    AddTable({ "Vendor", "", "Zone", "Price", "" }, rows, SOURCE_COLUMNS, key, "sources", #list, columns)
     return true
 end
 
