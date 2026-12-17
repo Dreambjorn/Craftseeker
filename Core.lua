@@ -262,6 +262,7 @@ function CS:SlashCommand(input)
             { "/cs stats", "what's been learned so far" },
             { "/cs status", "whether sharing reaches other players this session" },
             { "/cs report", "details for a bug report, as text to copy" },
+            { "/cs export", "your data as a code to paste on the share page, for every player's next release" },
             { "/cs reset", "wipe learned data; keeps favorites, settings and your characters' item counts and skill ranks" },
             { "/cs profiler", "open the profiler: how much time and memory Craftseeker uses" },
         }) do
@@ -280,6 +281,8 @@ function CS:SlashCommand(input)
         self.Profiler:Open()
     elseif cmd == "report" then
         self.Report:Open()
+    elseif cmd == "export" then
+        self.Export:Open()
     elseif cmd == "status" then
         -- is sharing reaching anyone: the channel's self-test and what came and went this session
         for _, line in ipairs(self:GetModule("Share"):Status()) do print("  " .. line) end

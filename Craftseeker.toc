@@ -30,6 +30,7 @@ Compendium.lua
 Share\Format.lua
 Share\Copies.lua
 Share\Relay.lua
+Share\Export.lua
 Listener.lua
 Browser\List.lua
 Browser\Detail.lua

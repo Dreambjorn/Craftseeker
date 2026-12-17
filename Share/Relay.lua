@@ -582,6 +582,9 @@ local function RelayText(key, pause)
     return SerializeSource({ counts = counts, gather = gather }, false, RELAY_MAX_TEXT, pause)
 end
 
+-- for /cs export, which carries the same texts
+private.Sources, private.RelayText, private.HeldStamp = Sources, RelayText, HeldStamp
+
 -- A copy we read, compressed as compact copies keep it
 function Share.Compacted(peer, pause)
     return Pack(SerializeSource(peer, false, RELAY_MAX_TEXT, pause))
