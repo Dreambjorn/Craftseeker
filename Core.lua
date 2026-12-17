@@ -2,6 +2,13 @@
 local ADDON, ns = ...
 local CS = LibStub("AceAddon-3.0"):NewAddon(ns, ADDON, "AceConsole-3.0")
 _G.Craftseeker = CS
+
+-- AceConsole's Print, with the name in the minimap tooltip's orange instead of its green
+function CS:Print(...)
+    local parts = { "|cffff8c33[Craftseeker]|r" }
+    for i = 1, select("#", ...) do parts[#parts + 1] = tostring(select(i, ...)) end
+    DEFAULT_CHAT_FRAME:AddMessage(table.concat(parts, " "))
+end
 local loadedAt = debugprofilestop() -- for the profiler: how long the loading screen lasted after this
 CS.readyAt = { loaded = GetTime() } -- for the profiler: when the loading screen ended and the background work was done
 -- For the profiler: whether frames update behind the loading screen, where timers wait for it to go
