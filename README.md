@@ -115,6 +115,12 @@ With [QuestieDB](https://github.com/Questie/QuestieDB) installed, Craftseeker al
 
 **A:** Run `/cs status` to see whether sharing works and what it brought this session. "Show debug messages" in the settings adds the routes used and prints more.
 
+<br>
+
+**Q: What does `/cs export` send?**
+
+**A:** Only what Craftseeker recorded, plus other players' data it received through sharing. Never your characters, bags, favourites or settings.
+
 ---
 
 ## Data and licensing
