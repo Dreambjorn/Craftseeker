@@ -256,7 +256,10 @@ local function Create()
         if not win.Code.value then return end
         Status("Link copied. Open it in your browser, then click the code and press Ctrl+C.", true)
     end)
-    Copied(win.Code, function() Status("Copied. Paste it on the page and press Send. Thank you!", true) end)
+    Copied(win.Code, function()
+        CS.data.exportedCounts = Export.Looted()
+        Status("Copied. Paste it on the page and press Send. Thank you!", true)
+    end)
     -- the code holds data as it was, and a fresh one is cheap: nothing of it stays once closed
     win:SetScript("OnHide", function()
         win.Code.value = nil
@@ -302,3 +305,76 @@ function Export:Open()
         end)
     end, true)
 end
+
+-- A chat line points to /cs export once enough creatures and gathering sources gave loot since the last code copied:
+-- only while resting at an inn or in a city, out of combat, and at most once an hour
+local REMIND_AFTER, REMIND_DELAY, REMIND_GAP = 25, 30, 3600
+
+-- corpses of a creature the code carries, as our counts go out: skinned ones out, and empty ones only where they count
+local function Carried(npc, c)
+    local opened = CS.LootedCorpses(c.opened or 0, c.items)
+    return opened > 0 and (c.items or CS:CountsEmpty(npc)) and opened or 0
+end
+
+-- tries of a gathering source the code carries: those that gave something
+local function Tried(e)
+    return (e.k or 0) > 0 and e.i and next(e.i) and e.k or 0
+end
+
+-- what the code carried, kept when it is copied: corpses by creature, and tries by gathering kind and source
+function Export.Looted()
+    local looted = {}
+    for npc, c in pairs(CS.data.counts) do looted[npc] = Carried(npc, c) end
+    for kind, book in pairs(CS.data.gather) do
+        local tries = {}
+        for id, e in pairs(book) do tries[id] = Tried(e) end
+        looted[kind] = tries
+    end
+    return looted
+end
+
+-- creatures and gathering sources with loot since then, new to us or again; a creature looted and skinned counts once
+function Export.NewLoot()
+    local was, new, n = CS.data.exportedCounts or {}, {}, 0
+    for npc, c in pairs(CS.data.counts) do
+        if Carried(npc, c) > (was[npc] or 0) then new[npc] = true end
+    end
+    for kind, book in pairs(CS.data.gather) do
+        local before = type(was[kind]) == "table" and was[kind] or {}
+        for id, e in pairs(book) do
+            if Tried(e) > (before[id] or 0) then new[kind == "k" and id or kind .. id] = true end
+        end
+    end
+    for _ in pairs(new) do n = n + 1 end
+    return n
+end
+
+local reminder = CreateFrame("Frame")
+function Export.Remind()
+    reminder:UnregisterEvent("PLAYER_REGEN_ENABLED")
+    local data = CS.data
+    if Export.said or not data.settings.exportReminder then return end
+    if not IsResting() or time() - (data.exportRemindedAt or 0) < REMIND_GAP then return end
+    local new = Export.NewLoot()
+    if new < REMIND_AFTER then return end
+    if InCombatLockdown() then return reminder:RegisterEvent("PLAYER_REGEN_ENABLED") end
+    Export.said, data.exportRemindedAt = true, time()
+    -- Blizzard's link blue and the gold /cs help gives commands; orange is the name's alone. A no-break space keeps
+    -- the link on one line
+    CS:Print(("|cffffffffNew loot from %d creatures and gathering spots isn't shared yet. |r"
+        .. "|cff66bbff|Hcraftseeker:export|h[Share\194\160it]|h|r|cffffffff or type |r|cffffd100/cs export|r"
+        .. "|cffffffff, so every player gets it in the next release.|r"):format(new))
+end
+-- chat's links of a type no one registered go to the item tooltip, which can't show this one
+LinkUtil.RegisterLinkHandler("craftseeker", function() Export:Open() end)
+reminder:RegisterEvent("PLAYER_ENTERING_WORLD")
+reminder:RegisterEvent("PLAYER_UPDATE_RESTING")
+reminder:SetScript("OnEvent", function(_, event)
+    if event == "PLAYER_ENTERING_WORLD" then
+        C_Timer.After(REMIND_DELAY, Export.Remind)
+    elseif event == "PLAYER_UPDATE_RESTING" then
+        if IsResting() then Export.Remind() end
+    else
+        Export.Remind()
+    end
+end)

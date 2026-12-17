@@ -78,6 +78,10 @@ function Options:BuildSettings()
             data.settings.share = value
             CS:GetModule("Share"):Apply()
         end)
+    AddCheckbox(category, "exportReminder", "Remind me to share my data",
+        "When 25 or more creatures and gathering spots gave you loot since your last /cs export, a chat line points to it while you rest at an inn or in a city, at most once an hour.",
+        function() return data.settings.exportReminder end,
+        function(value) data.settings.exportReminder = value end)
     AddCheckbox(category, "debug", "Show debug messages",
         "Prints what sharing does (channel test, data received and sent, failed whispers).",
         function() return data.settings.debug end,

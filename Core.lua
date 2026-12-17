@@ -52,10 +52,10 @@ local defaults = {
         -- unconfirmed: list recipes no player has seen on Forever yet; sorts: [table] = { column, reversed };
         -- zoneOnly, nearLevel: the reagent source switches; deByItem: disenchant chances per item, not per item type;
         -- reopen: /cs and the minimap button bring the window back as it was closed; others: the start page lists the
-        -- professions you don't have
+        -- professions you don't have; exportReminder: a chat line at inns points to /cs export
         settings = { share = true, hidden = {}, dt = true, fd = true, opposite = false, unconfirmed = false, filters = {},
             tooltip = true, debug = false, sorts = {}, zoneOnly = false, nearLevel = false, reopen = false,
-            others = true },
+            others = true, exportReminder = true },
         minimap = { hide = false },  -- LibDBIcon's button position and visibility
         unreachable = {},            -- [name] = time(): a whisper found them offline or on the other faction
         solo = {},                   -- [relay key] = sender: a source we took that no second player offered yet
@@ -340,7 +340,7 @@ function CS:SlashCommand(input)
         wipe(data.bridges.dt); wipe(data.bridges.fd); wipe(data.bridges.dtSkins); wipe(data.bridges.fdLists); wipe(data.bridges.fdSaved)
         -- a new install id: the copies other players and the baked data hold of the old one stay valid, so a reset
         -- never takes counts back out of anyone's rates
-        data.install, data.countsStamp = CS.NewInstallID(), nil
+        data.install, data.countsStamp, data.exportedCounts = CS.NewInstallID(), nil, nil
         self:GetModule("Share"):ForgetReplies() -- cached replies would still hold wiped data
         self:CountsChanged()
         self:ForgetSeenNpc()
