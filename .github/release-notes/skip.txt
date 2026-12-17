@@ -111,3 +111,4 @@ a686e32 Count clams you loot and fish toward their chances
 3f6777d Remove a stutter when targeting a creature
 93416ef Remove a stutter right after learning a recipe
 0b402d9 Remove a stutter when opening a profession window
+a94e41b Shorten the export window

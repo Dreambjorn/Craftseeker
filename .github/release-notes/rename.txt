@@ -27,3 +27,4 @@ e13effc Fix "own data" staying at 0 in /cs report
 a880c8d Remove stutters when data arrives, when targeting creatures, after learning recipes and when opening profession windows
 47b3cb6 Stop a tooltip appearing from the closed window
 eafa099 Alt+Click an enchant's icon in the profession window to open its recipe
+c221dc8 Remind you at inns and in cities to share new loot with /cs export
