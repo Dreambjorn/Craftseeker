@@ -161,7 +161,7 @@ local function Build(pause, done)
 end
 Export.Build = Build
 
-local W, H = 560, 310
+local W, H = 560, 290
 local win, building -- building: when the build began; one that died on an error never ends
 
 -- Paste fields hold only what they show: typing puts it back, a click selects all of it
