@@ -226,7 +226,8 @@ local function Refill(self, pause)
         self:LearnSources(id)
         self:RecipeSlot(id)
         self:RecipeNeeds(id)
-        if i % 16 == 0 then pause() end
+        -- a recipe item's first source lookup can take ms: 16 at once ran to 12 ms a frame
+        if i % 4 == 0 then pause() end
     end
 end
 
@@ -300,45 +301,37 @@ CS.SOURCE_FILTERS = { { "t", "Trainer" }, { "v", "Vendor" }, { "d", "Drop" }, { 
     { "none", "Not recorded" } }
 
 -- Kept: built-in data and QuestieDB's, neither changing in a session, and the Sources filter asks for every listed
--- recipe on each redraw. 366 recipes have no letters: where their recipe item's page finds it stands in, so a recipe
--- sold by a vendor isn't left in under every choice. Players' sightings stay out: asking them took 3 ms a redraw
-local sourcesOf, gapsOf, gapsWithQuestie = {}, {}, nil
+-- recipe on each redraw. The recipe item's sources join the letters, so the filter files a recipe wherever its page
+-- lists it (chests, a boss's drop, a holiday quest). Players' sightings stay out: asking them took 3 ms a redraw. The ids
+-- alone: GetItemSources made 32 MB of garbage over every recipe
+local sourcesOf, sourcesWithQuestie = {}, nil
 local function ItemLetters(self, teach)
-    local qs = self:GetItemSources(teach)
-    if not qs then return "" end
-    return (#qs.vendors > 0 and "v" or "") .. ((#qs.drops > 0 or #qs.containers > 0) and "d" or "")
-        .. (#qs.quests > 0 and "q" or "") .. (#qs.objects > 0 and "w" or "")
+    local ids = self:ItemSourceIds(teach, true, true)
+    return (#ids.vendors > 0 and "v" or "") .. ((#ids.drops > 0 or #ids.containers > 0) and "d" or "")
+        .. (#ids.quests > 0 and "q" or "") .. (#ids.objects > 0 and "w" or "")
 end
 
 function CS:LearnSources(recipeID)
-    local how = sourcesOf[recipeID]
-    if how == false then
-        -- QuestieDB loaded on demand knows more
-        local questie = self:HasQuestieDB()
-        if questie ~= gapsWithQuestie then
-            wipe(gapsOf)
-            gapsWithQuestie = questie
-        end
-        how = gapsOf[recipeID]
-        if not how then
-            local row = self:LearnRow(recipeID)
-            how = row and row[4] > 0 and ItemLetters(self, row[4]) or ""
-            gapsOf[recipeID] = how
-        end
-        return how
+    -- QuestieDB loaded on demand knows more
+    local questie = self:HasQuestieDB()
+    if questie ~= sourcesWithQuestie then
+        wipe(sourcesOf)
+        sourcesWithQuestie = questie
     end
+    local how = sourcesOf[recipeID]
     if how then return how end
+    local row = self:LearnRow(recipeID)
     if self.BUILTIN_CLASS and self.BUILTIN_CLASS[recipeID] then
         how = "t"
     else
-        local row = self:LearnRow(recipeID)
         -- a recipe learned with another (Goblin Mortar) files under Trainer, where that one is learned
         how = row and row[2]:gsub("l", "t") or ""
         if not how:find("t") and self.BUILTIN_TRAINERS and self.BUILTIN_TRAINERS[recipeID] then how = how .. "t" end
     end
-    if how == "" then
-        sourcesOf[recipeID] = false
-        return self:LearnSources(recipeID)
+    if row and row[4] > 0 then
+        for letter in ItemLetters(self, row[4]):gmatch(".") do
+            if not how:find(letter, 1, true) then how = how .. letter end
+        end
     end
     sourcesOf[recipeID] = how
     return how

@@ -640,12 +640,16 @@ local function BuiltinLookup(itemID)
 end
 
 -- The ids alone of what an item comes from, built-in and QuestieDB's, this faction's vendors only: { drops, vendors,
--- objects }. Cheap where GetItemSources reads every creature's spawns, which takes tens of ms for cloth
-function CS:ItemSourceIds(itemID)
+-- objects }. Cheap where GetItemSources reads every creature's spawns, which takes tens of ms for cloth. givers keeps a
+-- quest giver's store recorded without the item: limited stock (Briny Seafood Stew) is sold while no one saw it.
+-- kinds: at most the first id of each kind, for the Sources filter's letters; whole lists for every recipe took 85 ms
+function CS:ItemSourceIds(itemID, givers, kinds)
     -- questAt: [questID] = { giver npcID, zone name } of this faction's reward quests, for the zones they're given in
     local out, seen = { drops = {}, vendors = {}, objects = {}, containers = {}, quests = {}, questAt = {} }, {}
     local function Add(kind, id)
-        if id and not seen[kind .. id] then
+        if kinds then
+            out[kind][1] = id
+        elseif id and not seen[kind .. id] then
             seen[kind .. id] = true
             out[kind][#out[kind] + 1] = id
         end
@@ -655,6 +659,7 @@ function CS:ItemSourceIds(itemID)
     if src then
         for _, id in ipairs(src[1]) do Add("drops", id) end
         for _, id in ipairs(src[2]) do
+            if kinds and out.vendors[1] then break end
             local l = self.BUILTIN_LEVELS and self.BUILTIN_LEVELS[id]
             if not l or l[4] == 0 or l[4] == mine then
                 if notSold[id] then held[#held + 1] = id else Add("vendors", id) end
@@ -663,35 +668,49 @@ function CS:ItemSourceIds(itemID)
         for _, id in ipairs(src[3]) do Add("objects", id) end
         for _, id in ipairs(src[5] or {}) do Add("containers", id) end
         for _, id in ipairs(src[4]) do
+            if kinds and out.quests[1] then break end
             local q = self.BUILTIN_REWARDS and self.BUILTIN_REWARDS[id]
             if q and (q[4] == 0 or q[4] == mine) then
                 Add("quests", id)
                 -- q[5]: Horde's place when each faction starts it in its own city
-                out.questAt[id] = { q[2] > 0 and q[2] or nil, MapName(mine == 2 and q[5] or q[3]) }
+                if not kinds then out.questAt[id] = { q[2] > 0 and q[2] or nil, MapName(mine == 2 and q[5] or q[3]) } end
             end
         end
     end
     if self:HasQuestieDB() and QuestieDB.Item.Exists(itemID) then
-        for _, id in ipairs(QuestieDB.Item.Get(itemID, "npcDrops") or {}) do Add("drops", id) end
-        local givers = {}
+        if not (kinds and out.drops[1]) then
+            for _, id in ipairs(QuestieDB.Item.Get(itemID, "npcDrops") or {}) do Add("drops", id) end
+        end
+        -- the quests' givers only matter to the vendors below, and only without givers
+        local giverOf = {}
         for _, q in ipairs(QuestieDB.Item.Get(itemID, "questRewards") or {}) do
-            local starters = QuestieDB.Quest.Get(q, "startedBy")
-            for _, npc in ipairs(starters and starters[1] or {}) do givers[npc] = true end
-            if not seen["quests" .. q] and QuestForMe(q) then
-                local sort = QuestieDB.Quest.Get(q, "zoneOrSort") -- positive is a zone, negative a quest category
+            if kinds and givers and out.quests[1] then break end
+            local starters = not (kinds and givers) and QuestieDB.Quest.Get(q, "startedBy")
+            for _, npc in ipairs(starters and starters[1] or {}) do giverOf[npc] = true end
+            if not (kinds and out.quests[1]) and (kinds or not seen["quests" .. q]) and QuestForMe(q) then
                 Add("quests", q)
-                local giver = starters and starters[1] and starters[1][1]
-                out.questAt[q] = { giver, sort and sort > 0 and ZoneName(sort) or nil }
+                if not kinds then
+                    local sort = QuestieDB.Quest.Get(q, "zoneOrSort") -- positive is a zone, negative a quest category
+                    local giver = starters and starters[1] and starters[1][1]
+                    out.questAt[q] = { giver, sort and sort > 0 and ZoneName(sort) or nil }
+                end
             end
         end
-        for _, id in ipairs(QuestieDB.Item.Get(itemID, "vendors") or {}) do
-            if FriendlyToMe(QuestieDB.Npc.Get(id, "friendlyToFaction"))
-                and not (givers[id] and self:StoreLacks(id, itemID)) then
-                if notSold[id] then held[#held + 1] = id else Add("vendors", id) end
+        if not (kinds and out.vendors[1]) then
+            for _, id in ipairs(QuestieDB.Item.Get(itemID, "vendors") or {}) do
+                if kinds and out.vendors[1] then break end
+                if FriendlyToMe(QuestieDB.Npc.Get(id, "friendlyToFaction"))
+                    and not (giverOf[id] and not givers and self:StoreLacks(id, itemID)) then
+                    if notSold[id] then held[#held + 1] = id else Add("vendors", id) end
+                end
             end
         end
-        for _, id in ipairs(QuestieDB.Item.Get(itemID, "objectDrops") or {}) do Add("objects", id) end
-        for _, id in ipairs(QuestieDB.Item.Get(itemID, "itemDrops") or {}) do Add("containers", id) end
+        if not (kinds and out.objects[1]) then
+            for _, id in ipairs(QuestieDB.Item.Get(itemID, "objectDrops") or {}) do Add("objects", id) end
+        end
+        if not (kinds and out.containers[1]) then
+            for _, id in ipairs(QuestieDB.Item.Get(itemID, "itemDrops") or {}) do Add("containers", id) end
+        end
     end
     -- as the item page: vendors recorded without it stay when no other is left
     if #held > 0 and #out.vendors == 0 and #(self:GetVendors(itemID) or {}) == 0 and not next((self:SeenPrices(itemID)))

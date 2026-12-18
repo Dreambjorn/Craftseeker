@@ -1060,6 +1060,14 @@ function CS:WarmUp()
             Next()
         end
         self:WarmNames(Next)
+        -- the Sources filter's letters: the window drawn after login with that filter on asked QuestieDB about every
+        -- recipe item at once, 97 ms of one frame
+        local recipes = {}
+        for id in pairs(self.recipes) do recipes[#recipes + 1] = id end
+        for i, id in ipairs(recipes) do
+            self:LearnSources(id)
+            if i % 4 == 0 then Next() end
+        end
         coroutine.yield()
         Warm(self, totalsFor, "shared", SumShared, function(t, f) sharedTotals, sharedFrom = t, f end)
         Warm(self, totalsFor, "fd", SumFD, function(t, f) fdTotals, fdFrom = t, f end)
