@@ -1683,43 +1683,41 @@ local function AddLearn(recipeID, rec)
     if info.teach > 0 and AddVendors(info.teach, qs) then
         shown = true
     elseif how:find("v") then
+        -- each line below heads its own kind, or it reads as part of the table above it
         local zones = AreaList(info.vendors, 2)
-        if zones ~= "" then
-            AddText("Vendor: " .. zones)
-        else
-            AddText("Sold only to the opposite faction")
-        end
+        AddHeading(zones ~= "" and ("Vendor: " .. zones) or "Sold only to the opposite faction", "buy")
         shown = true
     end
     if AddQuests(recipeID, qs, info.teach) then
         shown = true
     elseif how:find("q") then
         local zones = AreaList(info.quests, 3, true)
-        AddText(zones ~= "" and ("Quest in " .. zones) or "Quest for the opposite faction only")
+        AddHeading(zones ~= "" and ("Quest in " .. zones) or "Quest for the opposite faction only", "quest")
         shown = true
     end
     if info.teach > 0 and AddDrops(info.teach, qs) then
         shown = true
-    elseif how:find("d") then
-        AddText("Drops from creatures (none recorded yet)")
+    elseif how:find("d") and not (qs and #qs.containers > 0) then
+        -- a "d" from a container only: its table below says where
+        AddHeading("Drops from creatures (none recorded yet)", "attack")
         shown = true
     end
     if info.teach > 0 and AddFishing(info.teach) then
         shown = true
     elseif how:find("f") then
-        AddText("Caught while fishing")
+        AddHeading("Caught while fishing", "fishing")
         shown = true
     end
     local learned = AddLearnedAt(recipeID)
     if AddObjects(info.teach, qs, "Found in", "objects") then
         shown = true
     elseif how:find("w") and not learned then
-        AddText("Found in a world object")
+        AddHeading("Found in a world object", "lootall")
         shown = true
     end
     shown = shown or learned
     if how:find("c") then
-        AddText("Crafted by another profession")
+        AddHeading("Crafted by another profession", "repair")
         shown = true
     end
     if not shown and not how:find("[al]") then
