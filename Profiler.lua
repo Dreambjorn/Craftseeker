@@ -24,6 +24,8 @@ SKIP.WarmFinds, SKIP.ReadFinds, SKIP.WarmTrainers, SKIP.WarmNames = true, true, 
 SKIP.Serialize, SKIP.OwnMisses = true, true
 -- and those that make room for a received copy: wrapped, one showed 19 ms of work in a 9 ms frame
 SKIP.Compacted, SKIP.Precompact = true, true
+-- and the walk ahead over the copies' proofs: wrapped, it showed 145 ms of work in a 26 ms frame
+SKIP.TallyProofsAhead = true
 
 -- This frame's work and the last one's: { at, ms, kb, self = { [label] = ms }, roots = { [outermost label] = ms },
 -- mem = all addons' KB as it began, done }.

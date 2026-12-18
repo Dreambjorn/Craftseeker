@@ -161,6 +161,7 @@ end
 -- Each copy's proofs are tallied once and taken out when it goes: rebuilding them all for every arrival took 20-55 ms
 -- and 4 MB, as compact copies are read again into new tables. heldProof[install] = { who, proven, pass }
 local heldProof, tally, whoCount, before, pass = {}, {}, {}, {}, 0
+local aheadFor, aheadStop -- the copies' version a whole walk ahead counted; the walk under way
 local function Mark(id)
     if before[id] == nil then before[id] = sharedProof[id] or false end
 end
@@ -180,21 +181,26 @@ local function Tally(who, proven, step)
     end
 end
 
+-- A copy's proofs counted, or counted again when they changed; its held entry
+local function HoldCopy(install, peer)
+    local who, proven, h = peer.from or install, peer.proven, heldProof[install]
+    if h and h[1] == who and SameSet(h[2], proven) then
+        h[2] = proven
+        return h
+    end
+    if h then Tally(h[1], h[2], -1) end
+    h = { who, proven, pass }
+    heldProof[install] = h
+    Tally(who, proven, 1)
+    return h
+end
+
 local function ReadSharedProof(self)
     local version = self.sourceVersion and self.sourceVersion.shared or 0
     if sharedProofFor == version and sharedProof then return end
     local first = not sharedProof
     sharedProofFor, sharedProof, pass = version, sharedProof or {}, pass + 1
-    for install, peer in pairs(self:Copies()) do
-        local who, proven, h = peer.from or install, peer.proven, heldProof[install]
-        if h and h[1] == who and SameSet(h[2], proven) then
-            h[2], h[3] = proven, pass
-        else
-            if h then Tally(h[1], h[2], -1) end
-            Tally(who, proven, 1)
-            heldProof[install] = { who, proven, pass }
-        end
-    end
+    for install, peer in pairs(self:Copies()) do HoldCopy(install, peer)[3] = pass end
     for install, h in pairs(heldProof) do
         if h[3] ~= pass then
             Tally(h[1], h[2], -1)
@@ -224,6 +230,50 @@ local function ReadSharedProof(self)
         shownVersion = shownVersion + 1
         self.Profiler:Note("Visibility answers cleared", "shared proofs")
     end
+end
+
+-- Counts the copies' proofs a copy at a time, so the next read finds them counted: the compact copies read after login
+-- brought 66,000 at once, 26 ms of one frame. What is listed changes only at that read
+function CS:TallyProofsAhead(pause)
+    local version = self.sourceVersion and self.sourceVersion.shared or 0
+    -- done once the read came first or the copies changed meanwhile: what is left is that read's
+    local function Done()
+        return sharedProofFor == version or (self.sourceVersion and self.sourceVersion.shared or 0) ~= version
+    end
+    if not sharedProof or aheadFor == version or Done() then return end
+    local copies, list = self:Copies(), {}
+    for install in pairs(copies) do list[#list + 1] = install end
+    for _, install in ipairs(list) do
+        local peer = copies[install]
+        if peer then HoldCopy(install, peer) end
+        pause()
+        if Done() then return end
+    end
+    -- and takes out the copies gone: a reset drops them all at once
+    wipe(list)
+    for install in pairs(heldProof) do
+        if copies[install] == nil then list[#list + 1] = install end
+    end
+    for _, install in ipairs(list) do
+        local h = heldProof[install]
+        if h and copies[install] == nil then
+            Tally(h[1], h[2], -1)
+            heldProof[install] = nil
+        end
+        pause()
+        if Done() then return end
+    end
+    aheadFor = version
+end
+
+-- Started as the copies change, not with the Visibility pass 3 s later: a click meanwhile read them all, 27 ms
+function CS:TallyProofsAheadSoon()
+    if aheadStop then aheadStop() end
+    aheadStop = self:InFrames("Proofs ahead", function(pause)
+        while UnitAffectingCombat("player") do coroutine.yield() end
+        self:TallyProofsAhead(pause)
+        aheadStop = nil
+    end)
 end
 
 function CS:SharedProof(recipeID)
