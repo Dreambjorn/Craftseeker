@@ -293,9 +293,11 @@ function CS:Category(recipeID)
     if c then return c[1], c[2] end
 end
 
--- The Filter menu's Sources, as the learn data's letters; class spells come from class trainers
+-- The Filter menu's Sources, as the learn data's letters; class spells come from class trainers. "none" holds the
+-- recipes with no letters, so unticking another source never hides them for a gap in the data
 CS.SOURCE_FILTERS = { { "t", "Trainer" }, { "v", "Vendor" }, { "d", "Drop" }, { "f", "Fishing" }, { "q", "Quest" },
-    { "w", "World object" }, { "c", "Crafted by another profession" }, { "a", "Learned with the profession" } }
+    { "w", "World object" }, { "c", "Crafted by another profession" }, { "a", "Learned with the profession" },
+    { "none", "Not recorded" } }
 
 -- Kept: built-in data and QuestieDB's, neither changing in a session, and the Sources filter asks for every listed
 -- recipe on each redraw. 366 recipes have no letters: where their recipe item's page finds it stands in, so a recipe
@@ -564,16 +566,12 @@ function CS:PassesFilters(recipeID)
     if filters.materials and not self:HasMaterials(recipeID) then return false end
     local hidden = filters.sources
     if hidden and next(hidden) then
-        -- a recipe without learn data stays, as hiding it would hide it for a gap in the data, unless every source is
-        -- unticked: then nothing is listed, as in the game's own Toy Box
-        local how, any, all = self:LearnSources(recipeID), false, true
+        local how, any = self:LearnSources(recipeID), false
+        if how == "" then any = not hidden.none end
         for i = 1, #how do
             if not hidden[how:sub(i, i)] then any = true end
         end
-        for _, e in ipairs(self.SOURCE_FILTERS) do
-            if not hidden[e[1]] then all = false end
-        end
-        if all or (how ~= "" and not any) then return false end
+        if not any then return false end
     end
     if filters.slots and filters.slots[self:RecipeSlot(recipeID)] then return false end
     if filters.requires and Hides(filters.requires, self:RecipeNeeds(recipeID)) then return false end
