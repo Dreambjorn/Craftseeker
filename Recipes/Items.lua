@@ -294,8 +294,8 @@ function CS:Category(recipeID)
 end
 
 -- The Filter menu's Sources, as the learn data's letters; class spells come from class trainers
-CS.SOURCE_FILTERS = { { "t", "Trainer" }, { "v", "Vendor" }, { "d", "Drop" }, { "q", "Quest" }, { "w", "World object" },
-    { "c", "Crafted by another profession" }, { "a", "Learned with the profession" } }
+CS.SOURCE_FILTERS = { { "t", "Trainer" }, { "v", "Vendor" }, { "d", "Drop" }, { "f", "Fishing" }, { "q", "Quest" },
+    { "w", "World object" }, { "c", "Crafted by another profession" }, { "a", "Learned with the profession" } }
 
 -- Kept: built-in data and QuestieDB's, neither changing in a session, and the Sources filter asks for every listed
 -- recipe on each redraw. 366 recipes have no letters: where their recipe item's page finds it stands in, so a recipe

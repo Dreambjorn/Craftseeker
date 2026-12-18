@@ -1704,6 +1704,12 @@ local function AddLearn(recipeID, rec)
         AddText("Drops from creatures (none recorded yet)")
         shown = true
     end
+    if info.teach > 0 and AddFishing(info.teach) then
+        shown = true
+    elseif how:find("f") then
+        AddText("Caught while fishing")
+        shown = true
+    end
     local learned = AddLearnedAt(recipeID)
     if AddObjects(info.teach, qs, "Found in", "objects") then
         shown = true

@@ -870,7 +870,7 @@ function CS:IsObtainable(recipeID)
     local mine = self.PlayerFaction()
     if not ForMe(row[7], mine) then return false end
     -- vendors and quests are the only faction-bound ways to learn a recipe
-    if how:find("[tdwcal]") or how == "" then return true end
+    if how:find("[tdfwcal]") or how == "" then return true end
     local seen = teach > 0 and self.BUILTIN_VENDORS and self.BUILTIN_VENDORS[teach]
     for i = 3, seen and #seen or 0, 6 do
         if ForMe(seen[i], mine) then return true end
