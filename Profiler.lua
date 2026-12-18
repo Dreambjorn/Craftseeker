@@ -37,6 +37,7 @@ local function CurrentFrame()
     if frame.at ~= now then
         frame, before = before, frame
         frame.at, frame.ms, frame.kb, frame.mem, frame.done = now, 0, 0, collectgarbage("count"), false
+        frame.stage = nil
         -- measured from login: the loading screen's one long frame has its own report line
         frame.loading = Profiler.fromLogin and not CS.loadingMs
         wipe(frame.self)
@@ -88,6 +89,11 @@ end
 -- For local functions and hooks the method wrapping can't reach; costs one check per call while stopped
 function CS.Profile(label, fn)
     return Wrap(label, fn)
+end
+
+-- The warm-up's step this frame: its own time covers unwrapped steps and client calls, which the line then names
+function Profiler:Stage(text)
+    if self.active and text then CurrentFrame().stage = text end
 end
 
 -- Counts a redraw or other repeat under what set it going: the outermost measured call, or "a timer or click" when
@@ -164,7 +170,7 @@ local function CloseFrame(f, length)
     end
     KeepHitch({ at = f.at - Profiler.startedAt, frame = length, ms = f.ms, kb = f.kb, grown = frame.mem - f.mem,
         top = #parts > 0 and table.concat(parts, ", ") or "nothing",
-        from = root and ("%s %.1f ms"):format(root, rootMs) or nil, page = Profiler.Page and Profiler.Page() })
+        from = root and ("%s %.1f ms"):format(root, rootMs) or nil, page = Profiler.Page and Profiler.Page(), stage = f.stage })
 end
 
 -- elapsed is the length of the frame before this one, so it belongs to the work done then
@@ -312,10 +318,10 @@ function Profiler:ReportLines()
     lines[#lines + 1] = ("Frames of %d ms or more, or with %d ms of Craftseeker work (the %d it worked longest in)"):format(
         HITCH_MS, BUSY_MS, HITCH_MAX)
     for _, h in ipairs(self.hitches) do
-        lines[#lines + 1] = ("- at %.1f s: %s, Craftseeker %.1f ms and %.0f KB, all addons %s;%s%s busiest: %s"):format(
+        lines[#lines + 1] = ("- at %.1f s: %s, Craftseeker %.1f ms and %.0f KB, all addons %s;%s%s%s busiest: %s"):format(
             h.at, h.frame and ("frame %.0f ms"):format(h.frame) or "frame length unknown", h.ms, h.kb, h.grown < 0 and ("gc freed " .. math.floor(-h.grown) .. " KB")
             or ("+" .. math.floor(h.grown) .. " KB"), h.from and (" started by " .. h.from .. ";") or "",
-            h.page and (" window on " .. h.page .. ";") or "", h.top)
+            h.page and (" window on " .. h.page .. ";") or "", h.stage and (" warm-up at " .. h.stage .. ";") or "", h.top)
     end
     return lines
 end

@@ -1051,9 +1051,12 @@ end
 function CS:WarmUp()
     if warmed then return end
     warmed = true
+    -- the step under way, named in /cs profile's slow frames
+    local stage
     local work = coroutine.create(function()
         -- the window's first page lists reagents with their recipes: first, as it needs none of the sums below and a
         -- window opened in the first seconds read them all in one frame, 25 ms
+        stage = "recipe counts"
         self:CountRecipes()
         local reagents = {}
         for itemID in pairs(self.usedIn) do reagents[#reagents + 1] = itemID end
@@ -1062,9 +1065,11 @@ function CS:WarmUp()
             self:GetUses(itemID)
             Next()
         end
+        stage = "item names"
         self:WarmNames(Next)
         -- the Sources filter's letters: the window drawn after login with that filter on asked QuestieDB about every
         -- recipe item at once, 97 ms of one frame
+        stage = "Sources letters"
         local recipes = {}
         for id in pairs(self.recipes) do recipes[#recipes + 1] = id end
         for i, id in ipairs(recipes) do
@@ -1072,11 +1077,13 @@ function CS:WarmUp()
             if i % 4 == 0 then Next() end
         end
         coroutine.yield()
+        stage = "drop totals"
         Warm(self, totalsFor, "shared", SumShared, function(t, f) sharedTotals, sharedFrom = t, f end)
         Warm(self, totalsFor, "fd", SumFD, function(t, f) fdTotals, fdFrom = t, f end)
         coroutine.yield()
         Warm(self, totalsFor, "dt", SumDT, KeepDT)
         coroutine.yield()
+        stage = "own and gathering totals"
         self:BuildTotals() -- ours: few
         if not builtinGather then
             local index, skins = SumBuiltinGather(self, Hold(function() return builtinGather ~= nil end))
@@ -1091,7 +1098,9 @@ function CS:WarmUp()
             fdGather, fdTries = index, tries
         end)
         coroutine.yield()
+        stage = "gathering index"
         BuildGather(self)
+        stage = "disenchants"
         if not disenchants then
             local stamp = disenchantStamp
             local sum = SumDisenchants(self, Hold(function() return disenchants ~= nil or disenchantStamp ~= stamp end))
@@ -1107,10 +1116,13 @@ function CS:WarmUp()
         end
         -- each of these in a frame of its own; the finds over several
         coroutine.yield()
+        stage = "finds"
         self:WarmFinds()
         coroutine.yield()
+        stage = "creature lists"
         self:IsSourceNpc(0)
         coroutine.yield()
+        stage = "trainers"
         self:WarmTrainers()
     end)
     local ticker
@@ -1125,7 +1137,9 @@ function CS:WarmUp()
     -- the work until untilMs; true once it has ended
     local function Step(untilMs)
         warmUntil = untilMs
+        local from = stage
         local ok, err = coroutine.resume(work)
+        CS.Profiler:Stage(from and from ~= stage and (from .. ", then " .. tostring(stage)) or stage)
         if ok and coroutine.status(work) ~= "dead" then return false end
         warmStep, warmLoading.ended = nil, true
         Done()
