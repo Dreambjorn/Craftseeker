@@ -117,6 +117,12 @@ end
 -- Engineers' target dummies give back what they were made of when looted: never a drop
 CS.DUMMIES = { [2673] = true, [2674] = true, [12426] = true }
 
+-- This character's class as the built-in data names it, "Warlock" in every language
+function CS.ClassName()
+    local _, token = UnitClass("player")
+    return token and token:sub(1, 1) .. token:sub(2):lower()
+end
+
 -- Forever returns "" for realm names; its character names are region-unique
 function CS.CharKey()
     return UnitName("player") or "?"
@@ -182,6 +188,7 @@ function CS:OnInitialize()
     self:GetModule("Listener").Compact()
     self:GetModule("Share").Compact()
     self:ReadNamesAgain()
+    self:EnglishProfessions()
     self:DropBuiltinCopies()
     self:RebuildIndex()
     self:RegisterChatCommand("cs", "SlashCommand")

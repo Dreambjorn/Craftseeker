@@ -6,15 +6,51 @@ local BASIC = Enum and Enum.CraftingReagentType and Enum.CraftingReagentType.Bas
 -- LIST_UPDATE fires after every craft; only the first one per window opening needs a scan
 local scanned = false
 
+-- The built-in data names professions in English, the game in the player's language: skill lines tell which is which
+-- (SkillLine in build 71542, each with the one Forever counts skill in)
+local PROFESSIONS = { [171] = "Alchemy", [164] = "Blacksmithing", [185] = "Cooking", [333] = "Enchanting",
+    [202] = "Engineering", [129] = "First Aid", [356] = "Fishing", [182] = "Herbalism", [165] = "Leatherworking",
+    [186] = "Mining", [40] = "Poisons", [393] = "Skinning", [197] = "Tailoring",
+    [2937] = "Alchemy", [2938] = "Blacksmithing", [2939] = "Cooking", [2940] = "Enchanting", [2941] = "Engineering",
+    [2942] = "First Aid", [2943] = "Fishing", [2944] = "Herbalism", [2945] = "Leatherworking", [2946] = "Mining",
+    [2988] = "Poisons", [2947] = "Skinning", [2948] = "Tailoring" }
+
+local function ProfessionName(info)
+    if not info then return nil end
+    local name = PROFESSIONS[info.parentProfessionID or 0] or PROFESSIONS[info.professionID or 0]
+    if name then return name end
+    name = info.parentProfessionName
+    return name and name ~= "" and name or info.professionName ~= "" and info.professionName or nil
+end
+
 local function ProfessionNameFor(recipeID)
-    local info = C_TradeSkillUI.GetProfessionInfoByRecipeID(recipeID)
-    if info then
-        local n = info.parentProfessionName
-        if n and n ~= "" then return n end
-        if info.professionName and info.professionName ~= "" then return info.professionName end
+    return ProfessionName(C_TradeSkillUI.GetProfessionInfoByRecipeID(recipeID))
+        or ProfessionName(C_TradeSkillUI.GetBaseProfessionInfo()) or "?"
+end
+
+-- Versions to 1.11.0 saved professions as the game named them: ranks, recipes and lists of other languages get the
+-- built-in names. A recipe not built in keeps one from a language the client no longer has
+function CS:EnglishProfessions()
+    local data, english, ours = self.data, {}, {}
+    for id, name in pairs(PROFESSIONS) do
+        english[name] = true
+        local here = C_TradeSkillUI.GetTradeSkillDisplayName(id)
+        if here and here ~= "" then ours[here] = name end
     end
-    local base = C_TradeSkillUI.GetBaseProfessionInfo()
-    return base and base.professionName or "?"
+    local function Rename(t)
+        for was in pairs(CopyTable(t, true)) do
+            local name = not english[was] and ours[was]
+            if name then t[name], t[was] = t[name] or t[was], nil end
+        end
+    end
+    for _, ranks in pairs(data.skills) do Rename(ranks) end
+    Rename(data.verified)
+    for id, rec in pairs(data.recipes) do
+        if rec.p and not english[rec.p] then
+            local built = self.BUILTIN and self.BUILTIN[id]
+            rec.p = ours[rec.p] or built and built[2] or rec.p
+        end
+    end
 end
 
 local function ScanRecipe(recipeID)
@@ -102,8 +138,7 @@ function Scanner:Scan()
             if not info.learned then unlearned = true end
         end
     end
-    local base = C_TradeSkillUI.GetBaseProfessionInfo()
-    local prof = base and base.professionName
+    local prof = ProfessionName(C_TradeSkillUI.GetBaseProfessionInfo())
     -- Only a list that includes unlearned recipes is complete enough to hide built-in ones
     if ownWindow and unlearned and prof and prof ~= "" then
         if not SameSet(data.verified[prof], listed) then rebuild = true end
@@ -120,8 +155,9 @@ local skillsSeen -- the ranks the spellbook was last read for
 function Scanner:ReadSkills(events)
     local ranks, seen = {}, {}
     for _, index in pairs({ GetProfessions() }) do
-        local name, _, rank = GetProfessionInfo(index)
-        if name and not CS.IsSecret(name, rank) then
+        local name, _, rank, _, _, _, line = GetProfessionInfo(index)
+        if name and not CS.IsSecret(name, rank, line) then
+            name = PROFESSIONS[line or 0] or name
             ranks[name] = rank
             seen[#seen + 1] = name .. rank
         end
@@ -146,7 +182,7 @@ function Scanner:ReadSpellbook()
     if not (C_SpellBook and C_SpellBook.IsSpellKnown) then return end
     local me = CS.CharKey()
     local skills, known = CS.data.skills[me] or {}, CS.data.known[me]
-    local class = UnitClass("player")
+    local class = CS.ClassName()
     local added = 0
     local level = UnitLevel("player") or 0
     for recipeID, rec in pairs(CS.recipes) do

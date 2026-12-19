@@ -1577,8 +1577,7 @@ end
 local function AddClassSpell(recipeID, rec, level)
     AddSection("How to learn it")
     AddText(("%s spell, taught by %s trainers from level %d"):format(rec.p, rec.p, level))
-    local myClass = UnitClass("player")
-    if myClass == rec.p then
+    if CS.ClassName() == rec.p then
         local mine = UnitLevel("player")
         AddText(mine >= level and "You can learn it" or ("You can learn it %sat level %d|r (you are %d)"):format(RED, level, mine))
     end
