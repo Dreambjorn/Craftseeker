@@ -112,3 +112,8 @@ a686e32 Count clams you loot and fish toward their chances
 93416ef Remove a stutter right after learning a recipe
 0b402d9 Remove a stutter when opening a profession window
 a94e41b Shorten the export window
+036cec3 Update drop rates, recipe sources and quest names
+abd50ce Update drop rates, trainers, vendors and map pins
+bc5ffb8 Name the warm-up step in /cs profile's slow frames
+88afe0a Keep shared loot right for players on older versions
+356b53f Fix French names still shown for some zones

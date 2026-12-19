@@ -28,3 +28,13 @@ a880c8d Remove stutters when data arrives, when targeting creatures, after learn
 47b3cb6 Stop a tooltip appearing from the closed window
 eafa099 Alt+Click an enchant's icon in the profession window to open its recipe
 c221dc8 Remind you at inns and in cities to share new loot with /cs export
+485556c Add "Fishing" and "Not recorded" to the Sources filter
+f46bfba Show where to fish for recipes caught while fishing
+6a1b34a Show each source on recipe pages under its own heading with an icon
+13f138b List recipes under every source their recipe item has when using the Sources filter
+883c9fa Stop a stutter on the first click after other players' loot arrives
+aecaea8 Show zone names in your game's language, whatever language they were shared in
+293434d Recognize your professions and class in every game language
+b811689 Keep shared loot right when a player reloads while sending it
+504cc9e Stop saving vendors under placeholder names
+b62041c Update drop rates, recipe sources, trainers, vendors, quest names and map pins with players' newest loot
