@@ -1584,7 +1584,7 @@ end
 
 -- The window's frames, made hidden
 local function Make()
-    CS.readyAt.window = CS.readyAt.window or GetTime()
+    CS.readyAt.window = CS.readyAt.window or GetTimePreciseSec()
     Build()
     state.f:HookScript("OnHide", function()
         CS.indexHurry = false

@@ -1195,7 +1195,7 @@ function CS:WarmUp()
     local ticker
     local function Done()
         ticker:Cancel()
-        CS.readyAt.warmUp = CS.readyAt.warmUp or GetTime()
+        CS.readyAt.warmUp = CS.readyAt.warmUp or GetTimePreciseSec()
         CS:FilterAnswersSoon()
         local list = waitingSums
         waitingSums = {}

@@ -10,7 +10,9 @@ function CS:Print(...)
     DEFAULT_CHAT_FRAME:AddMessage(table.concat(parts, " "))
 end
 local loadedAt = debugprofilestop() -- for the profiler: how long the loading screen lasted after this
-CS.readyAt = { loaded = GetTime() } -- for the profiler: when the loading screen ended and the background work was done
+-- For the profiler: when the loading screen ended and the background work was done. Not by GetTime, which changes once a
+-- frame and so stands still behind the loading screen
+CS.readyAt = { loaded = GetTimePreciseSec() }
 -- For the profiler: whether frames update behind the loading screen, where timers wait for it to go
 CS.loadingUpdates = 0
 local updates = CreateFrame("Frame")
@@ -226,7 +228,7 @@ function CS:OnEnable()
     -- then the compendium's index, so its first opening doesn't wait: a little each frame, as behind the loading screen
     -- its 0.7 s would lengthen every login and reload
     self:ReagentIndex(function()
-        self.readyAt.index = self.readyAt.index or GetTime()
+        self.readyAt.index = self.readyAt.index or GetTimePreciseSec()
         -- then the window's frames, hidden, out of combat
         local ticker
         ticker = C_Timer.NewTicker(0, function()
@@ -252,7 +254,7 @@ function CS:OnEnable()
         end
         frame:UnregisterAllEvents()
         self.loadingMs = debugprofilestop() - loadedAt
-        self.readyAt.loading = GetTime()
+        self.readyAt.loading = GetTimePreciseSec()
         -- entering the world closes every window (Blizzard_Game's HandlePlayerEnteringWorld), so not before
         if profiling then self.Profiler:Open() end
         if self.unread then C_Timer.After(3, function() self:WarnUnread() end) end
