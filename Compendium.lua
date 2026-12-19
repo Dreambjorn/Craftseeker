@@ -188,6 +188,7 @@ function CS:ReagentType(itemID)
 end
 
 local MAX_DROPPERS = 300   -- creatures read per item: cloth drops from thousands, and their zones repeat
+local SURE_MISS = 100      -- corpses without the item that rule a listed creature's zone out; fewer miss a rare drop
 local PROGRESS_EVERY = 0.5 -- seconds between progress calls
 local REBUILD_AFTER = 300  -- seconds a finished index serves before new counts may rebuild it
 
@@ -357,9 +358,21 @@ local function ItemWays(itemID)
     for _, r in ipairs(CS:GetDropRates(itemID) or {}) do
         npcs[#npcs + 1], listed[r.npc] = r.npc, true
     end
-    for _, npc in ipairs(ids.drops) do
-        if #npcs >= MAX_DROPPERS then break end
-        if not listed[npc] then npcs[#npcs + 1], listed[npc] = npc, true end
+    -- the lists are classic's: a creature many looted for nothing names no zone, yet the item still counts as a drop
+    if #ids.drops > 0 then any.Drops = true end
+    local at, room = 0, MAX_DROPPERS - #npcs
+    while at < #ids.drops and room > 0 do
+        local part = {}
+        while at < #ids.drops and room > 0 and #part < 50 do
+            at = at + 1
+            local npc = ids.drops[at]
+            if not listed[npc] then part[#part + 1], listed[npc], room = { npc = npc }, true, room - 1 end
+        end
+        CS:FillDropMisses(itemID, part)
+        for _, e in ipairs(part) do
+            if (e.kills or 0) < SURE_MISS then npcs[#npcs + 1] = e.npc end
+        end
+        Pause()
     end
     for _, npc in ipairs(npcs) do
         Note(ways, NpcZones(npc), "Drops", any)
