@@ -296,7 +296,8 @@ function Recorder:MERCHANT_UPDATE()
     local vendor = UnitName("npc")
     if not vendor or CS.IsSecret(vendor) then return end
     local npc = NpcOf(UnitGUID("npc"))
-    vendor = CS.RealName(vendor) or npc and (CS:NpcName(npc) or "NPC #" .. npc) or vendor
+    local real = CS.RealName(vendor) -- the one name saved as the vendor's own; a source text may do with less
+    vendor = real or npc and (CS:NpcName(npc) or "NPC #" .. npc) or vendor
     local key = vendor .. " (" .. (Zone() or "?") .. ")"
     local changed, sells = false, false
     -- the game shows prices after our discounts, so each is kept with what they depend on
@@ -331,7 +332,7 @@ function Recorder:MERCHANT_UPDATE()
                     changed = changed or not old or old[1] ~= copper or old[2] ~= stack
                 end
                 changed = changed or (old and old.l) ~= limited
-                prices[npc] = { copper, stack, vendor, s = next(s) and s or nil, l = limited }
+                prices[npc] = { copper, stack, real, s = next(s) and s or nil, l = limited }
             end
             -- the latest tokens or currency asked; a vendor now asking money only loses its record
             if npc and ok and info then
@@ -340,7 +341,7 @@ function Recorder:MERCHANT_UPDATE()
                 local old = held and held[npc]
                 if costs then
                     sells = true
-                    costs.stack, costs.name = stack, vendor
+                    costs.stack, costs.name = stack, real
                     if not SameCosts(old, costs) then changed, CS.costsVersion = true, (CS.costsVersion or 0) + 1 end
                     held = held or {}
                     CS.data.costs[itemID] = held
@@ -355,7 +356,7 @@ function Recorder:MERCHANT_UPDATE()
     end
     if npc and npc ~= visited and (sells or CS:IsSourceNpc(npc)) then
         visited = npc
-        Learn(npc, vendor, UnitLevel("npc"), true, "npc")
+        Learn(npc, real, UnitLevel("npc"), true, "npc")
     end
     -- a new price is news for other Craftseeker users, like new loot, and redraws an open window
     if changed then
