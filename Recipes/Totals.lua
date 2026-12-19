@@ -982,6 +982,16 @@ local function GatherRates(self, itemID)
     return out
 end
 
+-- How often an object or container was opened, whatever it gave, and how many of those are ours; nil for an item whose
+-- drops aren't counted there, such as a clam
+function CS:TimesOpened(itemID, kind, id)
+    if not self:IsCountedItem(itemID) then return nil end
+    BuildGather(self)
+    local key = SourceKey(kind, id)
+    local own = ownTries[key] or 0
+    return own + (sharedTries[key] or 0) + (fdTries[key] or 0), own
+end
+
 -- Kept per item until a gathering index is rebuilt: a pane redraws on every loot and asks again. The browser fills in
 -- a row's name and places on these entries, which stay right for as long as the counts do.
 local gatherCache, gatherVersion = {}, nil

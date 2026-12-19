@@ -696,6 +696,21 @@ local function NodesOf(qs, rates)
     return spare, ids
 end
 
+-- The line that folds away the sources nobody got the item from, under the table above it, and their own table when
+-- open. Table draws a part of the list under a key
+local function AddMisses(key, above, misses, what, tip, Table)
+    if #misses == 0 then return end
+    local open, missKey = key .. "MissesOpen", key .. "Misses"
+    if above > TABLE_ROWS then cursor = cursor + 10 end -- the line belongs to the table above
+    local label = ("%s %d %s%s with no drops yet"):format(expanded[open] and "Hide" or "Show", #misses, what, #misses == 1 and "" or "s")
+    AddRow({ { GOLD .. label .. "|r", DETAIL_W } }, { "No drops yet", tip }, nil, function()
+        expanded[open], expanded[missKey] = not expanded[open] or nil, nil
+        private.ShowDetail(true)
+    end)
+    if expanded[open] then Table(nil, misses, missKey) end
+    if not (expanded[open] and #misses > TABLE_ROWS) then cursor = cursor - 10 end
+end
+
 local function AddObjects(itemID, qs, heading, key, rates)
     local byKey, list = {}, {}
     local function Entry(kind, id)
@@ -752,11 +767,18 @@ local function AddObjects(itemID, qs, heading, key, rates)
         if e.kind == "g" then m.objects[#m.objects + 1] = e.id else m.id = m.id or e.id end
         if e.chance then
             m.k, m.drops, m.own = m.k + e.k, m.drops + e.chance / 100 * e.k, m.own + (e.own or 0)
+        else
+            -- one that never gave it counts too: a player can't tell it from the others of its name
+            local k, own = CS:TimesOpened(itemID, e.kind, e.id)
+            if k then m.k, m.own, m.counted = m.k + k, m.own + own, true end
         end
     end
     list = merged
+    local measured = false
     for _, e in ipairs(list) do
         if e.k > 0 then e.chance = math.min(e.drops / e.k, 1) * 100 end
+        e.unopened = e.counted and e.k == 0
+        measured = measured or key == "reagentObjects" and e.chance ~= nil
     end
     table.sort(list, function(a, b)
         if (a.chance or -1) ~= (b.chance or -1) then return (a.chance or -1) > (b.chance or -1) end
@@ -768,10 +790,8 @@ local function AddObjects(itemID, qs, heading, key, rates)
         { function(e) return CS.RateFloor(e.chance and e.chance / 100, e.k) end, true },
         { function(e) return e.chance and e.k end, true }, default = 4 }
     ApplySort(list, key, columns)
-    AddHeading(heading, "lootall")
-    local rows = {}
-    for i = 1, math.min(#list, TableLimit(key)) do
-        local e, zones, tip = list[i], nil
+    local function Row(e)
+        local zones, tip
         if e.kind == "c" then
             tip = { e.name, "Can contain " .. (CS:ItemName(itemID) or "this item") }
             if CS.JUNKBOXES[e.id] then tip[#tip + 1] = "Rogues pickpocket it" end
@@ -780,7 +800,9 @@ local function AddObjects(itemID, qs, heading, key, rates)
             tip = { e.name }
             ZoneTip(tip, zones)
         end
-        tip[#tip + 1] = e.chance and ("%.2f%% over %d times opened"):format(e.chance, e.k) or "No measured rate yet"
+        tip[#tip + 1] = e.unopened and "Nobody has opened it yet" or not e.chance and "No measured rate yet"
+            or e.chance > 0 and ("%.2f%% over %d times opened"):format(e.chance, e.k)
+            or ("None in %d time%s opened"):format(e.k, e.k < 2 and "" or "s")
         if e.own and e.own > 0 then
             tip[#tip + 1] = ("%d of those are your own"):format(e.own)
         elseif e.chance then
@@ -788,13 +810,26 @@ local function AddObjects(itemID, qs, heading, key, rates)
         end
         -- a clam or crate is an item of its own: its page says where it comes from
         if e.kind == "c" then tip[#tip + 1] = GOLD .. "Click to see where to get it|r" end
-        rows[#rows + 1] = { cells = { e.name, "",
+        return { cells = { e.name, "",
             zones and ZoneCell(zones) or CS.JUNKBOXES[e.id] and GREY .. "Pickpocketed|r" or "",
-            e.chance and ("%s%.2f%%|r"):format(GOLD, e.chance) or (GREY .. "no data|r"),
+            e.chance and ("%s%.2f%%|r"):format(e.chance > 0 and GOLD or GREY, e.chance)
+                or GREY .. (e.unopened and "unopened|r" or "no data|r"),
             e.chance and ("%s(%d)|r"):format(GREY, e.k) or "" }, tip = tip, pin = e.pin, at = e,
             lookup = e.kind == "c" and e.id or nil }
     end
-    AddTable({ "Source", "", "Zone", "Chance", "" }, rows, SOURCE_COLUMNS, key, "sources", #list, columns)
+    local function Table(header, part, tableKey)
+        local rows = {}
+        for i = 1, math.min(#part, TableLimit(tableKey)) do rows[i] = Row(part[i]) end
+        AddTable(header, rows, SOURCE_COLUMNS, tableKey, "sources", #part, header and columns)
+    end
+    -- as with creatures: those nobody opened wait there too, but not on a recipe's page
+    local listed, misses = {}, {}
+    for _, e in ipairs(list) do
+        table.insert((e.chance == 0 or measured and not e.chance) and misses or listed, e)
+    end
+    AddHeading(heading .. (#listed == 0 and " (none recorded yet)" or ""), "lootall")
+    if #listed > 0 then Table({ "Source", "", "Zone", "Chance", "" }, listed, key) end
+    AddMisses(key, #listed, misses, "source", "Said to hold it, but no player got it from them", Table)
     return true
 end
 
@@ -1365,18 +1400,7 @@ local function AddDrops(itemID, qs, heading, key)
     else
         AddHeading("Drops from creatures (none recorded yet)", "attack")
     end
-    if #misses > 0 then
-        local open, missKey = key .. "MissesOpen", key .. "Misses"
-        if #listed > TABLE_ROWS then cursor = cursor + 10 end -- the line belongs to the table above
-        local label = ("%s %d creature%s with no drops yet"):format(expanded[open] and "Hide" or "Show", #misses, #misses == 1 and "" or "s")
-        AddRow({ { GOLD .. label .. "|r", DETAIL_W } }, { "No drops yet", "Said to drop it, but no player got it from them" }, nil,
-            function()
-                expanded[open], expanded[missKey] = not expanded[open] or nil, nil
-                private.ShowDetail(true)
-            end)
-        if expanded[open] then Table(nil, misses, missKey) end
-        if not (expanded[open] and #misses > TABLE_ROWS) then cursor = cursor - 10 end
-    end
+    AddMisses(key, #listed, misses, "creature", "Said to drop it, but no player got it from them", Table)
     return true
 end
 
