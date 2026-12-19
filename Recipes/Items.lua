@@ -3,12 +3,50 @@ local _, CS = ...
 local private = CS.private
 local lowerNames, StillVisible, Recorded = private.lowerNames, private.StillVisible, private.Recorded
 
-local requested = {} -- [itemID] = GetTime(), once a session: the server answers even for items it lacks, and each answer redraws
+local requested = {} -- [itemID] = GetTime() it was first asked for
 
--- Only for an item the window shows; searches never ask, as they read thousands of names on every redraw
-function CS:LoadItem(itemID)
-    if requested[itemID] or C_Item.IsItemDataCachedByID(itemID) then return end
-    requested[itemID] = GetTime()
+-- The server leaves some requests unanswered, most of all the thousands after login, so an item the window shows is asked
+-- for again, ASKS times a session: one it lacks would be asked for endlessly
+local ASKS, ASK_AGAIN = 4, 5
+local asks, unanswered, asking = {}, {}, false
+local function AskAgain()
+    asking = false
+    local redraw = false
+    for id in pairs(unanswered) do
+        if C_Item.IsItemDataCachedByID(id) then
+            unanswered[id] = nil
+            -- arrived without an event of its own, as by hovering it
+            if CS.missingNames[id] then
+                CS.missingNames[id], redraw = nil, true
+                CS:NameArrived(id)
+            end
+        elseif asks[id] >= ASKS then
+            unanswered[id] = nil
+        else
+            asks[id] = asks[id] + 1
+            C_Item.RequestLoadItemDataByID(id)
+        end
+    end
+    if next(unanswered) then
+        asking = true
+        C_Timer.After(ASK_AGAIN, AskAgain)
+    end
+    if redraw then LibStub("AceEvent-3.0"):SendMessage("CRAFTSEEKER_NAMES") end
+end
+
+-- Only for an item the window shows; searches never ask, as they read thousands of names on every redraw. early: not
+-- drawn yet, so asked for once
+function CS:LoadItem(itemID, early)
+    if unanswered[itemID] or early and requested[itemID] or C_Item.IsItemDataCachedByID(itemID) then return end
+    requested[itemID] = requested[itemID] or GetTime()
+    if not early then
+        if asks[itemID] then return end
+        asks[itemID], unanswered[itemID] = 1, true
+        if not asking then
+            asking = true
+            C_Timer.After(ASK_AGAIN, AskAgain)
+        end
+    end
     C_Item.RequestLoadItemDataByID(itemID)
 end
 
@@ -32,7 +70,7 @@ function CS:LoadGathered(gather)
             -- a container that gave nothing counted is on no page
             if (kind == "e" or next(e.i or {})) and C_Item.GetItemInfoInstant(id) then
                 n = n + 1
-                self:LoadItem(id)
+                self:LoadItem(id, true)
             end
         end
     end
@@ -55,7 +93,8 @@ local noName = {}
 function CS:ItemName(itemID, quiet)
     local name = nameCache[itemID]
     if name then return name end
-    if not noName[itemID] then
+    -- a page asks the client itself: an item can arrive with no event that clears noName
+    if not quiet or not noName[itemID] then
         name = C_Item.GetItemNameByID(itemID)
         if name then
             nameCache[itemID], nameEpoch = name, nameEpoch + 1

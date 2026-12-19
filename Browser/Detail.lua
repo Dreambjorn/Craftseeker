@@ -963,7 +963,7 @@ do
         local byItem = CS.data.settings.deByItem
         local function AddItem(id, t)
             if not t.items[itemID] then return end
-            CS:LoadItem(id)
+            CS:LoadItem(id, true) -- up to 587 items, of which a page draws ten
             list[#list + 1] = { id = id, name = CS:ItemName(id) or CS:QuestieItemName(id) or ("Item " .. id), k = t.k,
                 drops = t.items[itemID], own = t.own }
         end
@@ -1004,6 +1004,7 @@ do
             if e.tier then
                 name = ITEM_QUALITY_COLORS[e.quality].hex .. e.kind .. "|r for " .. e.levels
             else
+                CS:LoadItem(e.id)
                 local color = QualityColor(e.id)
                 name = color and (color.hex .. e.name .. "|r") or e.name
             end
