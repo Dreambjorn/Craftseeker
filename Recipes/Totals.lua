@@ -254,17 +254,26 @@ end
 -- (CS:WarmUp): it may hold the work to the next frame, and answers true once the work is no longer wanted
 local PAUSE_EVERY = 16 -- records between looks at the clock
 
+-- The built-in players' finished sums (BUILTIN_PLAYER_SUMS), only with the players they were made of. Adding all 2,144
+-- up at each login took half of the warm-up
+local function Summed(self)
+    local sums = self.BUILTIN_PLAYER_SUMS
+    return sums and sums.of == self.BUILTIN_PLAYERS and sums or nil
+end
+
 -- Each record of every other loot addon player once, through count: the built-in ones, and ours in their place where
--- we hold one. field is 2 for creatures, 3 for gathered. The lists are taken first, and anything changing them
--- meanwhile goes through CountFD or FDChanged, so a paused walk gives up. Returns true, or nil when given up
-local function EachPlayer(self, kind, field, count, pause)
+-- we hold one. With summed the built-in ones are counted already, so those ours replace are taken out. field is 2 for
+-- creatures, 3 for gathered. The lists are taken first, and anything changing them meanwhile goes through CountFD or
+-- FDChanged, so a paused walk gives up. Returns true, or nil when given up
+local function EachPlayer(self, kind, field, count, pause, summed)
     local head, held, n = self.FD_HEAD[kind], self.data.bridges.fdSaved, 0
     -- one table refilled for each built-in list: a new one each took 30 MB of garbage a session
     local lists, overs, buffer = {}, {}, {}
     for origin, b in pairs(self.BUILTIN_PLAYERS or {}) do
-        local at = #lists + 1
-        lists[at], overs[at] = b[field], held[origin] and held[origin][kind]
+        local at, own = #lists + 1, held[origin] and held[origin][kind]
+        if not summed or own and own[1] then lists[at], overs[at] = b[field], own end
     end
+    local builtins = #lists
     for _, peer in pairs(held) do lists[#lists + 1] = peer[kind] end
     for at, list in ipairs(lists) do
         local over = overs[at]
@@ -282,7 +291,10 @@ local function EachPlayer(self, kind, field, count, pause)
         if type(list) == "string" then list = ReadList(list, buffer) end
         local i = 1
         while list[i] do
-            if not over or not (kind == "creatures" and over[list[i]] or kind == "gathered" and over[list[i]][list[i + 1]]) then
+            local replaced = over and (kind == "creatures" and over[list[i]] or kind == "gathered" and over[list[i]][list[i + 1]])
+            if summed and at <= builtins then
+                if replaced then count(list, i, -1) end
+            elseif not replaced then
                 count(list, i, 1)
             end
             i = i + head + 2 * list[i + head - 1]
@@ -345,9 +357,34 @@ local function UpdateShared(self, pause)
     if Changed(self, parts.by, Apply, pause) then return totals, from end
 end
 
+-- The built-in creature sums into totals; nil when pause gave up
+local function ReadCreatureSums(text, totals, from, pause)
+    local list, n = {}, 0
+    for record in text:gmatch("[^;]+") do
+        ReadList(record, list)
+        local npc, items, j = list[1], {}, 3
+        while list[j] do
+            local item = list[j]
+            local npcs = from[item]
+            if not npcs then
+                npcs = {}
+                from[item] = npcs
+            end
+            items[item], npcs[npc] = list[j + 1], true
+            j = j + 2
+        end
+        totals[npc] = { opened = list[2], own = 0, items = items }
+        n = n + 1
+        if pause and n % PAUSE_EVERY == 0 and pause() then return nil end
+    end
+    return true
+end
+
 local function SumFD(self, pause)
     local totals, from = {}, {}
-    if EachPlayer(self, "creatures", 2, function(list, i, sign) CountCreature(list, i, sign, totals, from) end, pause) then
+    local summed = Summed(self)
+    if summed and not ReadCreatureSums(summed.creatures, totals, from, pause) then return nil end
+    if EachPlayer(self, "creatures", 2, function(list, i, sign) CountCreature(list, i, sign, totals, from) end, pause, summed) then
         return totals, from
     end
 end
@@ -784,9 +821,41 @@ local function UpdateSharedGather(self, pause)
     if Changed(self, parts.by, Apply, pause) then return index, tries end
 end
 
+-- The built-in gathering sums into index and tries; nil when pause gave up. Keyed here, as only the client knows which
+-- containers are gear
+local function ReadGatherSums(text, index, tries, pause)
+    local list, n = {}, 0
+    for record in text:gmatch("[^;]+") do
+        ReadList(record, list)
+        local kind, id, prof = list[1], list[2], list[3]
+        local key, j = SourceKey(kind, id, prof), 5
+        tries[key] = (tries[key] or 0) + list[4]
+        while list[j] do
+            local item = list[j]
+            local byKey = index[item]
+            if not byKey then
+                byKey = {}
+                index[item] = byKey
+            end
+            local t = byKey[key]
+            if not t then
+                t = { kind = kind, id = id, k = 0, drops = 0 }
+                byKey[key] = t
+            end
+            t.k, t.drops, t.p = t.k + list[j + 1], t.drops + list[j + 2], Prof(t.p, prof)
+            j = j + 3
+        end
+        n = n + 1
+        if pause and n % PAUSE_EVERY == 0 and pause() then return nil end
+    end
+    return true
+end
+
 local function SumFDGather(self, pause)
     local index, tries = {}, {}
-    if EachPlayer(self, "gathered", 3, function(list, i, sign) CountGathered(list, i, sign, index, tries) end, pause) then
+    local summed = Summed(self)
+    if summed and not ReadGatherSums(summed.gathered, index, tries, pause) then return nil end
+    if EachPlayer(self, "gathered", 3, function(list, i, sign) CountGathered(list, i, sign, index, tries) end, pause, summed) then
         return index, tries
     end
 end
