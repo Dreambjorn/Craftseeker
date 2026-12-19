@@ -636,7 +636,7 @@ function private.ZoneMenuItems(button, root)
     zonesAwaited = index == nil
     root:SetScrollMode(400)
     root:CreateButton("All zones", function() Browser:Show("reagents:") end)
-    local here = CS.ZoneHere()
+    local here = CS.ZoneHereShown()
     if here and here ~= "" then
         root:CreateButton(("This zone: %s"):format(here), function() Browser:Show("reagents:here") end)
     end
@@ -977,7 +977,7 @@ local function CompendiumView(zone)
     -- a redraw or Back keeps the picked reagent on the right; a new visit starts without one
     if not (state.renderKeep or state.restoring) then state.cmpItem = nil end
     if state.cmpItem then state.currentItem, state.itemPage = state.cmpItem, true end
-    if zone == "here" then zone = CS.ZoneHere() end
+    if zone == "here" then zone = CS.ZoneHereShown() end
     if zone == "" then zone = nil end
     local index, done = CS:ReagentIndex(Browser.IndexReady)
     -- the player waits for the first index, which may take a bigger share of each frame; a later one isn't waited for

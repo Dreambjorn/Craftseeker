@@ -1272,7 +1272,7 @@ local function AddDrops(itemID, qs, heading, key)
     key = key or "drops"
     local list = DropList(itemID, qs, key)
     if #list == 0 then return false end
-    local here = CS.ZoneHere()
+    local here = CS.ZoneHereShown()
     -- a light entry's main zone stands in for its places until a row shows it
     local function ZoneOf(e) return e.zones and e.zones[1] or e.main end
     local all = list
@@ -1863,7 +1863,7 @@ local function BuildDetail(panel)
         return box
     end
     state.detail.ZoneOnly = Switch("zoneOnly", function()
-        return "Only sources in " .. (CS.ZoneHere() or "this zone") .. ", where you are now"
+        return "Only sources in " .. (CS.ZoneHereShown() or "this zone") .. ", where you are now"
     end)
     state.detail.NearLevel = Switch("nearLevel", function()
         return ("Only creatures within %d levels of yours; those of unknown level stay listed"):format(NEAR_LEVELS)

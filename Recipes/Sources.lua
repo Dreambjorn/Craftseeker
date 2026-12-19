@@ -63,6 +63,7 @@ do
         der = true, das = true, os = true, as = true }
     local MAX_KNOWN = 4000 -- made-up names can't fill memory
     local known, foreign, count, knownFor = {}, {}, 0, nil
+    local spelled, spellings, spelledFor = {}, 0, nil
 
     local function Key(zone)
         -- A to Z only: what else counts as a capital depends on the system, and would break letters of several bytes
@@ -72,16 +73,22 @@ do
         return (zone:gsub("^l'(.)", "%1"))
     end
 
-    -- The first of the areas listed that the game names, as "area" or "area:uiMap" where some language's zone map spells it
-    -- another way ("Sombrivage", the area "Sombrivage (Darkshore)"): the map's spelling is shown, as ZoneHere has it.
-    -- Second, whether one has the key we look for
+    -- An area's name as shown, nil when the game has none. Listed as "area", or "area:uiMap" where some language's zone map
+    -- spells it another way ("Sombrivage", the area "Sombrivage (Darkshore)"): the map's spelling is shown, as ZoneHere has
+    -- it. Second, the area's own name
+    local function Shown(id, uiMap)
+        local name = C_Map.GetAreaInfo(tonumber(id))
+        if not name or CS.IsSecret(name) or name == "" then return nil end
+        local info = uiMap ~= "" and C_Map.GetMapInfo(tonumber(uiMap))
+        return info and info.name ~= "" and info.name or name, name
+    end
+
+    -- The first of the areas listed that the game names. Second, whether one has the key we look for
     local function Named(areas, zone, key)
         local first
         for id, uiMap in areas:gmatch("(%d+):?(%d*)") do
-            local name = C_Map.GetAreaInfo(tonumber(id))
-            if name and not CS.IsSecret(name) and name ~= "" then
-                local info = uiMap ~= "" and C_Map.GetMapInfo(tonumber(uiMap))
-                local shown = info and info.name ~= "" and info.name or name
+            local shown, name = Shown(id, uiMap)
+            if shown then
                 if Key(shown) == key then
                     -- "Les Hinterlands" is ours but for its article
                     local article = zone:lower():match("^(%l+) ")
@@ -96,11 +103,17 @@ do
         return first, false
     end
 
-    local function Find(zone)
-        local names, key = CS.ZONE_NAMES, Key(zone)
-        if not names then return zone end
+    -- What the game's tables have under a key, or ""
+    local function Entry(key)
+        local names = CS.ZONE_NAMES
         local _, last = names:find("\n" .. key .. "=", 1, true)
-        local at = last and names:match("^[^\n]*", last + 1) or ""
+        return last and names:match("^[^\n]*", last + 1) or ""
+    end
+
+    local function Find(zone)
+        if not CS.ZONE_NAMES then return zone end
+        local key = Key(zone)
+        local at = Entry(key)
         if at ~= "" then
             -- the areas of that name, the languages that name an instance, cave or inn so, and after ">" the zone it is in
             local own, around = at:match("^([^>]*)>?(.*)$")
@@ -124,6 +137,27 @@ do
         end
         return name or nil, foreign[zone]
     end
+
+    -- A zone as the game spells it, for showing: sources add or leave out "The" ("The Wailing Caverns"), and only the
+    -- game's own spelling has a dungeon's icon. What is saved and shared stays as it came
+    function CS.ZoneSpelling(zone)
+        if spelledFor ~= CS.ZONE_NAMES then spelled, spellings, spelledFor = {}, 0, CS.ZONE_NAMES end
+        local name = spelled[zone]
+        if name then return name end
+        if spellings >= MAX_KNOWN then spelled, spellings = {}, 0 end
+        name = zone
+        if CS.ZONE_NAMES then
+            for id, uiMap in Entry(Key(zone)):match("^[^>]*"):gmatch("(%d+):?(%d*)") do
+                local shown = Shown(id, uiMap)
+                if shown and CS.ZoneKey(shown) == CS.ZoneKey(zone) then
+                    name = shown
+                    break
+                end
+            end
+        end
+        spelled[zone], spellings = name, spellings + 1
+        return name
+    end
 end
 
 -- The zone the player is in, as the map has it: the game's text names some towns, inns and caves instead. Instances
@@ -134,6 +168,12 @@ function CS.ZoneHere()
     if info and info.mapType == Enum.UIMapType.Zone and info.name ~= "" then return info.name end
     local text = GetRealZoneText()
     return text and CS.ZoneName(text) or text
+end
+
+-- The same as rows spell it, for showing and comparing
+function CS.ZoneHereShown()
+    local here = CS.ZoneHere()
+    return here and CS.ZoneSpelling(here)
 end
 
 local NO_PINS = {}
@@ -207,7 +247,7 @@ end
 -- QuestieDB knows the zone
 function CS:GetPlaces(npcID)
     local p = self.BUILTIN_PLACES and self.BUILTIN_PLACES[npcID]
-    if type(p) == "string" then return { CS.ZoneName(p) or p } end
+    if type(p) == "string" then return { CS.ZoneSpelling(CS.ZoneName(p) or p) } end
     local out, continent = {}, nil
     for _, uiMap in ipairs(p or {}) do
         if WIDE[uiMap] then continent = MapName(uiMap) else out[#out + 1] = MapName(uiMap) end
@@ -447,7 +487,11 @@ function CS:SeenNpc(npc)
     if own and own.p then AddPin(pins, own.p) end
     local rank, faction = own and own.r, own and own.f
     local sureLo, sureHi, lows, highs = lo, hi, {}, {}
-    for zone, n in pairs(own and own.z or {}) do times[zone] = n end
+    local function Saw(zone, n)
+        zone = CS.ZoneSpelling(zone)
+        times[zone] = (times[zone] or 0) + n
+    end
+    for zone, n in pairs(own and own.z or {}) do Saw(zone, n) end
     local function Add(text, who)
         local e = self.ReadNpc(text, true)
         if e then
@@ -457,7 +501,7 @@ function CS:SeenNpc(npc)
             if e.hi then Note(highs, -e.hi, who) end
             if e.lo and (not lo or e.lo < lo) then lo = e.lo end
             if e.hi and (not hi or e.hi > hi) then hi = e.hi end
-            for zone, n in pairs(e.z or {}) do times[zone] = (times[zone] or 0) + n end
+            for zone, n in pairs(e.z or {}) do Saw(zone, n) end
         end
     end
     -- by sender like SharedProof, so one player's several installs count once
@@ -489,9 +533,13 @@ function CS:SeenNpcZones(npc)
     if zones then return zones end
     local own = self.data.npcs[npc]
     local times = {}
-    for zone, n in pairs(own and own.z or {}) do times[zone] = n end
+    local function Saw(zone, n)
+        zone = CS.ZoneSpelling(zone)
+        times[zone] = (times[zone] or 0) + n
+    end
+    for zone, n in pairs(own and own.z or {}) do Saw(zone, n) end
     local function Add(text)
-        for zone, n in pairs(self.ReadNpcZones(text)) do times[zone] = (times[zone] or 0) + n end
+        for zone, n in pairs(self.ReadNpcZones(text)) do Saw(zone, n) end
     end
     for _, peer in pairs(self.data.peers) do
         local text = peer.npcs and peer.npcs[npc]
@@ -608,10 +656,14 @@ end
 -- adds to them in place
 function CS:SeenObjectZones(objectID)
     local times = {}
-    for zone, n in pairs(self.data.objects[objectID] or {}) do times[zone] = n end
+    local function Saw(zone, n)
+        zone = CS.ZoneSpelling(zone)
+        times[zone] = (times[zone] or 0) + n
+    end
+    for zone, n in pairs(self.data.objects[objectID] or {}) do Saw(zone, n) end
     -- zones added in the order the copies gave them, so ties sort as they did
     local shared = SharedObjectTimes(self, objectID)
-    for _, zone in ipairs(shared.order) do times[zone] = (times[zone] or 0) + shared.n[zone] end
+    for _, zone in ipairs(shared.order) do Saw(zone, shared.n[zone]) end
     local out = {}
     for zone in pairs(times) do out[#out + 1] = zone end
     table.sort(out, function(a, b) return times[a] > times[b] end)
@@ -622,19 +674,27 @@ end
 -- { zone, n = catches, own }, most catches first
 function CS:FishZones(itemID)
     local own = self.data.sources[itemID] and self.data.sources[itemID].fish or {}
-    local times = {}
+    local times, ours = {}, {}
+    local function Caught(zone, n)
+        zone = CS.ZoneSpelling(zone)
+        times[zone] = (times[zone] or 0) + n
+        return zone
+    end
     for _, uiMap in ipairs(self.BUILTIN_FISH and self.BUILTIN_FISH[itemID] or {}) do
         local zone = MapName(uiMap)
         if zone then times[zone] = 0 end
     end
     for zone, n in pairs(own) do
-        if zone ~= "?" then times[zone] = (times[zone] or 0) + n end
+        if zone ~= "?" then
+            zone = Caught(zone, n)
+            ours[zone] = (ours[zone] or 0) + n
+        end
     end
     for _, peer in pairs(self:Copies()) do
-        for zone, n in pairs(peer.fish and peer.fish[itemID] or NONE) do times[zone] = (times[zone] or 0) + n end
+        for zone, n in pairs(peer.fish and peer.fish[itemID] or NONE) do Caught(zone, n) end
     end
     local out = {}
-    for zone, n in pairs(times) do out[#out + 1] = { zone = zone, n = n, own = own[zone] or 0 } end
+    for zone, n in pairs(times) do out[#out + 1] = { zone = zone, n = n, own = ours[zone] or 0 } end
     table.sort(out, function(a, b)
         if a.n ~= b.n then return a.n > b.n end
         return a.zone < b.zone
