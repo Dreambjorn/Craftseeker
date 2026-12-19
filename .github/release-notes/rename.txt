@@ -38,3 +38,5 @@ aecaea8 Show zone names in your game's language, whatever language they were sha
 b811689 Keep shared loot right when a player reloads while sending it
 504cc9e Stop saving vendors under placeholder names
 b62041c Update drop rates, recipe sources, trainers, vendors, quest names and map pins with players' newest loot
+0cdcd37 Fold away creatures with no drops yet on reagent pages
+641b098 In the compendium, list reagents only in zones where they drop

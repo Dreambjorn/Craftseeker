@@ -117,3 +117,4 @@ abd50ce Update drop rates, trainers, vendors and map pins
 bc5ffb8 Name the warm-up step in /cs profile's slow frames
 88afe0a Keep shared loot right for players on older versions
 356b53f Fix French names still shown for some zones
+4e546ac Show every zone as the game spells it
