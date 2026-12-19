@@ -82,7 +82,13 @@ do
             if name and not CS.IsSecret(name) and name ~= "" then
                 local info = uiMap ~= "" and C_Map.GetMapInfo(tonumber(uiMap))
                 local shown = info and info.name ~= "" and info.name or name
-                if Key(shown) == key then return zone, true end
+                if Key(shown) == key then
+                    -- "Les Hinterlands" is ours but for its article
+                    local article = zone:lower():match("^(%l+) ")
+                    if ARTICLES[article] and (article == "the") ~= (GetLocale():sub(1, 2) == "en")
+                        and article ~= shown:lower():match("^(%l+) ") then return shown, false end
+                    return zone, true
+                end
                 if Key(name) == key then return shown, true end
                 first = first or shown
             end

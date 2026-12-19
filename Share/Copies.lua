@@ -112,7 +112,7 @@ end
 -- reads the text again; READ_FORMAT goes up whenever ReadPeer's copies change shape
 local Saved, Save
 do
-    local READ_FORMAT = 4
+    local READ_FORMAT = 5
     local function Key()
         return READ_FORMAT .. ":" .. GetLocale() .. ":" .. (C_AddOns.GetAddOnMetadata("Craftseeker", "Version") or "?")
     end

@@ -417,7 +417,7 @@ end
 -- language, and names saved in another one gone, as the game gives them again; then the same for the whole copies we
 -- hold. Compact ones are read again anyway (Share\Copies.lua)
 function CS:ReadNamesAgain()
-    local data, locale, FORMAT = self.data, GetLocale(), ":3"
+    local data, locale, FORMAT = self.data, GetLocale(), ":4"
     -- no zone named yet: next login then
     if data.namesRead == locale .. FORMAT or not CS.ZONE_NAMES or not C_Map.GetAreaInfo(1) then return end
     local Share = self:GetModule("Share")
