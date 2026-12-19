@@ -144,10 +144,11 @@ local function Lower(key, name)
     return l
 end
 
--- Built-in quality first: the client's answer arrives late for uncached items
+-- Built-in quality first: the client's answer arrives late for uncached items. Gear's own list comes last, as its texts
+-- are searched; without it disenchanted items stayed white until their page was opened again
 function CS:ItemQuality(itemID)
     local baked = Baked(self, itemID)
-    return (baked and baked[2]) or C_Item.GetItemQualityByID(itemID)
+    return (baked and baked[2]) or C_Item.GetItemQualityByID(itemID) or (self:BakedGear(itemID))
 end
 
 function CS:KnownChanged()

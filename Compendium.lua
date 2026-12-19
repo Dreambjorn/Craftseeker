@@ -63,7 +63,7 @@ end
 
 -- Built-in quality and item level of gear the client hasn't cached: asking the server for each disenchanted item at
 -- once, after a relog, fired hundreds of item events that many other addons handle too
-local function BakedGear(self, itemID)
+function CS:BakedGear(itemID)
     local text = self.BUILTIN_GEAR and self.BUILTIN_GEAR[math.floor(itemID / 1000)]
     local at = text and text:find("," .. itemID .. ":", 1, true)
     if not at then return nil end
@@ -79,7 +79,7 @@ function CS:DisenchantTier(itemID)
     if known ~= nil then return known or nil, tierClass[itemID] end
     local class, tier, quality, level = select(6, C_Item.GetItemInfoInstant(itemID)), false, nil, nil
     if (class == 2 or class == 4) and not C_Item.IsItemDataCachedByID(itemID) then
-        quality, level = BakedGear(self, itemID)
+        quality, level = self:BakedGear(itemID)
     end
     if not level then
         quality, level = select(3, C_Item.GetItemInfo(itemID))
@@ -102,7 +102,7 @@ end
 function CS:WarmDisenchantTier(itemID)
     if tierOf[itemID] ~= nil then return end
     local class = select(6, C_Item.GetItemInfoInstant(itemID))
-    if C_Item.IsItemDataCachedByID(itemID) or (class == 2 or class == 4) and BakedGear(self, itemID) then
+    if C_Item.IsItemDataCachedByID(itemID) or (class == 2 or class == 4) and self:BakedGear(itemID) then
         self:DisenchantTier(itemID)
     end
 end
