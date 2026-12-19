@@ -664,27 +664,66 @@ end
 
 local MAP_ASPECT = 1.5 -- a map is half again as wide as it is tall, while x and y both run the same length
 
--- The known spot nearest the player of the creature at.npc, or of any object in at.objects, while the player is in one
--- of at.zones: { uiMap, x, y }, or nil. It reads every player's copy, so only a click asks
+-- The known spot nearest the player of the creature at.npc, or of any object in at.objects, in the zones at.zones:
+-- { uiMap, x, y }. One in the zone the player is in comes first, then the nearest on their continent; nil when there is
+-- none. It reads every player's copy, so only a click asks
 function CS:NearestPin(at)
     local here = self.PlayerPin()
-    local zone = here and MapName(here[1])
-    local listed = false
-    for _, name in ipairs(zone and at.zones or {}) do listed = listed or self.ZoneKey(name) == self.ZoneKey(zone) end
-    if not listed then return nil end
-    local map, areas, best, bestX, bestY = here[1], self.BUILTIN_AREAMAPS or {}, nil, nil, nil
-    local function Try(x, y)
-        local dx, dy = (x - here[2]) * MAP_ASPECT, y - here[3]
-        local distance = dx * dx + dy * dy
-        if not best or distance < best then best, bestX, bestY = distance, x, y end
+    if not here then return nil end
+    local listed = {}
+    for _, name in ipairs(at.zones or {}) do listed[self.ZoneKey(name)] = true end
+    -- a map's corner and size in the world, for the maps of listed zones; read at 0 and 0.5, as 1 is off on some maps
+    local function Measure(map)
+        local continent, corner = C_Map.GetWorldPosFromMapPos(map, CreateVector2D(0, 0))
+        local _, middle = C_Map.GetWorldPosFromMapPos(map, CreateVector2D(0.5, 0.5))
+        if not corner or not middle then return false end
+        local x, y = corner:GetXY()
+        local midX, midY = middle:GetXY()
+        return { continent = continent, x = x, y = y, down = (midX - x) * 2, across = (midY - y) * 2 }
+    end
+    local frames, home = {}, nil
+    local function Frame(map)
+        local frame = frames[map]
+        if frame == nil then
+            local zone = MapName(map)
+            frame = zone ~= nil and listed[self.ZoneKey(zone)] ~= nil and (map == here[1] or Measure(map))
+            -- the player's own place is only needed for spots elsewhere
+            if frame and map ~= here[1] then
+                if home == nil then
+                    home = Measure(here[1])
+                    if home then
+                        home.atX, home.atY = home.x + home.down * here[3] / 1000, home.y + home.across * here[2] / 1000
+                    end
+                end
+                frame = home and home.continent == frame.continent and frame or false
+            end
+            frames[map] = frame
+        end
+        return frame
+    end
+    local areas = self.BUILTIN_AREAMAPS or {}
+    local best, spot, bestHere, spotHere -- elsewhere, and in the player's zone
+    local function Try(map, x, y)
+        local frame = Frame(map)
+        if not frame then return end
+        if map == here[1] then
+            local dx, dy = (x - here[2]) * MAP_ASPECT, y - here[3]
+            local distance = dx * dx + dy * dy
+            if not bestHere or distance < bestHere then bestHere, spotHere = distance, { map, x / 1000, y / 1000 } end
+        elseif not bestHere then
+            local dx, dy = frame.x + frame.down * y / 1000 - home.atX, frame.y + frame.across * x / 1000 - home.atY
+            local distance = dx * dx + dy * dy
+            if not best or distance < best then best, spot = distance, { map, x / 1000, y / 1000 } end
+        end
     end
     local function TryPin(p)
-        if p and p[1] == map then Try(p[2], p[3]) end
+        if p then Try(p[1], p[2], p[3]) end
     end
     local function TrySpawns(spawns)
         for areaID, points in pairs(type(spawns) == "table" and spawns or {}) do
-            for _, p in ipairs(areas[areaID] == map and type(points) == "table" and points or {}) do
-                if p[1] and p[2] and p[1] > 0 then Try(p[1] * 10, p[2] * 10) end
+            local map = areas[areaID]
+            for _, p in ipairs(map and type(points) == "table" and points or {}) do
+                if p[1] and p[2] and p[1] > 0 then Try(map, p[1] * 10, p[2] * 10) end
             end
         end
     end
@@ -705,10 +744,10 @@ function CS:NearestPin(at)
         TryPin(self.data.objectPins[id])
         for _, peer in pairs(self:Copies()) do TryPin(peer.objectPins and peer.objectPins[id]) end
         local o = self.BUILTIN_OBJECTS and self.BUILTIN_OBJECTS[id]
-        if o and o[3] > 0 and o[2] == map then Try(o[3], o[4]) end
+        if o and o[3] > 0 then Try(o[2], o[3], o[4]) end
         if questie then TrySpawns(ObjectSpawns(id)) end
     end
-    return best and { map, bestX / 1000, bestY / 1000 } or nil
+    return spotHere or spot
 end
 
 local function BuiltinNpc(id)
