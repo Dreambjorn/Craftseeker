@@ -13,7 +13,7 @@ generated from the sources below. Tables are named as `Data.lua` defines them. E
 | `BUILTIN_INSTALLS`, `BUILTIN_COPIES_READ` | Loot and gathering counts, kept apart per Craftseeker install as it last shared them, so the addon counts each install once, and how new each install's data was when read | Craftseeker users | MIT |
 | `BUILTIN_PLACES` | Where each creature is | Drop Tables, AllTheThings, Craftseeker users | CC BY-SA 4.0 |
 | `BUILTIN_TRAINERS`, `BUILTIN_TRAINERS_HONORED`, `BUILTIN_VENDORS`, `BUILTIN_HONORED`, `BUILTIN_LIMITED` | Trainers and vendors, with prices, the ones at Honored apart, places and stock that sells out | EG Link, Craftseeker users, game client, WhatsTraining (MIT); the Salt Shaker's Tanaris trainer from Wowhead's WoW: Forever pages | CC BY 4.0; facts |
-| `BUILTIN_QUESTS` | Quests that teach recipes, with givers and places | AllTheThings; the givers and names it lacks from Craftseeker users, else Polestar's forever-db | MIT; facts |
+| `BUILTIN_QUESTS` | Quests that teach recipes, with givers and places | AllTheThings; the givers and names it lacks from Craftseeker users, else Polestar's forever-db, and the names none of them has from WhatsTraining | MIT; facts |
 | `BUILTIN_AH` | Recipe items seen for sale on a WoW: Forever auction house | Profitmancer's public auction scans, item ids only | facts |
 | `BUILTIN_TRAINED_BY` | Which trainers teach a recipe no player saw taught: the regular ones, or a specialization or special trainer | AllTheThings | MIT |
 | `BUILTIN_PINS` | Map pins | EG Link, AllTheThings, Craftseeker users | CC BY 4.0 |
@@ -22,7 +22,7 @@ generated from the sources below. Tables are named as `Data.lua` defines them. E
 | `BUILTIN_COSTS` | What vendors ask besides money: tokens, items or currency | Craftseeker users, AllTheThings, WhatsTraining | MIT |
 | `BUILTIN_ITEM_SOURCES`, `BUILTIN_OBJECTS`, `BUILTIN_REWARDS` | Creatures, vendors, objects, quests and containers each recipe item and reagent comes from | AllTheThings, Craftseeker users, Drop Tables (the creatures seen dropping clams and other containers); the dragonscales' and clams' droppers and the Undermine Satchel from Wowhead's WoW: Forever loot counts | MIT; facts |
 | `BUILTIN_FISH_SKILL` | Fishing skill each zone needs, and its areas that differ | cmangos classic-db | facts |
-| `BUILTIN_FISH` | Zones each reagent is fished in | AllTheThings; Deviate Fish, Raw Plated Armorfish, Raw Sunscale Salmon, Bloated Rockscale Cod and Big-mouth Clam from Wowhead's WoW: Forever catch counts | MIT; facts |
+| `BUILTIN_FISH` | Zones each reagent and recipe item is fished in | AllTheThings, WhatsTraining (recipe items); Deviate Fish, Raw Plated Armorfish, Raw Sunscale Salmon, Bloated Rockscale Cod and Big-mouth Clam from Wowhead's WoW: Forever catch counts | MIT; facts |
 | `BUILTIN_NODES`, `BUILTIN_NODE_ZONES`, `BUILTIN_NODE_SKILL` | Which profession opens each herb and ore node, the skill it needs, and the maps it grows on | GatherLite | MIT |
 | `BUILTIN_NAMES`, `BUILTIN_LEVELS` | Creature names, levels, ranks and factions | AllTheThings, Drop Tables, EG Link, game client, Craftseeker users; levels no other source has from Polestar's forever-db, and a few names from Wowhead's WoW: Forever pages | CC BY-SA 4.0 |
 | `BUILTIN`, `BUILTIN_ITEMS`, `BUILTIN_SOURCE_ITEMS`, `BUILTIN_LEARNED_WITH`, `BUILTIN_SKILL`, `BUILTIN_AREAMAPS`, `BUILTIN_CLASS`, `BUILTIN_CLASS_SIDE`, `BUILTIN_POISON_LEVELS`, `BUILTIN_COST_ITEMS`, `BUILTIN_INSTANCES`, `BUILTIN_CATEGORIES`, `BUILTIN_CATEGORY` | Recipes, items, the containers and devices reagents come from, recipes learned with another, skill colours, zone maps, class spells and those only one faction learns, the level each poison is taught at, the tokens vendors ask for, dungeon and raid names, profession window categories | Game client | Game data |
@@ -30,6 +30,7 @@ generated from the sources below. Tables are named as `Data.lua` defines them. E
 | `BUILTIN_GEAR` | Quality and item level of gear, for the disenchant tiers of items the game hasn't loaded yet | Game client | Game data |
 | `BUILTIN_FACTIONS`, `BUILTIN_FACTION_NAMES`, `BUILTIN_FACTION_SIDE` | Which reputation each faction template belongs to, the names of those recipes ask for, and those only one side holds | Game client | Game data |
 | `BUILTIN_NO_DISENCHANT` | Gear that can't be disenchanted | Game client | Game data |
+| `ZONE_NAMES` | Every zone's name in each of the game's languages, so players' records read the same in all of them | Game client | Game data |
 | `BUILTIN_DEVICES` | Reagents made by using an item: the Salt Shaker, essences turned lesser or greater | Game client | Game data |
 | `BUILTIN_NOT_SOLD` | Vendors the classic lists name for a reagent that every recorded visit showed without it | CMaNGOS classic-db, EG Link | GPL-3.0 and CC BY 4.0; facts |
 | `BUILTIN_UNCONFIRMED` | Recipes no player has seen on WoW: Forever yet | Worked out from the sources above | MIT |
@@ -223,7 +224,8 @@ SOFTWARE.
 ```
 
 - Used in: `BUILTIN_SOURCES` (how each recipe is learned), the Merchant's Favor prices in `BUILTIN_COSTS` no player
-  recorded, and the list of which recipes exist on Forever.
+  recorded, the zones of recipe items that are only fished up in `BUILTIN_FISH`, quest names in `BUILTIN_QUESTS` that no
+  other source has, and the list of which recipes exist on Forever.
 
 A recipe or class spell shows only with proof that it exists on Forever: one of the sources above, a Forever
 addition the Classic Era client lacks, both WoW Forever Tools and ForeverRecipes naming it with how it is
@@ -235,7 +237,7 @@ until the game proves them.
 
 Recipe names and reagents (`BUILTIN`), item names and qualities (`BUILTIN_ITEMS`, and `BUILTIN_SOURCE_ITEMS` for the containers
 and devices reagents come from), recipe items, automatically learned recipes and those learned with another (`BUILTIN_LEARNED_WITH`),
-skill colours (`BUILTIN_SKILL`), zone maps (`BUILTIN_AREAMAPS`), faction templates (`BUILTIN_FACTIONS`), faction names and sides (`BUILTIN_FACTION_NAMES`, `BUILTIN_FACTION_SIDE`), gear that can't be disenchanted (`BUILTIN_NO_DISENCHANT`), the quality and item level of gear (`BUILTIN_GEAR`), the tools
+skill colours (`BUILTIN_SKILL`), zone maps (`BUILTIN_AREAMAPS`), zone names in every language (`ZONE_NAMES`), faction templates (`BUILTIN_FACTIONS`), faction names and sides (`BUILTIN_FACTION_NAMES`, `BUILTIN_FACTION_SIDE`), gear that can't be disenchanted (`BUILTIN_NO_DISENCHANT`), the quality and item level of gear (`BUILTIN_GEAR`), the tools
 and crafting station each recipe needs (`BUILTIN_REQUIRES`, `BUILTIN_STATIONS`), the items those are or are placed by (`BUILTIN_TOOL_ITEMS`), the tokens
 vendors ask for (`BUILTIN_COST_ITEMS`), poison levels (`BUILTIN_POISON_LEVELS`), and class spells with reagents (`BUILTIN_CLASS`),
 with those only one faction learns (`BUILTIN_CLASS_SIDE`), come from the game client's data tables. Game data © Blizzard Entertainment, used as facts.
