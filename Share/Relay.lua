@@ -4,7 +4,8 @@ local Share = CS:GetModule("Share")
 local private = Share.private
 
 local CHUNK, RELAY_MAX_TEXT, RELAY_MAX_PARTS = private.CHUNK, private.RELAY_MAX_TEXT, private.RELAY_MAX_PARTS
-local Deflate, Pack, Unpack, ScanAreas = private.Deflate, private.Pack, private.Unpack, private.ScanAreas
+local Deflate, Pack, Unpack, ScanAreas, Arrived = private.Deflate, private.Pack, private.Unpack, private.ScanAreas,
+    private.Arrived
 local SerializeSource, ReadPeer = private.SerializeSource, private.ReadPeer
 local PEER_ROOM, LEAN_ROOM, LEAN_EVERY, LEAN_PER_COPY = private.PEER_ROOM, private.LEAN_ROOM, private.LEAN_EVERY,
     private.LEAN_PER_COPY
@@ -345,7 +346,8 @@ local function HeldStamp(key)
         -- one dated in the future was taken before such dates were refused: any real one replaces it. A whole copy
         -- holds all a loot-only one does
         local held = CS.data.peers[id] or kind == "l" and CS.data.lean[id]
-        local stamp = held and held.stamp or 0
+        -- a damaged one stays until any other comes, and goes to nobody
+        local stamp = held and not held.damaged and held.stamp or 0
         return Real(key, stamp) and stamp or 0
     end
     -- the copy built into the release is as good as one we hold
@@ -360,11 +362,11 @@ local function Due(key)
     local kind, id = key:sub(1, 1), key:sub(3)
     if kind == "l" then
         local l = CS.data.lean[id]
-        return not l or time() - (l.at or 0) >= math.max(LEAN_EVERY, private.GetNumCompactCopies() * LEAN_PER_COPY)
+        return not l or l.damaged or time() - (l.at or 0) >= math.max(LEAN_EVERY, private.GetNumCompactCopies() * LEAN_PER_COPY)
     end
     if crowdSize <= ANSWERS then return true end
     local held = kind == "c" and CS.data.peers[id] or kind == "f" and CS.data.bridges.fdSaved[id]
-    return not held or time() - (held.at or 0) >= crowdSize * UPDATE_PER_PLAYER
+    return not held or held.damaged or time() - (held.at or 0) >= crowdSize * UPDATE_PER_PLAYER
 end
 
 -- A hello from the channel, or whispered back by someone there: a friend's, the guild's and the group's never wait
@@ -608,7 +610,7 @@ end
 -- many pieces, or nil when there is nothing
 function Share:SendRelay(chatType, target, key, onSent, text)
     if text == nil then text = RelayText(key) end
-    local data = text and text ~= "" and Pack(text)
+    local data = text and text ~= "" and Pack(private.Summed(text))
     if not data then return nil end
     local n = math.max(1, math.ceil(#data / RELAY_CHUNK))
     local head = ("Y%s,%s,%d,%s,"):format(VERSION, CS.data.install, HeldStamp(key), key)
@@ -747,7 +749,7 @@ do
         local function Newer()
             local held = HeldStamp(key)
             return Real(key, stamp) and not (stamp < held and kind ~= "t") and not (stamp == held and id ~= install)
-                and not (kind == "l" and CS.data.peers[id])
+                and not (kind == "l" and CS.data.peers[id] and not CS.data.peers[id].damaged)
         end
         local function Stored()
             heard.lastAt = GetTime()
@@ -775,7 +777,10 @@ do
             elseif kind == "l" then
                 local copy = { stamp = stamp, at = time(), relayed = sender }
                 Share.PreRead(copy, read)
-                StoreLean(id, read, copy, solo, more)
+                -- a damaged whole copy makes way for it
+                local whole = CS.data.peers[id]
+                CS.data.peers[id] = nil
+                if not StoreLean(id, read, copy, solo, more) then CS.data.peers[id] = whole end
             else
                 CS:GetModule("Listener").StoreFD(id, stamp, read, more)
             end
@@ -1181,9 +1186,11 @@ function Share:DigestReceived(text, install, chatType, sender, bnAccount)
 end
 
 -- The pieces of one transfer, by slot and sender; the whole text once every piece is in. Two players write the same
--- source differently, and one who starts over after a while may too, so their pieces never join
-local function Assemble(slot, who, stamp, kind, i, n, chunk)
-    slot = slot .. "\0" .. who
+-- source differently, and so does one who starts over, as after a reload: pieces go out in order, so the first that
+-- differs from the one we have ends the earlier transfer, and only pieces sent again alike stay
+local function Assemble(slot, who, stamp, kind, i, n, chunk, chatType)
+    -- the same source may reach us from one player by whisper and over the channel at once
+    slot = slot .. "\0" .. who .. "\0" .. tostring(chatType)
     local now, inc = GetTime(), incoming[slot]
     if not inc or inc.stamp ~= stamp or inc.kind ~= kind or inc.n ~= n or now - inc.at > INCOMING_TTL then
         local open, oldest = 0, nil
@@ -1197,8 +1204,14 @@ local function Assemble(slot, who, stamp, kind, i, n, chunk)
             end
         end
         if open >= INCOMING_MAX then incoming[oldest] = nil end
-        inc = { stamp = stamp, n = n, parts = {}, got = 0, kind = kind, at = now }
+        inc = { stamp = stamp, n = n, parts = {}, again = {}, got = 0, kind = kind, at = now }
         incoming[slot] = inc
+    end
+    if inc.parts[i] == chunk then
+        inc.again[i] = chunk
+    elseif inc.parts[i] then
+        inc.parts, inc.again, inc.got = inc.again, {}, 0
+        for _ in pairs(inc.parts) do inc.got = inc.got + 1 end
     end
     if not inc.parts[i] then
         -- a transfer expires once it goes quiet, so a large one still arriving is never dropped
@@ -1350,9 +1363,9 @@ function Share:OnMessage(msg, chatType, sender, bnAccount)
         -- any piece from a holder shows they are still sending
         if active[who] then active[who].at, active[who].got = GetTime(), true end
         Share.snubbed[who] = nil
-        local text = Assemble("y" .. key, who, stamp, kind, i, n, chunk)
+        local text = Assemble("y" .. key, who, stamp, kind, i, n, chunk, chatType)
         if not text then return end
-        text = Unpack(text)
+        text = Arrived(text)
         if not text then
             -- unreadable: the holder we asked is one no more, and the next is asked; one we didn't ask changes nothing
             local h = jobOf[key] and jobOf[key].active
@@ -1391,14 +1404,14 @@ function Share:OnMessage(msg, chatType, sender, bnAccount)
         local i, n, chunk = rest:match("^(%d+),(%d+),(.*)$")
         i, n = tonumber(i), tonumber(n)
         if not i or not n or n > 200 or i < 1 or i > n then return end
-        local text = Assemble("s" .. install, who, stamp, kind, i, n, chunk)
-        text = text and Unpack(text)
+        local text = Assemble("s" .. install, who, stamp, kind, i, n, chunk, chatType)
+        text = text and Arrived(text)
         if text then self:DigestReceived(text, install, chatType, sender, bnAccount) end
     elseif kind == "D" or kind == "Z" then
         local i, n, chunk = rest:match("^(%d+),(%d+),(.*)$")
         i, n = tonumber(i), tonumber(n)
         if not i or not n or n > 200 or i < 1 or i > n then return end
-        local text = Assemble(install, who, stamp, kind, i, n, chunk)
+        local text = Assemble(install, who, stamp, kind, i, n, chunk, chatType)
         if text then
             -- this older format is cut short, and others asking for it reach us too: never over an equal or newer copy
             if not Real("c:", stamp) or stamp <= math.max(HeldStamp("c:" .. install), Share.arriving.stamps["c:" .. install] or 0)
@@ -1407,7 +1420,7 @@ function Share:OnMessage(msg, chatType, sender, bnAccount)
             -- older versions compress with LibDeflate; the game's own decompression reads it, limited as relays are,
             -- where LibDeflate in Lua has no output limit and one crafted piece could stall the game
             if kind == "Z" then
-                text = Unpack(text)
+                text = Arrived(text)
                 if not text then return end
             end
             Tally(heard.data, chatType)
