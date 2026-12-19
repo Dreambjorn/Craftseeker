@@ -774,6 +774,7 @@ local function AddObjects(itemID, qs, heading, key, rates)
         local e, zones, tip = list[i], nil
         if e.kind == "c" then
             tip = { e.name, "Can contain " .. (CS:ItemName(itemID) or "this item") }
+            if CS.JUNKBOXES[e.id] then tip[#tip + 1] = "Rogues pickpocket it" end
         else
             zones = e.zones
             tip = { e.name }
@@ -787,7 +788,8 @@ local function AddObjects(itemID, qs, heading, key, rates)
         end
         -- a clam or crate is an item of its own: its page says where it comes from
         if e.kind == "c" then tip[#tip + 1] = GOLD .. "Click to see where to get it|r" end
-        rows[#rows + 1] = { cells = { e.name, "", zones and ZoneCell(zones) or "",
+        rows[#rows + 1] = { cells = { e.name, "",
+            zones and ZoneCell(zones) or CS.JUNKBOXES[e.id] and GREY .. "Pickpocketed|r" or "",
             e.chance and ("%s%.2f%%|r"):format(GOLD, e.chance) or (GREY .. "no data|r"),
             e.chance and ("%s(%d)|r"):format(GREY, e.k) or "" }, tip = tip, pin = e.pin, at = e,
             lookup = e.kind == "c" and e.id or nil }

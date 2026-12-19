@@ -493,6 +493,8 @@ end
 
 -- Clams: no recipe uses them, yet their drops are counted, each against its own corpse count below
 CS.CLAM_ITEMS = { [5523] = true, [5524] = true, [7973] = true }
+-- Containers only pickpocketing gives: opened anywhere, so their rows say that in place of a zone
+CS.JUNKBOXES = { [16882] = true, [16883] = true, [16884] = true, [16885] = true }
 -- An id no item has: in a creature's counts, the corpses looted since clams were counted there, as every corpse
 -- before held clams uncounted. Older versions keep and pass it on like any item and never show it. A clam added
 -- later needs an id of its own: its corpses start later
