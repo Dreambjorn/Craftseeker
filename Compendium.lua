@@ -200,7 +200,8 @@ local spelling = {}
 local function Note(ways, zones, how, any)
     any[how] = true
     for _, zone in ipairs(zones or {}) do
-        if zone and zone ~= "" then
+        -- a creature only known to be somewhere on a continent is in no zone
+        if zone and zone ~= "" and not CS.IsContinent(zone) then
             local key = CS.ZoneKey(zone)
             zone = spelling[key] or zone
             spelling[key] = zone

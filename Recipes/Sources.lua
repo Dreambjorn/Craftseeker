@@ -53,13 +53,81 @@ function CS.ZoneKey(zone)
     return (zone:lower():gsub("^the ", ""))
 end
 
+-- A zone's name as this client has it, from its name in any of the game's languages: a player who changes their client's
+-- language keeps and shares names in the old one. Second, true when it was another language's, false when ours; nil for
+-- one the game's tables lack, which comes back as it is. A village, cave or inn comes as the zone around it: versions to
+-- 1.11.0 saved those where the game's text names them. No name (nil) for a cave or inn only another language calls so,
+-- and for one with a digit or "@" that no table has: damaged text
+do
+    local ARTICLES = { the = true, les = true, las = true, los = true, la = true, le = true, el = true, die = true,
+        der = true, das = true, os = true, as = true }
+    local MAX_KNOWN = 4000 -- made-up names can't fill memory
+    local known, foreign, count, knownFor = {}, {}, 0, nil
+
+    local function Key(zone)
+        -- A to Z only: what else counts as a capital depends on the system, and would break letters of several bytes
+        zone = zone:gsub("[A-Z]", string.lower)
+        local first, rest = zone:match("^([a-z]+) (.+)$")
+        if first and ARTICLES[first] then return rest end
+        return (zone:gsub("^l'(.)", "%1"))
+    end
+
+    -- The first of the areas listed that the game names, as "area" or "area:uiMap" where some language's zone map spells it
+    -- another way ("Sombrivage", the area "Sombrivage (Darkshore)"): the map's spelling is shown, as ZoneHere has it.
+    -- Second, whether one has the key we look for
+    local function Named(areas, zone, key)
+        local first
+        for id, uiMap in areas:gmatch("(%d+):?(%d*)") do
+            local name = C_Map.GetAreaInfo(tonumber(id))
+            if name and not CS.IsSecret(name) and name ~= "" then
+                local info = uiMap ~= "" and C_Map.GetMapInfo(tonumber(uiMap))
+                local shown = info and info.name ~= "" and info.name or name
+                if Key(shown) == key then return zone, true end
+                if Key(name) == key then return shown, true end
+                first = first or shown
+            end
+        end
+        return first, false
+    end
+
+    local function Find(zone)
+        local names, key = CS.ZONE_NAMES, Key(zone)
+        if not names then return zone end
+        local _, last = names:find("\n" .. key .. "=", 1, true)
+        local at = last and names:match("^[^\n]*", last + 1) or ""
+        if at ~= "" then
+            -- the areas of that name, the languages that name an instance, cave or inn so, and after ">" the zone it is in
+            local own, around = at:match("^([^>]*)>?(.*)$")
+            local name, ours = Named(own, zone, key)
+            if not ours and own:find(GetLocale():sub(1, 2), 1, true) then name, ours = zone, true end
+            return Named(around) or name, not ours
+        end
+        if zone:find("[0-9@]") then return nil end
+        -- no English place name has other letters
+        if GetLocale():sub(1, 2) == "en" and zone:find("[\128-\255]") then return nil, true end
+        return zone
+    end
+
+    function CS.ZoneName(zone)
+        if knownFor ~= CS.ZONE_NAMES then known, foreign, count, knownFor = {}, {}, 0, CS.ZONE_NAMES end
+        local name = known[zone]
+        if name == nil then
+            if count >= MAX_KNOWN then known, foreign, count = {}, {}, 0 end
+            name, foreign[zone] = Find(zone)
+            known[zone], count = name or false, count + 1
+        end
+        return name or nil, foreign[zone]
+    end
+end
+
 -- The zone the player is in, as the map has it: the game's text names some towns, inns and caves instead. Instances
 -- have no map of their own, and some cave mouths show only the continent's: those go by the text
 function CS.ZoneHere()
     local map = not IsInInstance() and C_Map.GetBestMapForUnit("player")
     local info = map and not CS.IsSecret(map) and C_Map.GetMapInfo(map)
     if info and info.mapType == Enum.UIMapType.Zone and info.name ~= "" then return info.name end
-    return GetRealZoneText()
+    local text = GetRealZoneText()
+    return text and CS.ZoneName(text) or text
 end
 
 local NO_PINS = {}
@@ -97,15 +165,20 @@ end
 
 -- Azeroth and its continents, which the built-in data names where it knows no better
 local WIDE, wide = { [947] = true, [1414] = true, [1415] = true }, nil
+local DALARAN = 279 -- the village's area; the dungeon City of Dalaran has one of the same name
 local function IsWide(zone)
     if not wide then
         wide = {}
         for uiMap in pairs(WIDE) do wide[MapName(uiMap) or 0] = true end
+        wide[C_Map.GetAreaInfo(DALARAN) or 0] = true
     end
     return wide[zone]
 end
+function CS.IsContinent(zone)
+    return IsWide(zone) and zone ~= C_Map.GetAreaInfo(DALARAN)
+end
 
--- Zone lists as one, each place once as first spelled, and a continent only when that is all there is. "?" is what
+-- Zone lists as one, each place once as first spelled, and a continent or "Dalaran" only when that is all there is. "?" is what
 -- earlier versions saved while the game had no zone
 function CS.JoinZones(...)
     local out, has, zoned = {}, { ["?"] = true, [""] = true }, false
@@ -128,7 +201,7 @@ end
 -- QuestieDB knows the zone
 function CS:GetPlaces(npcID)
     local p = self.BUILTIN_PLACES and self.BUILTIN_PLACES[npcID]
-    if type(p) == "string" then return { p } end
+    if type(p) == "string" then return { CS.ZoneName(p) or p } end
     local out, continent = {}, nil
     for _, uiMap in ipairs(p or {}) do
         if WIDE[uiMap] then continent = MapName(uiMap) else out[#out + 1] = MapName(uiMap) end

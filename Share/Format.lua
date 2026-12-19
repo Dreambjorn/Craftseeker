@@ -33,6 +33,23 @@ local function Language(locale)
     return locale == "enGB" and "enUS" or locale
 end
 
+-- Whether a copy's text is two joined: pieces of one a player sent, then of the same copy sent again in another order
+-- after a reload, still unpack, into false names and counts. The length it was sent with tells, from versions that say
+-- it ("a<length>", last; older versions skip it); in other texts, what no real one holds: a second "@" in one entry, or
+-- a creature's id past a million
+local SUM = ";a%d"
+function private.Summed(text)
+    local sum = SUM:format(#text)
+    return #text + #sum <= private.RELAY_MAX_TEXT and text .. sum or text
+end
+
+local function Damaged(text)
+    local length = text:match(";a(%d+)$")
+    if length then return tonumber(length) ~= #text - #length - 2 end
+    return (text:find("@[^;]*@") or text:find("^%d%d%d%d%d%d%d") or text:find(";%d%d%d%d%d%d%d+,")) ~= nil
+end
+private.Damaged = Damaged
+
 -- Zone names can hold the separators, so ",", ";", ":" and "%" travel as %XX
 local function Escape(text)
     return (text:gsub("[%%,;:]", function(c) return ("%%%02X"):format(c:byte()) end))
@@ -197,6 +214,12 @@ local function Unpack(data)
     local raw = Deflate:DecodeForWoWAddonChannel(data)
     local ok, text = pcall(C_EncodingUtil.DecompressString, raw or "")
     if ok and raw and type(text) == "string" and #text <= RELAY_MAX_TEXT then return text end
+end
+
+-- A copy or digest as it arrived, or nil when it can't be read or is damaged
+function private.Arrived(data)
+    local text = Unpack(data)
+    return text and not Damaged(text) and text or nil
 end
 
 -- One source's data (counts, prices, gather, npcs and the rest) as text: ours (own = true) in the shapes Parse returns,
@@ -584,21 +607,78 @@ function Share.Parse(text, pause)
         next(learned) and learned or nil
 end
 
--- Zones sent with their area ids come in our language; other text in another or an unknown one is dropped, unless
--- keep(text) allows it: counts stay, and rows fall back to QuestieDB's or the built-in names
+-- A list of zones, { [name] = times }, with each name our client's (ZoneName; areas = { [name] = area id }, if sent): the
+-- list itself when nothing changes. Names no table has stay if keep(name), or no keep given. Second, whether any was
+-- another language's though sent as ours; third, whether any was damaged text
+local function OurZones(t, keep, areas, cap)
+    local function Ours(zone)
+        local id = areas and areas[zone]
+        local name = id and C_Map.GetAreaInfo(id)
+        if name and not CS.IsSecret(name) and name ~= "" then return CS.ZoneName(name) or name, false end
+        local foreign
+        name, foreign = CS.ZoneName(zone)
+        local garbled = not name and foreign == nil
+        if foreign == nil and keep and not keep(zone) then name = nil end
+        return name, foreign, garbled
+    end
+    local any, change, damaged = false, false, false
+    for zone in pairs(t or {}) do
+        local name, foreign, garbled = Ours(zone)
+        any, change, damaged = any or foreign == true, change or name ~= zone, damaged or garbled == true
+    end
+    if not change then return t or {}, any, damaged end
+    local out = {}
+    for zone, n in pairs(t) do
+        local name = Ours(zone)
+        if name then out[name] = cap and math.min((out[name] or 0) + n, cap) or (out[name] or 0) + n end
+    end
+    return out, any, damaged
+end
+private.OurZones = OurZones
+
+-- Whether a name can't be from a client in our language: an English one has no letters beyond A to Z
+local function Strange(name)
+    return name ~= nil and Language(GetLocale()) == "enUS" and name:find("[\128-\255]") ~= nil
+end
+
+-- Once any name in a player's records is another language's, so may the rest be: they changed their client's, and zones
+-- like Durotar are spelled alike in all. Their creatures', quests' and nodes' names go then, but those we know are right:
+-- counts stay, and rows fall back to QuestieDB's, the game's or the built-in names. Whether any was, or mixed says so
+local function DropMixed(src, mixed)
+    for _, book in ipairs({ "npcs", "quests", "learned" }) do
+        if mixed then break end
+        for _, e in pairs(src[book] or {}) do
+            if Strange(e.n) then mixed = true break end
+        end
+    end
+    if not mixed then return false end
+    local english = Language(GetLocale()) == "enUS"
+    for npc, e in pairs(src.npcs or {}) do
+        if e.n and not (english and e.n == CS:NpcName(npc)) then e.n = nil end
+    end
+    for _, book in ipairs({ "quests", "learned" }) do
+        for _, e in pairs(src[book] or {}) do e.n = nil end
+    end
+    for kind, book in pairs(src.gather or {}) do
+        for id, e in pairs(book) do
+            if e.n and not (english and kind == "g" and e.n == CS:ObjectName(id)) then e.n = nil end
+        end
+    end
+    return true
+end
+private.DropMixed = DropMixed
+
+-- Zones come in our language; other text in another or an unknown one is dropped, unless keep(text) allows it: counts
+-- stay, and rows fall back to QuestieDB's or the built-in names
 local function KeepNames(peer, keep, areas, pause)
     local same = Language(peer.locale) == Language(GetLocale())
-    if same and not areas then return peer end
     keep = keep or function() return same end
+    local mixed = false
     local function Zones(t)
-        local out = {}
-        for zone, n in pairs(t or {}) do
-            local id = areas and areas[zone]
-            local name = id and C_Map.GetAreaInfo(id)
-            if not name or CS.IsSecret(name) or name == "" then name = keep(zone) and zone or nil end
-            if name then out[name] = math.min((out[name] or 0) + n, MAX_SEEN) end
-        end
-        return out
+        local zones, foreign, damaged = OurZones(t, keep, areas, MAX_SEEN)
+        if damaged then peer.damaged = true end
+        mixed = mixed or foreign
+        return zones
     end
     for _, book in pairs(peer.gather or {}) do
         for _, e in pairs(book) do
@@ -607,8 +687,8 @@ local function KeepNames(peer, keep, areas, pause)
         if pause then pause() end
     end
     for _, e in pairs(peer.npcs or {}) do
-        if e.n and not keep(e.n) then e.n = nil end
         e.z = Zones(e.z)
+        if e.n and not keep(e.n) then e.n = nil end
         if pause then pause() end
     end
     for id, zones in pairs(peer.objects or {}) do
@@ -620,9 +700,10 @@ local function KeepNames(peer, keep, areas, pause)
         if q.n and not keep(q.n) then q.n = nil end
     end
     for _, e in pairs(peer.learned or {}) do
-        if e.n and not keep(e.n) then e.n = nil end
         e.z = Zones(e.z)
+        if e.n and not keep(e.n) then e.n = nil end
     end
+    DropMixed(peer, mixed or peer.damaged)
     -- what is left is in our language, and is passed on as such
     if not same then peer.locale = GetLocale() end
     return peer
@@ -714,13 +795,15 @@ do
         if not held then
             local l = CS.data.lean[install]
             local text = l and type(l.packed) == "string" and Unpack(l.packed)
-            if not text then return end
+            if not text or l.damaged or Damaged(text) then return end
             held = {}
-            local _
+            local _, areas
             held.counts, held.prices, held.objects, _, held.npcs, held.gather, held.quests, _, held.fish, held.locale,
-                held.trainers, held.trainerPrices, held.misses, _, held.costs, held.learned =
+                held.trainers, held.trainerPrices, held.misses, areas, held.costs, held.learned =
                 (pause and Parse or Share.Parse)(text, pause)
+            KeepNames(held, nil, areas, pause)
         end
+        if held.damaged then return end
         local ours, foreign = Language(held.locale) == Language(GetLocale()), false
         for npc, c in pairs(held.counts or {}) do
             if peer.counts[npc] == nil then peer.counts[npc] = c end
@@ -768,6 +851,7 @@ do
         peer.counts, peer.prices, peer.objects, peer.objectPins, peer.npcs, peer.gather, peer.quests, peer.proven,
             peer.fish, peer.locale, peer.trainers, peer.trainerPrices, peer.misses, areas, peer.costs, peer.learned =
             (pause and Parse or Share.Parse)(text, pause)
+        peer.damaged = Damaged(text) or nil
         KeepNames(peer, nil, areas, pause)
         if install and install ~= CS.data.install then Fill(peer, install, pause) end
         for id, e in pairs(install and peer.gather.g or {}) do
@@ -776,6 +860,20 @@ do
         if install then CS:DropSpellNamed(peer) end
         return (pause and PackPeer or Share.PackPeer)(peer, pause)
     end
+end
+
+-- A whole copy we hold, saved before its names were checked: zones in our language, a creature's or node's name left in
+-- another one gone, and whether it is damaged (see Damaged)
+function Share.RereadNames(peer)
+    for npc, text in pairs(peer.npcs or {}) do
+        peer.damaged = peer.damaged or text:find("@[^;]*@") ~= nil or nil
+        peer.npcs[npc] = CS.ReadNpc(text)
+    end
+    for npc in pairs(peer.counts or {}) do peer.damaged = peer.damaged or npc >= 1000000 or nil end
+    -- one saved without its language came before that was sent: its names were checked then
+    peer.locale = peer.locale or GetLocale()
+    KeepNames(peer)
+    for npc, e in pairs(peer.npcs or {}) do peer.npcs[npc] = NpcText(e) end
 end
 
 -- A copy's text without the recipes a class trainer's spells were taken for (see CS:SpellNamed), and their proof

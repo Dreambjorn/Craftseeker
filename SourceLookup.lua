@@ -26,7 +26,8 @@ local AREA_ALIAS = { [1585] = 1584, [10022] = 2557, [10023] = 2557, [10024] = 25
     [10027] = 2557 }
 local function ZoneName(areaID)
     areaID = AREA_ALIAS[areaID] or areaID
-    return areaID and areaID > 0 and C_Map.GetAreaInfo(areaID) or nil
+    local name = areaID and areaID > 0 and C_Map.GetAreaInfo(areaID)
+    return name and (CS.ZoneName(name) or name) or nil
 end
 
 -- Zones an NPC or object spawns in, most spawns first, falling back to its main zone; empty when nothing is recorded
@@ -329,6 +330,118 @@ function CS:DropSpellNamed(src)
         if not next(book) then src.trainers[npc] = nil end
     end
     return any
+end
+
+-- { npc = { [name] = id }, object = { [name] = id } }: whom the names we saved stand for, the lowest id of two
+local function OwnNames(data)
+    local ids = { npc = {}, object = {} }
+    local function Take(kind, name, id)
+        if name and (ids[kind][name] or math.huge) > id then ids[kind][name] = id end
+    end
+    for npc, e in pairs(data.npcs) do Take("npc", e.n, npc) end
+    for npc, c in pairs(data.counts) do Take("npc", c.name, npc) end
+    for _, vendors in pairs(data.prices) do
+        for npc, p in pairs(vendors) do Take("npc", p[3], npc) end
+    end
+    for _, vendors in pairs(data.costs) do
+        for npc, c in pairs(vendors) do Take("npc", c.name, npc) end
+    end
+    for id, e in pairs(data.gather.g) do Take("object", e.n, id) end
+    return ids
+end
+
+-- Our source texts ("Copper Vein (Westfall)") with the zone in our language. ids (OwnNames), after a language change
+-- only: creatures become "NPC #id", which the page names, and objects take the name we know
+local function ReadTexts(self, ids)
+    local function Again(text)
+        local head, zone = text:match("^(.-) %((.+)%)$")
+        if not head then return text end
+        local name, foreign = CS.ZoneName(zone)
+        if foreign == nil then
+            -- a name with brackets of its own
+            local h, z = text:match("^(.*) %((.-)%)$")
+            local n, f = CS.ZoneName(z)
+            if f ~= nil then head, zone, name = h, z, n end
+        end
+        if ids then
+            local job, who = head:match("^(%a+) (.+)$")
+            if ids.npc[head] then
+                head = "NPC #" .. ids.npc[head]
+            elseif who and ids.npc[who] and CS.IsPlainGather(text) then
+                head = job .. " NPC #" .. ids.npc[who]
+            elseif ids.object[head] then
+                head = self:ObjectName(ids.object[head]) or head
+            end
+        end
+        return head .. " (" .. (name or zone) .. ")"
+    end
+    for _, s in pairs(self.data.sources) do
+        for _, kind in ipairs({ "loot", "gather" }) do
+            local out = s[kind] and {}
+            for text, n in pairs(s[kind] or {}) do
+                text = Again(text)
+                out[text] = (out[text] or 0) + n
+            end
+            s[kind] = out
+        end
+        if s.vendor then
+            local vendor, at = {}, {}
+            for text, copper in pairs(s.vendor) do
+                local now = Again(text)
+                -- of two that are one now, the one that had the name already
+                if vendor[now] == nil or now == text then vendor[now], at[now] = copper, s.vendorAt and s.vendorAt[text] end
+            end
+            s.vendor, s.vendorAt = vendor, s.vendorAt and at
+        end
+    end
+end
+
+-- After a language change the names saved beside an id go: the id finds the one in ours. Recipes a window showed are spells
+local function DropOldNames(self)
+    local data = self.data
+    for _, c in pairs(data.counts) do c.name = nil end
+    for _, vendors in pairs(data.prices) do
+        for _, p in pairs(vendors) do p[3] = nil end
+    end
+    for _, vendors in pairs(data.costs) do
+        for _, c in pairs(vendors) do c.name = nil end
+    end
+    for id, rec in pairs(data.recipes) do
+        local built = self.BUILTIN and self.BUILTIN[id]
+        local name = C_Spell.GetSpellName(id)
+        rec.n = name and name ~= "" and name or built and built[1] or rec.n
+    end
+end
+
+-- Once per language the client is used in, and once from versions before this one: our records' zones in the client's
+-- language, and names saved in another one gone, as the game gives them again; then the same for the whole copies we
+-- hold. Compact ones are read again anyway (Share\Copies.lua)
+function CS:ReadNamesAgain()
+    local data, locale, FORMAT = self.data, GetLocale(), ":3"
+    -- no zone named yet: next login then
+    if data.namesRead == locale .. FORMAT or not CS.ZONE_NAMES or not C_Map.GetAreaInfo(1) then return end
+    local Share = self:GetModule("Share")
+    local was = data.namesRead and data.namesRead:match("^%a+")
+    local switched, changed = was ~= nil and not (was == locale or ENGLISH[was] and ENGLISH[locale]), false
+    local function Zones(t)
+        local zones, foreign = Share.private.OurZones(t)
+        switched, changed = switched or foreign, changed or zones ~= t
+        return zones
+    end
+    for _, e in pairs(data.npcs) do e.z = Zones(e.z or {}) end
+    for id, zones in pairs(data.objects) do data.objects[id] = Zones(zones) end
+    for _, s in pairs(data.sources) do
+        if s.fish then s.fish = Zones(s.fish) end
+    end
+    for _, e in pairs(data.learned) do e.z = Zones(e.z or {}) end
+    -- the records of nodes say themselves which language their name is in
+    local ids = OwnNames(data)
+    local mixed = Share.private.DropMixed({ npcs = data.npcs, quests = data.quests, learned = data.learned }, switched)
+    if mixed or changed then self:News() end
+    ReadTexts(self, mixed and ids)
+    if mixed then DropOldNames(self) end
+    for _, peer in pairs(data.peers) do Share.RereadNames(peer) end
+    data.namesRead = locale .. FORMAT
 end
 
 -- Our own wrong names, cleared at login. A record's goes when a known name disproves it. A source text

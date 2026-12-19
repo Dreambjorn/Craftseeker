@@ -181,6 +181,7 @@ function CS:OnInitialize()
     end
     self:GetModule("Listener").Compact()
     self:GetModule("Share").Compact()
+    self:ReadNamesAgain()
     self:DropBuiltinCopies()
     self:RebuildIndex()
     self:RegisterChatCommand("cs", "SlashCommand")

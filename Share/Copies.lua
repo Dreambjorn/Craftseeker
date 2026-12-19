@@ -112,7 +112,7 @@ end
 -- reads the text again; READ_FORMAT goes up whenever ReadPeer's copies change shape
 local Saved, Save
 do
-    local READ_FORMAT = 1
+    local READ_FORMAT = 4
     local function Key()
         return READ_FORMAT .. ":" .. GetLocale() .. ":" .. (C_AddOns.GetAddOnMetadata("Craftseeker", "Version") or "?")
     end
@@ -272,6 +272,7 @@ do
                         if ok then
                             if not Kept(readerFrom) then readerFrom.loot = ListsOne(copy) end
                             copy.counts, copy.gather, copy.misses = nil, nil, nil
+                            readerFrom.damaged = readerFrom.damaged or copy.damaged
                             SaveOne(readerFrom, copy)
                             out[readerAt], from[readerAt] = copy, readerFrom
                         end
@@ -507,7 +508,7 @@ do
                     if not ok then ok, packed = pcall(Share.Compacted, peer) end
                     if ok and packed then
                         CS.data.lean[install] = { stamp = peer.stamp, at = peer.at, packed = packed, from = peer.from,
-                            relayed = peer.relayed }
+                            relayed = peer.relayed, damaged = peer.damaged }
                         total, peers[install] = total - peer.size, nil
                         converted = true
                     else

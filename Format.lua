@@ -138,37 +138,48 @@ function CS:IsChestRecord(text)
     return not nodeNames[text:match("^(.-) %(") or text]
 end
 
+-- Source texts with each "NPC #id" named where it can be, and those alike then as one: saved before any name was known,
+-- or in another language (ReadNamesAgain). keep: of two alike the one saved with its name, not their sum
+local function Named(self, texts, keep)
+    local out = {}
+    for text, n in pairs(texts) do
+        local before, id, rest = text:match("^(.-)NPC #(%d+)(.*)$")
+        id = tonumber(id)
+        local name = id and (self:NpcName(id) or self:SeenNpcName(id) or self:GameNpcName(id))
+        local now = name and before .. name .. rest or text
+        if not keep then
+            out[now] = (out[now] or 0) + n
+        elseif now == text or texts[now] == nil then
+            out[now] = n
+        end
+    end
+    return out
+end
+
 -- { label, text } pairs for where an item has come from
 function CS:SourceLines(itemID, limit)
     local lines = {}
     local s = self.data.sources[itemID]
     if s then
         if s.vendor then
+            local at = Named(self, s.vendorAt or {}, true)
             local function Priced(k, v)
-                local label = CS.PriceLabelAt(s.vendorAt and s.vendorAt[k])
+                local label = CS.PriceLabelAt(at[k])
                 return k .. "  " .. CS.Money(v) .. (label and (GREY .. " " .. label .. "|r") or "")
             end
-            for _, t in ipairs(TopEntries(s.vendor, limit, Priced)) do
+            for _, t in ipairs(TopEntries(Named(self, s.vendor, true), limit, Priced)) do
                 -- recorded on opening the shop, not on buying
                 lines[#lines + 1] = { "Sold here", t }
             end
         end
         if s.gather then
             -- objects share one record with herbs and ore: a chest's is looted, a node's gathered
-            for _, t in ipairs(TopEntries(self:ShownGather(itemID), limit, function(k) return k end)) do
+            for _, t in ipairs(TopEntries(Named(self, self:ShownGather(itemID)), limit, function(k) return k end)) do
                 lines[#lines + 1] = { self:IsChestRecord(t) and "Looted" or "Gathered", t }
             end
         end
         if s.loot then
-            -- older records keep "NPC #id" when no name was known then; name and merge them now when possible
-            local loot = {}
-            for k, v in pairs(s.loot) do
-                local id, zone = k:match("^NPC #(%d+) (.*)$")
-                local name = id and self:NpcName(tonumber(id))
-                if name then k = name .. " " .. zone end
-                loot[k] = (loot[k] or 0) + v
-            end
-            for _, t in ipairs(TopEntries(loot, limit, function(k, v) return k .. GREY .. " (" .. v .. "x)|r" end)) do
+            for _, t in ipairs(TopEntries(Named(self, s.loot), limit, function(k, v) return k .. GREY .. " (" .. v .. "x)|r" end)) do
                 lines[#lines + 1] = { "Looted", t }
             end
         end
