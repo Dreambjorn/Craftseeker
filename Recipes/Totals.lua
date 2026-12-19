@@ -542,6 +542,40 @@ function CS:DTCovered(itemID)
     return self.dtCovered[itemID] == true
 end
 
+-- Adds to a creature's entry what everyone counted of an item there: its drops and the corpses looted, ours apart.
+-- A clam counts against the corpses looted since clams were counted, never every corpse: loot addons' live counts
+-- leave clams out, so only the built-in rate and Craftseeker users' counts measure them
+local function CountDrops(self, itemID, e)
+    local dt, base = dtTotals[e.npc], self:DTCovered(itemID) and self.BUILTIN_DT and self.BUILTIN_DT[e.npc]
+    local baseDrops = 0
+    for i = 5, base and 4 + 2 * base[4] or 0, 2 do
+        if base[i] == itemID then baseDrops = base[i + 1] end
+    end
+    local s, fd, own = sharedTotals[e.npc], fdTotals[e.npc], ownTotals[e.npc]
+    if self.CLAM_ITEMS[itemID] then
+        local since = self.CLAM_CORPSES
+        e.drops = e.drops + (s and s.items[itemID] or 0) + (own and own.items[itemID] or 0)
+        e.kills = e.kills + (s and s.items[since] or 0) + (own and own.items[since] or 0)
+        if own and (own.items[since] or 0) > 0 then e.own = own.items[since] end
+    else
+        -- Drop Tables' database counts here, a corpse without the item too, plus what its users gained since. A
+        -- built-in rate it has no drop for came from elsewhere, and their live counts replace it when they have more
+        if base and (baseDrops > 0 or not e.baked) then
+            local grow = DTGrowth(self, e.npc, base)
+            if grow.opened > 0 or not e.baked then
+                e.drops, e.kills = baseDrops + (grow.items[itemID] or 0), base[3] + grow.opened
+            end
+        elseif dt and dt.opened > e.kills then
+            e.drops, e.kills = dt.items[itemID] or 0, dt.opened
+        end
+        -- every opened corpse counts, also those without the item
+        local drops = (s and s.items[itemID] or 0) + (fd and fd.items[itemID] or 0) + (own and own.items[itemID] or 0)
+        local kills = (s and s.opened or 0) + (fd and fd.opened or 0) + (own and own.opened or 0)
+        e.drops, e.kills = e.drops + drops, e.kills + kills
+        if own and own.own > 0 then e.own = own.own end
+    end
+end
+
 -- Drop rates for an item: the built-in counts plus what Drop Tables users gained since (or their live counts where the
 -- built-in rate isn't theirs and they have more corpses), this account's own loot, other Craftseeker users' (baked or
 -- live, each install once) and other loot addon users' counts.
@@ -567,40 +601,7 @@ function CS:GetDropRates(itemID)
         for npc in pairs(from[itemID] or {}) do Entry(npc, sharedTotals[npc] and sharedTotals[npc].name) end
     end
     for npc in pairs(ownFrom[itemID] or {}) do Entry(npc, ownTotals[npc].name) end
-    local covered = self:DTCovered(itemID)
-    -- a clam counts against the corpses looted since clams were counted, never every corpse: loot addons' live counts
-    -- leave clams out, so only the built-in rate and Craftseeker users' counts measure them
-    local clam = self.CLAM_ITEMS[itemID]
-    for _, e in ipairs(out) do
-        local dt, base = dtTotals[e.npc], covered and self.BUILTIN_DT and self.BUILTIN_DT[e.npc]
-        local baseDrops = 0
-        for i = 5, base and 4 + 2 * base[4] or 0, 2 do
-            if base[i] == itemID then baseDrops = base[i + 1] end
-        end
-        local s, fd, own = sharedTotals[e.npc], fdTotals[e.npc], ownTotals[e.npc]
-        if clam then
-            local since = self.CLAM_CORPSES
-            e.drops = e.drops + (s and s.items[itemID] or 0) + (own and own.items[itemID] or 0)
-            e.kills = e.kills + (s and s.items[since] or 0) + (own and own.items[since] or 0)
-            if own and (own.items[since] or 0) > 0 then e.own = own.items[since] end
-        else
-            -- Drop Tables' database counts here, a corpse without the item too, plus what its users gained since. A
-            -- built-in rate it has no drop for came from elsewhere, and their live counts replace it when they have more
-            if base and (baseDrops > 0 or not e.baked) then
-                local grow = DTGrowth(self, e.npc, base)
-                if grow.opened > 0 or not e.baked then
-                    e.drops, e.kills = baseDrops + (grow.items[itemID] or 0), base[3] + grow.opened
-                end
-            elseif dt and dt.opened > e.kills then
-                e.drops, e.kills = dt.items[itemID] or 0, dt.opened
-            end
-            -- every opened corpse counts, also those without the item
-            local drops = (s and s.items[itemID] or 0) + (fd and fd.items[itemID] or 0) + (own and own.items[itemID] or 0)
-            local kills = (s and s.opened or 0) + (fd and fd.opened or 0) + (own and own.opened or 0)
-            e.drops, e.kills = e.drops + drops, e.kills + kills
-            if own and own.own > 0 then e.own = own.own end
-        end
-    end
+    for _, e in ipairs(out) do CountDrops(self, itemID, e) end
     for i = #out, 1, -1 do
         if out[i].kills <= 0 or CS.DUMMIES[out[i].npc] then table.remove(out, i) end
     end
@@ -611,6 +612,23 @@ function CS:GetDropRates(itemID)
     end
     table.sort(out, function(a, b) return a.chance > b.chance end)
     return out
+end
+
+-- Gives 0% to the entries without a rate whose creature was looted without the item: { npc, chance, kills, own }, and
+-- marks the ones nobody looted at all. Only for items whose drops are counted; a clam's corpses before it was counted
+-- are unknown, so none is marked there
+function CS:FillDropMisses(itemID, list)
+    if not (self:IsCountedItem(itemID) or self.CLAM_ITEMS[itemID]) then return end
+    self:BuildTotals()
+    for _, e in ipairs(list) do
+        if not e.chance and not CS.DUMMIES[e.npc] then
+            local m = { npc = e.npc, drops = 0, kills = 0 }
+            CountDrops(self, itemID, m)
+            -- another player's corpses can weigh in as a part of one
+            if m.kills >= 1 then e.chance, e.kills, e.own = m.drops / m.kills * 100, m.kills, m.own end
+            e.unlooted = m.kills == 0 and not self.CLAM_ITEMS[itemID] or nil
+        end
+    end
 end
 
 -- Gathering counts (skinning, mining and herb gathering corpses; nodes and chests) from this account, other

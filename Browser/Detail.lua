@@ -1241,6 +1241,7 @@ local function DropList(itemID, qs, key)
         end
         entry.chance, entry.kills, entry.own = r.chance, r.kills, r.own
     end
+    CS:FillDropMisses(itemID, list)
     -- QuestieDB has no spawns for many Forever creatures; the built-in places, then its main zone, fill in
     for _, e in ipairs(list) do
         if e.zones and #e.zones == 0 then e.zones = CS:GetPlaces(e.npc) end
@@ -1254,22 +1255,25 @@ end
 local function DropRow(e)
     local name = e.rank and (e.name .. GOLD .. " " .. e.rank .. "|r") or e.name
     -- rate and corpse count in their own right-aligned columns, so digits and % signs line up
-    local chance = e.chance and ("%s%.2f%%|r"):format(GOLD, e.chance) or (GREY .. "no data|r")
+    local chance = e.chance and ("%s%.2f%%|r"):format(e.chance > 0 and GOLD or GREY, e.chance)
+        or GREY .. (e.unlooted and "not looted yet|r" or "no data|r")
     local corpses = e.chance and ("%s(%d)|r"):format(GREY, e.kills) or ""
     local tip = { e.name }
     if e.rank then tip[#tip + 1] = e.rank end
     if e.level then tip[#tip + 1] = "Level " .. e.level end
     ZoneTip(tip, e.zones)
-    tip[#tip + 1] = e.chance and (("%.2f%% over %d corpses looted"):format(e.chance, e.kills))
-        or "No measured drop rate yet"
+    tip[#tip + 1] = e.unlooted and "Nobody has looted it yet" or not e.chance and "No measured drop rate yet"
+        or e.chance > 0 and ("%.2f%% over %d corpses looted"):format(e.chance, e.kills)
+        or ("None in %d corpse%s looted"):format(e.kills, e.kills < 2 and "" or "s")
     if e.own and e.own > 0 then tip[#tip + 1] = ("%d of those corpses are your own"):format(e.own) end
     e.row = { cells = { name, e.level and tostring(e.level) or "", ZoneCell(e.zones), chance, corpses }, tip = tip,
         pin = e.pin, at = e }
     return e.row
 end
 
--- Every creature that drops an item, best measured rate first, then this zone's, then by name; nothing is cut. heading
--- formats the count ("Recipe dropped by %d creature%s" when nil); key names the table
+-- Every creature that drops an item, best measured rate first, then this zone's, then by name; nothing is cut, but the
+-- ones nobody got it from wait behind a line of their own. heading formats the count ("Recipe dropped by %d creature%s"
+-- when nil); key names the table
 local function AddDrops(itemID, qs, heading, key)
     key = key or "drops"
     local list = DropList(itemID, qs, key)
@@ -1335,15 +1339,44 @@ local function AddDrops(itemID, qs, heading, key)
             ApplySort(list, key, columns)
         end
         all.sortedIn = order or nil
+        all.listed, all.misses = {}, {}
+        -- creatures nobody looted wait there too, but not on a recipe's page, whose rare drop few have seen, nor where
+        -- nobody looted any of them: that list is all there is to show
+        local measured = false
+        for _, e in ipairs(all) do measured = measured or key == "reagentDrops" and e.chance ~= nil end
+        for _, e in ipairs(list) do
+            local miss = e.chance == 0 or measured and not e.chance
+            table.insert(miss and all.misses or all.listed, e)
+        end
     end
-    AddHeading((heading or "Recipe dropped by %d creature%s"):format(#list, #list == 1 and "" or "s"), "attack")
-    local rows = {}
-    for i = 1, math.min(#list, TableLimit(key)) do
-        local e = list[i]
-        Complete(e)
-        rows[#rows + 1] = e.row or DropRow(e)
+    local listed, misses = all.listed, all.misses
+    local function Table(header, part, tableKey)
+        local rows = {}
+        for i = 1, math.min(#part, TableLimit(tableKey)) do
+            local e = part[i]
+            Complete(e)
+            rows[#rows + 1] = e.row or DropRow(e)
+        end
+        AddTable(header, rows, SOURCE_COLUMNS, tableKey, "sources", #part, header and columns)
     end
-    AddTable({ "Creature", "Level", "Zone", "Chance", "" }, rows, SOURCE_COLUMNS, key, "sources", #list, columns)
+    if #listed > 0 then
+        AddHeading((heading or "Recipe dropped by %d creature%s"):format(#listed, #listed == 1 and "" or "s"), "attack")
+        Table({ "Creature", "Level", "Zone", "Chance", "" }, listed, key)
+    else
+        AddHeading("Drops from creatures (none recorded yet)", "attack")
+    end
+    if #misses > 0 then
+        local open, missKey = key .. "MissesOpen", key .. "Misses"
+        if #listed > TABLE_ROWS then cursor = cursor + 10 end -- the line belongs to the table above
+        local label = ("%s %d creature%s with no drops yet"):format(expanded[open] and "Hide" or "Show", #misses, #misses == 1 and "" or "s")
+        AddRow({ { GOLD .. label .. "|r", DETAIL_W } }, { "No drops yet", "Said to drop it, but no player got it from them" }, nil,
+            function()
+                expanded[open], expanded[missKey] = not expanded[open] or nil, nil
+                private.ShowDetail(true)
+            end)
+        if expanded[open] then Table(nil, misses, missKey) end
+        if not (expanded[open] and #misses > TABLE_ROWS) then cursor = cursor - 10 end
+    end
     return true
 end
 
