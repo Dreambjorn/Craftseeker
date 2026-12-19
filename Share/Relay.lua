@@ -6,7 +6,7 @@ local private = Share.private
 local CHUNK, RELAY_MAX_TEXT, RELAY_MAX_PARTS = private.CHUNK, private.RELAY_MAX_TEXT, private.RELAY_MAX_PARTS
 local Deflate, Pack, Unpack, ScanAreas, Arrived = private.Deflate, private.Pack, private.Unpack, private.ScanAreas,
     private.Arrived
-local SerializeSource, ReadPeer = private.SerializeSource, private.ReadPeer
+local SerializeSource, ReadPeer, Sorted = private.SerializeSource, private.ReadPeer, private.Sorted
 local PEER_ROOM, LEAN_ROOM, LEAN_EVERY, LEAN_PER_COPY = private.PEER_ROOM, private.LEAN_ROOM, private.LEAN_EVERY,
     private.LEAN_PER_COPY
 local Baked, Fits, LeanFits, StorePeer, StoreLean = private.Baked, private.Fits, private.LeanFits, private.StorePeer,
@@ -492,25 +492,24 @@ local function SerializeDT(origin)
         parts[#parts + 1] = entry
         size = size + #entry + 1
     end
-    for npc, origins in pairs(CS.data.bridges.dt) do
-        local e = origins[origin]
-        if e then
-            local m, items = { "m" .. npc }, { "i" .. npc }
-            for bucket, b in pairs(e.b) do
-                m[#m + 1] = ("%d:%d:%d:%d"):format(bucket, b[1], b[2], b[3])
-                for item, drops in pairs(e.i[bucket] or {}) do items[#items + 1] = ("%d:%d:%d"):format(bucket, item, drops) end
-            end
-            Add(m)
-            if #items > 1 then Add(items) end
-        end
+    local function Theirs(book)
+        local found = {}
+        for npc, origins in pairs(book) do found[npc] = origins[origin] end
+        return Sorted(found)
     end
-    for npc, origins in pairs(CS.data.bridges.dtSkins) do
-        local e = origins[origin]
-        if e then
-            local fields = { "s" .. npc, e.k }
-            for item, drops in pairs(e.i or {}) do fields[#fields + 1] = item .. ":" .. drops end
-            Add(fields)
+    for npc, e in Theirs(CS.data.bridges.dt) do
+        local m, items = { "m" .. npc }, { "i" .. npc }
+        for bucket, b in Sorted(e.b) do
+            m[#m + 1] = ("%d:%d:%d:%d"):format(bucket, b[1], b[2], b[3])
+            for item, drops in Sorted(e.i[bucket] or {}) do items[#items + 1] = ("%d:%d:%d"):format(bucket, item, drops) end
         end
+        Add(m)
+        if #items > 1 then Add(items) end
+    end
+    for npc, e in Theirs(CS.data.bridges.dtSkins) do
+        local fields = { "s" .. npc, e.k }
+        for item, drops in Sorted(e.i or {}) do fields[#fields + 1] = item .. ":" .. drops end
+        Add(fields)
     end
     return table.concat(parts, ";")
 end

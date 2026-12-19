@@ -35,18 +35,38 @@ end
 
 -- Whether a copy's text is two joined: pieces of one a player sent, then of the same copy sent again in another order
 -- after a reload, still unpack, into false names and counts. The length it was sent with tells, from versions that say
--- it ("a<length>", last; older versions skip it); in other texts, what no real one holds: a second "@" in one entry, or
--- a creature's id past a million
+-- it ("a<length>", last; older versions skip it); in other texts, what none of 2,752 real ones held (a
+-- creature with the id 0 is real)
 local SUM = ";a%d"
 function private.Summed(text)
     local sum = SUM:format(#text)
     return #text + #sum <= private.RELAY_MAX_TEXT and text .. sum or text
 end
 
+local IMPOSSIBLE = {
+    "@[^;]*@", -- two places in one entry
+    "^%d%d%d%d%d%d%d", ";[a-fh-npqs-z]?%d%d%d%d%d%d%d+,", -- an id past a million; recipes' are, objects' come near
+    ";pr,[%d,]*%d%d%d%d%d%d%d%d", -- a recipe's past ten million
+    ";%d+,%d%d%d%d%d%d", -- over 100,000 corpses
+}
 local function Damaged(text)
     local length = text:match(";a(%d+)$")
     if length then return tonumber(length) ~= #text - #length - 2 end
-    return (text:find("@[^;]*@") or text:find("^%d%d%d%d%d%d%d") or text:find(";%d%d%d%d%d%d%d+,")) ~= nil
+    for _, pattern in ipairs(IMPOSSIBLE) do
+        if text:find(pattern) then return true end
+    end
+    -- one level of two, or the lowest above the highest
+    for lo, hi in text:gmatch(";n%d+,[^,;]*,(%d+),(%d+),") do
+        lo, hi = tonumber(lo), tonumber(hi)
+        if lo > hi or lo == 0 and hi > 0 then return true end
+    end
+    -- prices as a name, "2320:50". Found by its ":", as a pattern that starts with a digit took 4 ms
+    local at = text:find("%3A", 1, true)
+    while at do
+        if text:find("^%d%%3A%d", at - 1) then return true end
+        at = text:find("%3A", at + 3, true)
+    end
+    return false
 end
 private.Damaged = Damaged
 
@@ -92,10 +112,31 @@ end
 --   npcs[npc] = "name,lo,hi,@map:x:y,zone:times,...;rank,faction", as they travel; no ";" when neither is known
 --   prices[itemID] = "npc:copper:stack:at:copper:...,npc:...", at = standing * 10 + Bartering rank; "L" ends one
 --   whose stock sells out
+-- pairs() with the keys in order, highest first: what we write is then the same text after a reload, and pieces of a copy
+-- sent again fit those an older version kept (it joins them). Newest ids first, as a full text loses the last ones
+local function Below(a, b)
+    if type(a) ~= type(b) then return type(a) > type(b) end
+    return a > b
+end
+
+local function Sorted(t)
+    local keys, n, i = {}, 0, 0
+    for k in pairs(t) do
+        n = n + 1
+        keys[n] = k
+    end
+    table.sort(keys, Below)
+    return function()
+        -- one may go while a paused walk waits
+        repeat i = i + 1 until i > n or t[keys[i]] ~= nil
+        return keys[i], t[keys[i]]
+    end
+end
+
 local function NpcText(e)
     local fields = { Escape(CS.RealName(e.n) or ""), e.lo or 0, e.hi or 0,
         e.p and ("@%d:%d:%d"):format(e.p[1], e.p[2], e.p[3]) or "@" }
-    for zone, n in pairs(e.z or {}) do fields[#fields + 1] = Escape(zone) .. ":" .. n end
+    for zone, n in Sorted(e.z or {}) do fields[#fields + 1] = Escape(zone) .. ":" .. n end
     local text = table.concat(fields, ",")
     return (e.r or e.f) and text .. ";" .. (e.r or 0) .. "," .. (e.f or 0) or text
 end
@@ -236,13 +277,13 @@ local function SerializeSource(src, own, cap, pause)
     -- the language its names are in, as "l<locale>" (older versions skip it)
     local locale = own and GetLocale() or src.locale
     if locale then Add({ "l" .. locale }) end
-    for npc, c in pairs(src.counts or {}) do
+    for npc, c in Sorted(src.counts or {}) do
         -- ours go out without what was skinned; other players' as they came, for the readers to clean
         local opened = c.opened or 0
         if own then opened = CS.LootedCorpses(opened, c.items) end
         if opened > 0 and (not own or c.items or CS:CountsEmpty(npc)) then
             local fields = { npc, opened }
-            for item, n in pairs(c.items or {}) do
+            for item, n in Sorted(c.items or {}) do
                 if not (own and CS.SKINS[item]) then fields[#fields + 1] = item .. ":" .. n end
             end
             Add(fields)
@@ -252,11 +293,11 @@ local function SerializeSource(src, own, cap, pause)
     -- and what each depends on as "s<npc>,item:standing * 10 + Bartering rank:copper,..." (older versions skip it),
     -- and wares whose stock sells out as "u<npc>,item,..." (older versions skip it)
     local byNpc, standings, limited = {}, {}, {}
-    for item, vendors in pairs(src.prices or {}) do
+    for item, vendors in Sorted(src.prices or {}) do
         for npc, p in pairs(own and vendors or CS.ReadPrices(vendors)) do
             byNpc[npc] = byNpc[npc] or { "v" .. npc }
             table.insert(byNpc[npc], item .. ":" .. p[1] .. ":" .. p[2])
-            for at, copper in pairs(p.s or {}) do
+            for at, copper in Sorted(p.s or {}) do
                 standings[npc] = standings[npc] or { "s" .. npc }
                 table.insert(standings[npc], item .. ":" .. at .. ":" .. copper)
             end
@@ -267,12 +308,12 @@ local function SerializeSource(src, own, cap, pause)
         end
         if pause then pause() end
     end
-    for _, fields in pairs(byNpc) do Add(fields) end
-    for _, fields in pairs(standings) do Add(fields) end
-    for _, fields in pairs(limited) do Add(fields) end
+    for _, fields in Sorted(byNpc) do Add(fields) end
+    for _, fields in Sorted(standings) do Add(fields) end
+    for _, fields in Sorted(limited) do Add(fields) end
     -- what vendors ask besides money as "x<npc>,item:stack:i<item>:count:c<currency>:count,..." (older versions skip)
     local asks = {}
-    for item, vendors in pairs(src.costs or {}) do
+    for item, vendors in Sorted(src.costs or {}) do
         for npc, c in pairs(vendors) do
             asks[npc] = asks[npc] or { "x" .. npc }
             local field = { item, c.stack }
@@ -280,7 +321,7 @@ local function SerializeSource(src, own, cap, pause)
             table.insert(asks[npc], table.concat(field, ":"))
         end
     end
-    for _, fields in pairs(asks) do Add(fields) end
+    for _, fields in Sorted(asks) do Add(fields) end
     -- recipes a game proved, as "pr,<recipe>,..." (older versions skip it); ours the built-in data hides go here
     local hidden, confirmed = {}, {}
     for id in pairs(src.proven or {}) do
@@ -296,32 +337,32 @@ local function SerializeSource(src, own, cap, pause)
     end
     -- gathering as "k<npc>,profession,times,,item:drops,..." (corpses), "g<object>,profession,times,name,..." (nodes) and
     -- "c<item>,Container,times,,..." (containers) and "e<item>,Disenchanting,times,,..." (older versions skip both)
-    for kind, book in pairs(src.gather or {}) do
-        for id, e in pairs(book) do
+    for kind, book in Sorted(src.gather or {}) do
+        for id, e in Sorted(book) do
             if (e.k or 0) > 0 and e.i and next(e.i) then
                 -- of our own, only a name that is certain
                 local name = (not own or kind ~= "g" or CS:IsSureObjectName(id, e)) and e.n or ""
                 local fields = { kind .. id, e.p or "", e.k, Escape(name) }
-                for item, n in pairs(e.i) do fields[#fields + 1] = item .. ":" .. n end
+                for item, n in Sorted(e.i) do fields[#fields + 1] = item .. ":" .. n end
                 Add(fields)
             end
         end
     end
     -- object places as "o<object>,@map:x:y,zone:times,...", zone names escaped
-    for id, places in pairs(src.objects or {}) do
+    for id, places in Sorted(src.objects or {}) do
         local pin = src.objectPins and src.objectPins[id]
         local fields = { "o" .. id, pin and ("@%d:%d:%d"):format(pin[1], pin[2], pin[3]) or "@" }
-        for zone, n in pairs(places) do
+        for zone, n in Sorted(places) do
             zones[zone] = true
             fields[#fields + 1] = Escape(zone) .. ":" .. n
         end
         Add(fields)
     end
     -- fishing as "h<item>,zone:catches,...", zone names escaped (older versions skip it)
-    for item, places in pairs(src.fish or {}) do
+    for item, places in Sorted(src.fish or {}) do
         if next(places) then
             local fields = { "h" .. item }
-            for zone, n in pairs(places) do
+            for zone, n in Sorted(places) do
                 zones[zone] = true
                 fields[#fields + 1] = Escape(zone) .. ":" .. n
             end
@@ -329,33 +370,33 @@ local function SerializeSource(src, own, cap, pause)
         end
     end
     -- trainers as "t<npc>,recipe:copper,..." (older versions skip it)
-    for npc, book in pairs(src.trainers or {}) do
+    for npc, book in Sorted(src.trainers or {}) do
         local fields = { "t" .. npc }
-        for id, copper in pairs(book) do fields[#fields + 1] = id .. ":" .. copper end
+        for id, copper in Sorted(book) do fields[#fields + 1] = id .. ":" .. copper end
         if #fields > 1 then Add(fields) end
     end
     -- and their prices by standing as "p<npc>,recipe:standing:copper,..." (older versions skip it)
-    for npc, book in pairs(src.trainerPrices or {}) do
+    for npc, book in Sorted(src.trainerPrices or {}) do
         local fields = { "p" .. npc }
-        for id, prices in pairs(book) do
-            for standing, copper in pairs(prices) do fields[#fields + 1] = id .. ":" .. standing .. ":" .. copper end
+        for id, prices in Sorted(book) do
+            for standing, copper in Sorted(prices) do fields[#fields + 1] = id .. ":" .. standing .. ":" .. copper end
         end
         if #fields > 1 then Add(fields) end
     end
     -- quests as "q<quest>,name,o<giver>,factions,item,...", for quests rewarding reagents or recipe items or teaching
     -- recipes; older versions send a bare giver there, which may be the creature that took the finished quest
-    for id, q in pairs(src.quests or {}) do
+    for id, q in Sorted(src.quests or {}) do
         local fields = { "q" .. id, Escape(q.n or ""), q.o and "o" .. q.o or 0, q.s or 0 }
-        for item in pairs(q.i) do fields[#fields + 1] = item end
+        for item in Sorted(q.i) do fields[#fields + 1] = item end
         Add(fields)
     end
     -- recipes learned with no trainer, recipe item or quest as "r<recipe>,npc,name,@map:x:y,zone:times,..." (older
     -- versions skip it)
-    for id, e in pairs(src.learned or {}) do
+    for id, e in Sorted(src.learned or {}) do
         local pin = e.p
         local fields = { "r" .. id, e.g or 0, Escape(e.n or ""),
             pin and ("@%d:%d:%d"):format(pin[1], pin[2], pin[3]) or "@" }
-        for zone, n in pairs(e.z or {}) do
+        for zone, n in Sorted(e.z or {}) do
             zones[zone] = true
             fields[#fields + 1] = Escape(zone) .. ":" .. n
         end
@@ -363,7 +404,7 @@ local function SerializeSource(src, own, cap, pause)
     end
     AddProven(hidden)
     -- creatures as "n<npc>,name,lo,hi,@map:x:y,zone:times,..."
-    for npc, e in pairs(src.npcs or {}) do
+    for npc, e in Sorted(src.npcs or {}) do
         local seen, ranked = (own and NpcText(e) or e):match("^([^;]*);?(.*)$")
         for zone in seen:gmatch(",([^,:@]+):%d+") do zones[Unescape(zone) or ""] = true end
         Add({ "n" .. npc, seen })
@@ -865,11 +906,13 @@ end
 -- A whole copy we hold, saved before its names were checked: zones in our language, a creature's or node's name left in
 -- another one gone, and whether it is damaged (see Damaged)
 function Share.RereadNames(peer)
+    local entries = { "" }
     for npc, text in pairs(peer.npcs or {}) do
-        peer.damaged = peer.damaged or text:find("@[^;]*@") ~= nil or nil
+        entries[#entries + 1] = "n" .. npc .. "," .. text
         peer.npcs[npc] = CS.ReadNpc(text)
     end
-    for npc in pairs(peer.counts or {}) do peer.damaged = peer.damaged or npc >= 1000000 or nil end
+    for npc, c in pairs(peer.counts or {}) do entries[#entries + 1] = npc .. "," .. (c.opened or 0) end
+    peer.damaged = peer.damaged or Damaged(table.concat(entries, ";")) or nil
     -- one saved without its language came before that was sent: its names were checked then
     peer.locale = peer.locale or GetLocale()
     KeepNames(peer)
@@ -922,3 +965,4 @@ end
 private.CHUNK, private.RELAY_MAX_TEXT, private.RELAY_MAX_PARTS = CHUNK, RELAY_MAX_TEXT, RELAY_MAX_PARTS
 private.Deflate, private.Pack, private.Unpack, private.ScanAreas = Deflate, Pack, Unpack, ScanAreas
 private.SerializeSource, private.KeepNames, private.Bytes, private.ReadPeer = SerializeSource, KeepNames, Bytes, ReadPeer
+private.Sorted = Sorted
