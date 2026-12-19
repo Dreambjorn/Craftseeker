@@ -14,29 +14,27 @@ local totalsFor = {} -- [source] = the version it was built for
 local everything = 0  -- changes of everything at once (CountsChanged with no source): the shared sums add up again
 local SOURCES = { "shared", "fd", "dt" }
 
--- The installs baked into this release (BUILTIN_INSTALLS), unpacked once into the shape a shared install has
+-- The installs baked into this release (BUILTIN_INSTALLS) as compact copies hold theirs, read through LootView: unpacked
+-- into tables they took 46 MB more
 local baked, bakedFrom
 function CS:BakedInstalls()
     if baked and bakedFrom == self.BUILTIN_INSTALLS then return baked end
     baked, bakedFrom = {}, self.BUILTIN_INSTALLS
     for install, t in pairs(self.BUILTIN_INSTALLS or {}) do
-        local counts, gather, c, g, i = {}, { k = {}, g = {}, c = {}, e = {} }, t[2], t[3], 1
-        while i <= #c do
-            local items = {}
-            for j = i + 3, i + 2 + 2 * c[i + 2], 2 do items[c[j]] = c[j + 1] end
-            counts[c[i]] = { opened = c[i + 1], items = items }
-            i = i + 3 + 2 * c[i + 2]
-        end
-        i = 1
-        while i <= #g do
-            local items = {}
-            for j = i + 5, i + 4 + 2 * g[i + 4], 2 do items[g[j]] = g[j + 1] end
-            if gather[g[i]] then gather[g[i]][g[i + 1]] = { p = g[i + 2], k = g[i + 3], i = items } end
-            i = i + 5 + 2 * g[i + 4]
-        end
-        baked[install] = { stamp = t[1], counts = counts, gather = gather }
+        baked[install] = { stamp = t[1], loot = { c = t[2], g = t[3], nameless = true } }
     end
     return baked
+end
+
+-- The creatures built-in installs gathered from (kind "k"), or nodes ("g"), into set
+function CS:AddBakedGathered(kind, set)
+    for _, b in pairs(self:BakedInstalls()) do
+        local g, i = b.loot.g, 1
+        while g[i] do
+            if g[i] == kind then set[g[i + 1]] = true end
+            i = i + 5 + 2 * g[i + 4]
+        end
+    end
 end
 
 -- Every other Craftseeker player's copy, whole or loot-only, by install; a loot-only one with its details only
@@ -1593,9 +1591,7 @@ function CS:NodeHasFinds(id)
         for _, src in pairs(self.BUILTIN_ITEM_SOURCES or {}) do
             for _, object in ipairs(src[3]) do builtinNodes[object] = true end
         end
-        for _, b in pairs(self:BakedInstalls()) do
-            for object in pairs(b.gather.g) do builtinNodes[object] = true end
-        end
+        self:AddBakedGathered("g", builtinNodes)
         for object in ((self.BUILTIN_PLAYER_SOURCES or {})[2] or ""):gmatch(",g(%d+)") do builtinNodes[tonumber(object)] = true end
     end
     Finds(self)

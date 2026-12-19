@@ -534,8 +534,10 @@ function CS:IsRelevantNpc(npc)
             for i = 1, #r, 4 do self.relevantNpcs[r[i]] = true end
         end
         for _, b in pairs(self:BakedInstalls()) do
-            for id, c in pairs(b.counts) do
-                if next(c.items) then self.relevantNpcs[id] = true end
+            local c, i = b.loot.c, 1
+            while c[i] do
+                if c[i + 2] > 0 then self.relevantNpcs[c[i]] = true end
+                i = i + 3 + 2 * c[i + 2]
             end
         end
         for id in (self.BUILTIN_PLAYER_SOURCES or { "" })[1]:gmatch("%d+") do self.relevantNpcs[tonumber(id)] = true end

@@ -353,9 +353,7 @@ function CS:IsSourceNpc(npc)
                 if list[i] == 1 then set[list[i + 1]] = true end
             end
         end
-        for _, b in pairs(self:BakedInstalls()) do
-            for id in pairs(b.gather.k) do set[id] = true end
-        end
+        self:AddBakedGathered("k", set)
         for id in ((self.BUILTIN_PLAYER_SOURCES or {})[2] or ""):gmatch(",k(%d+)") do set[tonumber(id)] = true end
         self.sourceNpcs = set
     end

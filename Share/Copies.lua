@@ -164,13 +164,14 @@ function Share.LootView(peer, pool, part)
         i = last + 1
     end
     used, i = 0, part == "counts" and #g + 1 or 1
+    local head = loot.nameless and 4 or 5 -- the built-in installs' lists hold no names
     while g[i] do
         used = used + 1
         local e = gr[used]
         if e then wipe(e.i) else e = { i = {} } gr[used] = e end
-        e.p, e.k, e.n = g[i + 2] or nil, g[i + 3] or nil, g[i + 4] or nil
-        local last = i + 5 + 2 * g[i + 5]
-        for j = i + 6, last, 2 do e.i[g[j]] = g[j + 1] end
+        e.p, e.k, e.n = g[i + 2] or nil, g[i + 3] or nil, head == 5 and g[i + 4] or nil
+        local last = i + head + 2 * g[i + head]
+        for j = i + head + 1, last, 2 do e.i[g[j]] = g[j + 1] end
         local book = gather[g[i]]
         if not book then
             book = {}
