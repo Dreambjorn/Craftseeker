@@ -1412,9 +1412,10 @@ local function AddDrops(itemID, qs, heading, key)
     -- the switches and a level or zone sort need every row's level and places, so only then are all completed
     local sortBy, descending = SortChoice(key, columns)
     -- the order is kept until the zone, the sort or a shown row's name or zone changes: Aquamarine's 1,700 creatures
-    -- took 3.7 ms a redraw. Not with the switches or a level or zone sort, which fill in every row first
+    -- took 3.7 ms a redraw. Not with the switches or a level or zone sort, which fill in every row first. No zone here
+    -- (a cave the map can't place) keys an order of its own
     local order = not sourceFilter and sortBy ~= 2 and sortBy ~= 3
-        and (here .. "|" .. tostring(sortBy) .. tostring(descending))
+        and (tostring(here) .. "|" .. tostring(sortBy) .. tostring(descending))
     if not order or all.sortedIn ~= order then
         table.sort(list, function(a, b)
             if (a.chance or -1) ~= (b.chance or -1) then return (a.chance or -1) > (b.chance or -1) end
