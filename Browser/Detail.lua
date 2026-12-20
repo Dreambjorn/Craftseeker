@@ -852,8 +852,11 @@ local function AddGathering(itemID, rates, qs)
                     p = g.p
                 end
             end
+            -- gathered without ever giving it: 0%, as with creatures and chests
+            local k, own = CS:TimesOpened(itemID, "g", o.id)
             list[#list + 1] = { kind = "g", id = o.id, label = o.name, zones = zones,
-                pin = CS.PinIn(zones, o.pin, CS:SeenObjectPin(o.id)), k = 0, own = 0, p = p }
+                pin = CS.PinIn(zones, o.pin, CS:SeenObjectPin(o.id)), k = k or 0, own = own or 0, p = p,
+                chance = k and k > 0 and 0 or nil }
         end
     end
     if #list == 0 then return false end
@@ -910,9 +913,7 @@ local function AddGathering(itemID, rates, qs)
         if not yellow then return ("Skill  %s%d|r"):format(c.orange, learn) end
         return ("Skill  %s%d|r  %s%d|r  %s%d|r  %s%d|r"):format(c.orange, learn, c.yellow, yellow, c.green, green, c.grey, grey)
     end
-    local rows = {}
-    for i = 1, math.min(#list, TableLimit("gathering")) do
-        local g = list[i]
+    local function Row(g)
         Complete(g)
         local label, zones, pin = g.label, g.zones, g.pin
         local tip = { label .. (g.p and (" - " .. g.p) or "") }
@@ -939,18 +940,33 @@ local function AddGathering(itemID, rates, qs)
             end
         end
         ZoneTip(tip, zones)
-        tip[#tip + 1] = g.chance and ("%.2f%% over %d times gathered"):format(g.chance, g.k) or "Nobody gathered it yet"
+        tip[#tip + 1] = not g.chance and "Nobody gathered it yet"
+            or g.chance > 0 and ("%.2f%% over %d times gathered"):format(g.chance, g.k)
+            or ("None in %d time%s gathered"):format(g.k, g.k < 2 and "" or "s")
         if g.chance then
             tip[#tip + 1] = g.own > 0 and ("%d of those are your own"):format(g.own) or "All counted by other players"
         end
         -- the profession sits in the level column, so names keep their room
-        rows[#rows + 1] = { cells = { label, how, ZoneCell(zones),
-            g.chance and ("%s%.2f%%|r"):format(GOLD, g.chance) or (GREY .. "no data|r"),
+        return { cells = { label, how, ZoneCell(zones),
+            g.chance and ("%s%.2f%%|r"):format(g.chance > 0 and GOLD or GREY, g.chance) or (GREY .. "no data|r"),
             g.chance and ("%s(%d)|r"):format(GREY, g.k) or "" }, tip = tip, pin = pin,
             at = { zones = zones, npc = g.kind == "k" and g.id or nil, objects = g.kind == "g" and { g.id } or nil } }
     end
-    AddHeading(("Gathered from %d source%s"):format(#list, #list == 1 and "" or "s"), "mine")
-    AddTable({ "Source", "How", "Zone", "Chance", "" }, rows, SOURCE_COLUMNS, "gathering", "sources", #list, columns)
+    local function Table(header, part, tableKey)
+        local rows = {}
+        for i = 1, math.min(#part, TableLimit(tableKey)) do rows[i] = Row(part[i]) end
+        AddTable(header, rows, SOURCE_COLUMNS, tableKey, "sources", #part, header and columns)
+    end
+    -- as with creatures: those nobody got it from wait below the table, unless no source gave it
+    local measured, listed, misses = false, {}, {}
+    for _, g in ipairs(list) do measured = measured or g.chance ~= nil end
+    for _, g in ipairs(list) do
+        table.insert((g.chance == 0 or measured and not g.chance) and misses or listed, g)
+    end
+    AddHeading(#listed == 0 and "Gathered from (none recorded yet)"
+        or ("Gathered from %d source%s"):format(#listed, #listed == 1 and "" or "s"), "mine")
+    if #listed > 0 then Table({ "Source", "How", "Zone", "Chance", "" }, listed, "gathering") end
+    AddMisses("gathering", #listed, misses, "source", "Said to hold it, but no player got it from them", Table)
     return true
 end
 
