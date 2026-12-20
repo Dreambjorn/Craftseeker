@@ -774,8 +774,9 @@ local function PriceBook()
 end
 
 -- One item's price texts as read, by the copy's prices table: stored copies are replaced whole, never changed, and an
--- item page asks for each four times a draw. Read-only: they are handed out as they are
-local pricesItem, pricesRead = nil, setmetatable({}, { __mode = "k" })
+-- item page asks for each four times a draw. Read-only: they are handed out as they are. An entry many copies share is
+-- read once, in entriesRead by its text: of Simple Wood's 3,674 entries 682 differ
+local pricesItem, pricesRead, entriesRead = nil, setmetatable({}, { __mode = "k" }), {}
 local function CopyPrices(self, peer, itemID)
     local texts = peer.prices
     local text = texts and texts[itemID]
@@ -783,10 +784,20 @@ local function CopyPrices(self, peer, itemID)
     if pricesItem ~= itemID then
         pricesItem = itemID
         wipe(pricesRead)
+        wipe(entriesRead)
     end
     local hit = pricesRead[texts]
     if not hit then
-        hit = self.ReadPrices(text)
+        hit = {}
+        for entry in text:gmatch("[^,]+") do
+            local read = entriesRead[entry]
+            if not read then
+                read = self.ReadPrices(entry)
+                entriesRead[entry] = read
+            end
+            local npc, p = next(read)
+            if npc then hit[npc] = p end
+        end
         pricesRead[texts] = hit
     end
     return hit
@@ -796,14 +807,18 @@ end
 -- other users'. One saved before standings were kept has no tier, and counts only where no other price is known
 function CS:VendorPrices(itemID)
     local out, Add = PriceBook()
-    local stacks, old, keys = {}, {}, {}
+    local stacks, old, keys, added = {}, {}, {}, {}
     -- only the standings a price holds, lowest first as the first of each kind stays: trying all 24 took 4-9 ms an item
     local function AddSeen(prices)
         for npc, p in pairs(prices or {}) do
             local s = p.s
-            if not s then
+            if added[p] then
+                -- an entry copies share: adding it again changes nothing
+            elseif not s then
+                added[p] = true
                 old[#old + 1] = { npc, p }
             else
+                added[p] = true
                 local n = 0
                 for at in pairs(s) do
                     if type(at) == "number" and at % 1 == 0 and at >= 10 and at < 90 and at % 10 <= 2 then
@@ -905,7 +920,7 @@ end
 -- Whether this character can buy from a vendor in the price records. Ours hold every character's visits, others' both
 -- factions'. The faction players saw decides (the built-in one is wrong for some); unseen, only a visit of ours counts
 function CS:CanBuyFrom(npc, visited)
-    local faction = self:SeenNpc(npc).faction
+    local faction = self:SeenNpcFaction(npc)
     if not faction then return visited == true end
     return faction == 3 or faction == (self.PlayerFaction() == 2 and 2 or 1)
 end

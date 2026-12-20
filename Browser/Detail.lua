@@ -1511,10 +1511,12 @@ local function AddVendors(itemID, qs, heading)
     local columns = { { function(v) return Lower(v.name) end }, nil, { function(v) return Lower(v.zones[1]) end },
         { function(v) return v.unit end } }
     -- rows past the fold read nothing players saw: Leaded Vial's 57 vendors took 20 ms after an arrival. The zone
-    -- switch and a zone sort need every row's zones, so only then are all filled
+    -- switch and a zone sort need every row's zones: those alone are read then, and the rest of the rows drawn
     local every = sourceFilter or SortChoice(key, columns) == 3
-    if every then
+    if every and #list <= TableLimit(key) then
         for _, v in ipairs(list) do FillSeen(v, v.id) end
+    elseif every then
+        for _, v in ipairs(list) do v.listed, v.zones = v.zones, WithSeen(CS:SeenNpcZones(v.id), v.zones) end
     end
     list = Keep(list, function(v) return Passes(v.zones) end)
     if #list == 0 then return false end
@@ -1523,7 +1525,10 @@ local function AddVendors(itemID, qs, heading)
     local rows = {}
     for i = 1, math.min(#list, TableLimit(key)) do
         local v = list[i]
-        if not every then FillSeen(v, v.id) end
+        if v.listed or not every then
+            v.zones = v.listed or v.zones
+            FillSeen(v, v.id)
+        end
         local tip = { v.name }
         ZoneTip(tip, v.zones)
         PriceTip(tip, v)

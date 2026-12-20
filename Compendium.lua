@@ -397,6 +397,7 @@ local function ItemWays(itemID)
     Pause()
     -- seen is made for this call alone, so its walk may pause
     for npc, own in pairs(CS:SeenPriceNpcs(itemID)) do
+        CS:SeenNpc(npc) -- read whole here, a little at a time: the first page that lists it finds it kept
         if CS:CanBuyFrom(npc, own) then Note(ways, NpcZones(npc), "Vendors", any) end
         Pause()
     end
