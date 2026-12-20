@@ -1009,6 +1009,21 @@ do
         end)
     end
 
+    -- The items "Each item" would show first load with the page: switched to it, they showed QuestieDB's names for a
+    -- moment, which Forever changed for some
+    local ahead = {}
+    local function LoadAhead(itemID)
+        if ahead[itemID] then return end
+        ahead[itemID] = true
+        local list = {}
+        for id, t in pairs(CS:Disenchants()) do
+            local n = t.items[itemID]
+            if n then list[#list + 1] = { id = id, floor = CS.RateFloor(math.min(n / t.k, 1), t.k) } end
+        end
+        CS.SortBy(list, function(e) return e.floor end, true)
+        for i = 1, math.min(#list, TableLimit("disenchants")) do CS:LoadItem(list[i].id, true) end
+    end
+
     -- Items players disenchanted into this one, with how often each gave it: by tier, or each item on its own. Items of
     -- one tier share a loot table, so their counts add up to one surer chance
     function AddDisenchants(itemID)
@@ -1037,6 +1052,7 @@ do
                 end
             end
             for id, t in pairs(loose or {}) do AddItem(id, t) end
+            LoadAhead(itemID)
             -- every item that gives it still loads
             if #list == 0 then
                 AddHeading(("Disenchanted from %d item%s"):format(items, items == 1 and "" or "s"), "enchant")
