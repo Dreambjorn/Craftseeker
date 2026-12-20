@@ -19,13 +19,20 @@ local GATHER_PROFS = { Skinning = true, Mining = true, Herbalism = true, Cultiva
 -- read from the game a few thousand a frame after login. Older versions skip the entry
 local AREA_IDS = 20000
 local areaOf = {}               -- [zone name in our language] = its lowest area id
+local areaKeys = {}             -- [CS.PlaceKey(name)] = true for each; CS.gameAreas once all are read
 
 local function ScanAreas(from)
     for id = from, math.min(from + 1999, AREA_IDS) do
         local ok, name = pcall(C_Map.GetAreaInfo, id)
-        if ok and name and not CS.IsSecret(name) and name ~= "" and not areaOf[name] then areaOf[name] = id end
+        if ok and name and not CS.IsSecret(name) and name ~= "" and not areaOf[name] then
+            areaOf[name], areaKeys[CS.PlaceKey(name)] = id, true
+        end
     end
-    if from + 2000 <= AREA_IDS then C_Timer.After(0, function() ScanAreas(from + 2000) end) end
+    if from + 2000 <= AREA_IDS then
+        C_Timer.After(0, function() ScanAreas(from + 2000) end)
+    elseif next(areaKeys) then
+        CS.gameAreas = areaKeys
+    end
 end
 
 -- British and American English clients name everything alike

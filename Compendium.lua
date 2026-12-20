@@ -203,8 +203,8 @@ local spelling = {}
 local function Note(ways, zones, how, any)
     any[how] = true
     for _, zone in ipairs(zones or {}) do
-        -- a creature only known to be somewhere on a continent is in no zone
-        if zone and zone ~= "" and not CS.IsContinent(zone) then
+        -- a creature only known to be somewhere on a continent, or in some crypt, is in no zone
+        if zone and zone ~= "" and not CS.IsNoZone(zone) then
             local key = CS.ZoneKey(zone)
             zone = spelling[key] or zone
             spelling[key] = zone
@@ -507,6 +507,14 @@ function CS:ReagentIndex(done)
                     lookup[CS.ZoneKey(zone)] = zone
                 end
                 byZone[zone][itemID] = how
+            end
+        end
+        -- one met before the game's areas were read may be no zone after all
+        for i = #zones, 1, -1 do
+            local zone = zones[i]
+            if CS.IsNoZone(zone) then
+                table.remove(zones, i)
+                byZone[zone], lookup[CS.ZoneKey(zone)] = nil, nil
             end
         end
         table.sort(zones)

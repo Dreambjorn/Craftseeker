@@ -1,5 +1,6 @@
 -- Craftseeker: creature, vendor, object and quest sources: built in, and read from QuestieDB when it is installed
 local addonName, CS = ...
+local MapName = CS.private.MapName
 
 local CONTRACT = 6 -- QuestieDB public API version this file was written against
 local OLD_CONTRACT = 4 -- the one a QuestieDB from before GetLibQuestieDB is checked for
@@ -221,8 +222,8 @@ function CS:NodeZones(objectID)
     if not z then return nil end
     local out, has = {}, {}
     for i = 1, #z, 2 do
-        local info = C_Map.GetMapInfo(z[i])
-        if info and info.name and not has[info.name] then out[#out + 1], has[info.name] = info.name, true end
+        local name = MapName(z[i])
+        if name and not has[name] then out[#out + 1], has[name] = name, true end
     end
     return out
 end
@@ -653,11 +654,6 @@ local function Lookup(self, itemID)
 end
 
 -- The built-in sources (from AllTheThings), shaped like QuestieDB's, so either works alone
-local function MapName(uiMap)
-    local info = uiMap and uiMap > 0 and C_Map.GetMapInfo(uiMap)
-    return info and info.name or nil
-end
-
 local function MySide()
     return UnitFactionGroup("player") == "Horde" and 2 or 1
 end

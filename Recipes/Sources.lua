@@ -15,7 +15,9 @@ local function ForMe(faction, mine)
 end
 CS.ForMe = ForMe
 
+-- A map's name; the built-in data has Dalaran, a zone without a map, as its area's id, negative
 local function MapName(uiMap)
+    if uiMap and uiMap < 0 then return C_Map.GetAreaInfo(-uiMap) end
     local info = uiMap and uiMap > 0 and C_Map.GetMapInfo(uiMap)
     return info and info.name or nil
 end
@@ -158,16 +160,55 @@ do
         spelled[zone], spellings = name, spellings + 1
         return name
     end
+
+    CS.PlaceKey = Key
+    function CS.IsPlaceListed(zone)
+        return CS.ZONE_NAMES ~= nil and Entry(Key(zone)) ~= ""
+    end
+end
+
+-- Whether a name is no zone's though some record has it as one: a place inside a zone, as a crypt or a cave, or a name
+-- neither our tables nor the game's areas have, as two joined by a damaged copy. Those areas are read after login
+do
+    local MAX_KNOWN = 4000
+    local parts, count, partsFor, areasFor = {}, 0, nil, nil
+    function CS.IsZonePart(zone)
+        local names, areas = CS.ZONE_PARTS, CS.gameAreas
+        if partsFor ~= names or areasFor ~= areas or count >= MAX_KNOWN then
+            parts, count, partsFor, areasFor = {}, 0, names, areas
+        end
+        local part = parts[zone]
+        if part == nil then
+            local key = CS.PlaceKey(zone)
+            part = names ~= nil and (names:find("\n" .. key .. "\n", 1, true) ~= nil
+                or areas ~= nil and not areas[key] and not CS.IsPlaceListed(zone))
+            parts[zone], count = part, count + 1
+        end
+        return part
+    end
+end
+
+-- The zone under the player on a continent's map, or nil
+local function ZoneUnder(map)
+    local ok, pos = pcall(C_Map.GetPlayerMapPosition, map, "player")
+    if not ok or not pos then return nil end
+    local x, y = pos:GetXY()
+    if not x or CS.IsSecret(x, y) then return nil end
+    local info = C_Map.GetMapInfoAtPosition(map, x, y)
+    return info and info.mapType == Enum.UIMapType.Zone and info.name ~= "" and info.name or nil
 end
 
 -- The zone the player is in, as the map has it: the game's text names some towns, inns and caves instead. Instances
--- have no map of their own, and some cave mouths show only the continent's: those go by the text
+-- have no map of their own, and some caves and ways into a dungeon show only the continent's: those go by the text, or
+-- where that is no zone ("Sunken Hollow") by the player's spot; nil when that tells none either
 function CS.ZoneHere()
     local map = not IsInInstance() and C_Map.GetBestMapForUnit("player")
     local info = map and not CS.IsSecret(map) and C_Map.GetMapInfo(map)
     if info and info.mapType == Enum.UIMapType.Zone and info.name ~= "" then return info.name end
     local text = GetRealZoneText()
-    return text and CS.ZoneName(text) or text
+    local zone = text and CS.ZoneName(text) or text
+    if info and zone and CS.IsZonePart(zone) then return ZoneUnder(map) end
+    return zone
 end
 
 -- The same as rows spell it, for showing and comparing
@@ -209,23 +250,23 @@ local function AddPin(all, p)
     all[#all + 1] = { p[1], p[2] / 1000, p[3] / 1000, all = all }
 end
 
--- Azeroth and its continents, which the built-in data names where it knows no better
-local WIDE, wide = { [947] = true, [1414] = true, [1415] = true }, nil
+-- Azeroth, its continents and Dalaran, which the built-in data names where it knows no better
 local DALARAN = 279 -- the village's area; the dungeon City of Dalaran has one of the same name
+local WIDE, wide = { [947] = true, [1414] = true, [1415] = true, [-DALARAN] = true }, nil
 local function IsWide(zone)
     if not wide then
         wide = {}
         for uiMap in pairs(WIDE) do wide[MapName(uiMap) or 0] = true end
-        wide[C_Map.GetAreaInfo(DALARAN) or 0] = true
     end
-    return wide[zone]
+    return wide[zone] or CS.IsZonePart(zone)
 end
-function CS.IsContinent(zone)
+-- A continent, or a place inside a zone: never listed as one
+function CS.IsNoZone(zone)
     return IsWide(zone) and zone ~= C_Map.GetAreaInfo(DALARAN)
 end
 
--- Zone lists as one, each place once as first spelled, and a continent or "Dalaran" only when that is all there is. "?" is what
--- earlier versions saved while the game had no zone
+-- Zone lists as one, each place once as first spelled; a continent, "Dalaran" or a place inside a zone only when that is
+-- all there is. "?" is what earlier versions saved while the game had no zone
 function CS.JoinZones(...)
     local out, has, zoned = {}, { ["?"] = true, [""] = true }, false
     for i = 1, select("#", ...) do
