@@ -26,6 +26,9 @@ SKIP.Serialize, SKIP.OwnMisses = true, true
 SKIP.Compacted, SKIP.Precompact = true, true
 -- and the walk ahead over the copies' proofs: wrapped, it showed 145 ms of work in a 26 ms frame
 SKIP.TallyProofsAhead = true
+SKIP.ReadBoughtWith = true
+-- and the index's read of every copy: wrapped, it showed 116 ms of work in a 17 ms frame
+SKIP.ReadHolders = true
 
 -- This frame's work and the last one's: { at, ms, kb, self = { [label] = ms }, roots = { [outermost label] = ms },
 -- mem = all addons' KB as it began, done }.

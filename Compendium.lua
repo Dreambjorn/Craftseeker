@@ -191,6 +191,8 @@ local MAX_DROPPERS = 300   -- creatures read per item: cloth drops from thousand
 local SURE_MISS = 100      -- corpses without the item that rule a listed creature's zone out; fewer miss a rare drop
 local PROGRESS_EVERY = 0.5 -- seconds between progress calls
 local REBUILD_AFTER = 300  -- seconds a finished index serves before new counts may rebuild it
+local QUIET_MS = 2         -- of a frame at most, while the index before it still serves
+local COPIES_WAIT = 30     -- seconds a build waits at most for the compact copies, which arrivals may keep restarting
 
 local index, building, builtAt, stale = nil, nil, -REBUILD_AFTER, false
 
@@ -416,6 +418,19 @@ function CS:CompendiumStale()
     stale = true
 end
 
+-- An index built without some compact copies is built again once they are read, not minutes later: a first login after
+-- an update may take longer over them than it waits
+local function RenewWithCopies(short)
+    local ticker
+    ticker = C_Timer.NewTicker(1, function()
+        if index == short and not building and not CS:GetModule("Share").LeanRead() then return end
+        ticker:Cancel()
+        if index ~= short or building then return end
+        stale, builtAt = true, -REBUILD_AFTER
+        CS:ReagentIndex(CS:GetModule("Browser").IndexReady)
+    end)
+end
+
 -- The index: { byZone = { [zone] = { [itemID] = { [way] = true } } }, zones = { sorted }, ways = { [itemID] = ... },
 -- lookup = { [ZoneKey(zone)] = zone }, allWays = { [itemID] = { [way] = true } }, profs = { [itemID] = ItemProfs } },
 -- and the share done (0 to 1) while one is built a little each frame. Until the new one is ready the old one serves, nil
@@ -439,7 +454,17 @@ function CS:ReagentIndex(done)
         -- frame of 785 ms. So the warm-up starts now if it hadn't, and the index waits on it
         self:WarmUp()
         while self:WarmingUp() do coroutine.yield() end
+        -- and on the compact copies: built before they were read, login's index lacked a tenth of its entries until a
+        -- rebuild minutes later
+        local since, Share = GetTime(), self:GetModule("Share")
+        while not Share.LeanRead() and GetTime() - since < COPIES_WAIT do coroutine.yield() end
+        job.short = not Share.LeanRead()
+        -- the window's Filter menu, filled once the index is ready, asks for these
+        self:ReadBoughtWith(Pause)
         for i, itemID in ipairs(items) do
+            self:ReadHolders(Pause)
+            -- or the first GetUses counts them all, 30 ms: "Proofs ahead" gets no share of the frame beside this job
+            self:TallyProofsAhead(Pause)
             if self:GetUses(itemID) then job.ways[itemID], job.any[itemID], job.profs[itemID] = ItemWays(itemID) end
             job.at = i
             Pause()
@@ -453,11 +478,12 @@ function CS:ReagentIndex(done)
         -- in the frame share, more while the player waits on it
         local untilMs = CS:FrameShare("index", CS.indexHurry)
         if not untilMs then return end
-        sliceUntil = untilMs
+        sliceUntil = index and not CS.indexHurry and math.min(untilMs, debugprofilestop() + QUIET_MS) or untilMs
         local ok, err = coroutine.resume(work)
         if not ok then
             ticker:Cancel()
             building = nil
+            CS:ForgetHolders()
             geterrorhandler()(err)
             return
         end
@@ -469,6 +495,7 @@ function CS:ReagentIndex(done)
             return
         end
         ticker:Cancel()
+        CS:ForgetHolders()
         npcZones, nodeZones, npcLevels = {}, {}, {}
         local byZone, zones, lookup, allWays = {}, {}, {}, {}
         for itemID, ways in pairs(job.ways) do
@@ -486,6 +513,7 @@ function CS:ReagentIndex(done)
         index, builtAt = { byZone = byZone, zones = zones, ways = job.ways, lookup = lookup, allWays = allWays,
             profs = job.profs }, GetTime()
         building = nil
+        if job.short then RenewWithCopies(index) end
         if job.done then job.done() end
         if CS.OnIndexProgress then CS.OnIndexProgress() end
     end))

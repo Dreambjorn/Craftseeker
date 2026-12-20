@@ -258,7 +258,8 @@ do
         local Step
         Step = CS.Profile("Compact copies", function()
             if leanReading ~= version then return end
-            stop = CS:FrameShare("compact copies")
+            -- more of it while the player waits on the compendium's first index, which waits for these
+            stop = CS:FrameShare("compact copies", CS.indexHurry)
             if not stop then return C_Timer.After(0, Step) end
             repeat
                 if piece then
@@ -412,6 +413,13 @@ function Share.LeanCopies()
     if leanFullFor ~= leanVersion then ReadLean() end
     if leanFullFor ~= leanVersion then leanShort = true end
     return leanFull or {}
+end
+
+-- Whether the compact copies were read this session, an older read counting too; starts the read if they weren't
+function Share.LeanRead()
+    if not next(CS.data.lean) then return true end
+    if leanFullFor ~= leanVersion then ReadLean() end
+    return leanFull ~= nil
 end
 
 -- All but their counts and gathering, by install, kept until they change; their creatures as one text each,

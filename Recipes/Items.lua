@@ -478,10 +478,12 @@ function BoughtWith(self, pause)
     end
     local own = boughtParts.own
     if not own or own.read ~= (self.costsVersion or 0) then SetPart("own", self.costsVersion or 0, BookKeys(self.data.costs)) end
-    local copies, n = self:Copies(), 0
-    for install, peer in pairs(copies) do
-        local part = boughtParts["copy:" .. install]
-        if not part or part.read ~= peer.costs then
+    local copies, list, n = self:Copies(), {}, 0
+    -- listed first: a copy may arrive or go while this pauses
+    for install in pairs(copies) do list[#list + 1] = install end
+    for _, install in ipairs(list) do
+        local peer, part = copies[install], boughtParts["copy:" .. install]
+        if peer and (not part or part.read ~= peer.costs) then
             SetPart("copy:" .. install, peer.costs, peer.costs and BookKeys(peer.costs) or {})
             n = n + 1
             if pause and n % 8 == 0 then
@@ -497,6 +499,11 @@ function BoughtWith(self, pause)
     end
     boughtWithFor = stamp
     return boughtWith
+end
+
+-- The same read ahead, a few copies at a time: the Filter menu's first filling read them all, 27 ms
+function CS:ReadBoughtWith(pause)
+    BoughtWith(self, pause)
 end
 
 -- { [currency or token] = true } a recipe's recipe item costs, or { none = true }

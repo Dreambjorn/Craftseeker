@@ -50,6 +50,58 @@ function CS:Copies()
     return copies
 end
 
+-- The copies that hold each item in these books, read once before the compendium asks it of every reagent: walking them
+-- all each time took a third of its build. Forgotten after it, as the lists take a megabyte
+local HELD_BOOKS = { "fish", "prices", "costs" }
+local holders
+local function HoldersKept(self, all)
+    return holders ~= nil and holders.copies == all
+        and holders.version == (self.sourceVersion and self.sourceVersion.shared or 0)
+end
+
+function CS:ReadHolders(pause)
+    local all = self:Copies()
+    if HoldersKept(self, all) then return end
+    local h = { copies = all, version = self.sourceVersion and self.sourceVersion.shared or 0, quests = {} }
+    local function Add(book, itemID, peer)
+        local list = book[itemID]
+        if not list then
+            list = {}
+            book[itemID] = list
+        end
+        if list[#list] ~= peer then list[#list + 1] = peer end
+    end
+    -- listed first: a copy may arrive while this pauses
+    local list = {}
+    for _, peer in pairs(all) do list[#list + 1] = peer end
+    for _, name in ipairs(HELD_BOOKS) do h[name] = {} end
+    for _, peer in ipairs(list) do
+        for _, name in ipairs(HELD_BOOKS) do
+            for itemID in pairs(peer[name] or {}) do Add(h[name], itemID, peer) end
+        end
+        for _, q in pairs(peer.quests or {}) do
+            for itemID in pairs(q.i) do Add(h.quests, itemID, peer) end
+        end
+        pause()
+    end
+    holders = h
+end
+
+function CS:ForgetHolders()
+    holders = nil
+end
+
+function CS:HoldersRead()
+    return holders ~= nil
+end
+
+-- For a loop over the copies that may hold an item in a book, in Copies' order: all of them unless ReadHolders ran
+function CS:Holding(book, itemID)
+    local all = self:Copies()
+    if HoldersKept(self, all) then return ipairs(holders[book][itemID] or {}) end
+    return pairs(all)
+end
+
 -- A compact copy's text for a creature, the first player's, or nil
 function CS:LeanNpc(npc)
     return (self:GetModule("Share").LeanNpcs()[npc] or ""):match("^[^\n]*\t([^\n]*)")

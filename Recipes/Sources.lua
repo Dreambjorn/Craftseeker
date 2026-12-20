@@ -616,7 +616,7 @@ function CS:SeenQuests(itemID)
         out[#out + 1] = e
     end
     for id, q in pairs(self.data.quests) do Take(id, q, true) end
-    for _, peer in pairs(self:Copies()) do
+    for _, peer in self:Holding("quests", itemID) do
         for id, q in pairs(peer.quests or {}) do Take(id, q) end
     end
     return out
@@ -690,7 +690,7 @@ function CS:FishZones(itemID)
             ours[zone] = (ours[zone] or 0) + n
         end
     end
-    for _, peer in pairs(self:Copies()) do
+    for _, peer in self:Holding("fish", itemID) do
         for zone, n in pairs(peer.fish and peer.fish[itemID] or NONE) do Caught(zone, n) end
     end
     local out = {}
@@ -893,7 +893,7 @@ function CS:SeenPrices(itemID)
     local own = self.data.prices[itemID] or {}
     local out = {}
     for npc, p in pairs(own) do out[npc] = p end
-    for _, peer in pairs(self:Copies()) do
+    for _, peer in self:Holding("prices", itemID) do
         for npc, p in pairs(CopyPrices(self, peer, itemID) or NONE) do out[npc] = out[npc] or p end
     end
     return out, own
@@ -904,7 +904,7 @@ end
 function CS:SeenPriceNpcs(itemID)
     local out = {}
     for npc in pairs(self.data.prices[itemID] or NONE) do out[npc] = true end
-    for _, peer in pairs(self:Copies()) do
+    for _, peer in self:Holding("prices", itemID) do
         local text = peer.prices and peer.prices[itemID]
         if text then self.ReadPriceNpcs(text, out) end
     end
@@ -934,9 +934,11 @@ end
 function CS:NotSoldBy(itemID)
     local list = self.BUILTIN_NOT_SOLD and self.BUILTIN_NOT_SOLD[itemID]
     if not list then return NONE end
-    local seen, costs, out = self:SeenPrices(itemID), self:VendorCosts(itemID), {}
+    -- the vendors alone for the compendium: reading every price took up to 21 ms of its frame. A page reads them anyway
+    local seen = self:HoldersRead() and self:SeenPriceNpcs(itemID) or self:SeenPrices(itemID)
+    local costs, out = self:VendorCosts(itemID), {}
     for _, npc in ipairs(list) do
-        if not seen[npc] and not costs[npc] then out[npc] = true end
+        if seen[npc] == nil and not costs[npc] then out[npc] = true end
     end
     return out
 end
@@ -946,7 +948,7 @@ end
 function CS:VendorCosts(itemID)
     local own, out = self.data.costs[itemID] or {}, {}
     for npc, c in pairs(own) do out[npc] = c end
-    for _, peer in pairs(self:Copies()) do
+    for _, peer in self:Holding("costs", itemID) do
         for npc, c in pairs(peer.costs and peer.costs[itemID] or {}) do out[npc] = out[npc] or c end
     end
     -- built in as npc, stack, parts, then the parts' kind, id, count
