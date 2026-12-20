@@ -118,3 +118,15 @@ bc5ffb8 Name the warm-up step in /cs profile's slow frames
 88afe0a Keep shared loot right for players on older versions
 356b53f Fix French names still shown for some zones
 4e546ac Show every zone as the game spells it
+522c1c3 Show gear names at once in disenchant lists
+35561b6 Fix disenchanted items staying white
+f83ba2e Fix items staying shown as a number, not a name
+8a03499 Name every token in the Bought with filter
+43c54c8 Show only real zones, Dalaran included
+5004b4c Fold away herbs and ores with no drops yet
+5d27c24 Get the compendium ready sooner after login
+270dd50 Load the whole compendium without stutters
+e67098c Load faster after updating the addon
+6e0f874 Make Show more on drop lists faster
+e8aae8f Update drop rates, creature zones and item names
+c10a39b List cave and gear names in the data notices

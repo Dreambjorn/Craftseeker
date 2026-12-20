@@ -33,10 +33,13 @@ f46bfba Show where to fish for recipes caught while fishing
 6a1b34a Show each source on recipe pages under its own heading with an icon
 13f138b List recipes under every source their recipe item has when using the Sources filter
 883c9fa Stop a stutter on the first click after other players' loot arrives
-aecaea8 Show zone names in your game's language, whatever language they were shared in
+aecaea8 Show zone names in your game's language and spelling, whatever language they were shared in
 293434d Recognize your professions and class in every game language
-b811689 Keep shared loot right when a player reloads while sending it
+b811689 Keep shared loot right when players reload or use older versions
 504cc9e Stop saving vendors under placeholder names
-b62041c Update drop rates, recipe sources, trainers, vendors, quest names and map pins with players' newest loot
-0cdcd37 Fold away creatures with no drops yet on reagent pages
-641b098 In the compendium, list reagents only in zones where they drop
+b62041c Update drop rates, recipe sources, trainers, vendors, quest names, creature zones and map pins with players' newest loot
+0cdcd37 Fold away creatures, herbs and ores with no drops yet on reagent pages
+641b098 In the compendium, list reagents only in real zones where they drop, Dalaran included
+cc82868 Show item names and colours at once, in disenchant lists and the "Bought with" filter
+18f2586 Get ready sooner after login or an update, without stutters while the compendium loads
+43d4e1b Open item pages and "Show more" faster
