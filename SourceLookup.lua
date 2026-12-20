@@ -526,10 +526,18 @@ function CS:ShownGather(itemID)
 end
 
 -- QuestieDB's zones for a creature (dungeon bosses have a main zone but often no spawns), or nil
+-- Read once a creature: each copy that came rebuilt a page's drop list, and Wool Cloth's 58 took 19 ms. Not while the
+-- game names no zones yet; each caller gets its own list
+local npcZones = {}
 function CS:NpcZones(npcID)
     if not npcID or not self:HasQuestieDB() then return nil end
-    local zones = Zones(QuestieDB.Npc.Get(npcID, "spawns"), QuestieDB.Npc.Get(npcID, "zoneID"))
-    return #zones > 0 and zones or nil
+    local zones = npcZones[npcID]
+    if zones == nil then
+        zones = Zones(QuestieDB.Npc.Get(npcID, "spawns"), QuestieDB.Npc.Get(npcID, "zoneID"))
+        zones = #zones > 0 and zones or false
+        if C_Map.GetAreaInfo(1) then npcZones[npcID] = zones end
+    end
+    return zones and { unpack(zones) } or nil
 end
 
 local function Level(id)

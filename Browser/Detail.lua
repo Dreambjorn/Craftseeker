@@ -418,6 +418,29 @@ local function TableLimit(key)
     return expanded[key] or TABLE_ROWS
 end
 
+-- The creatures of the rows a Show more press draws next, read in spare frames: each read every copy's text of it, and
+-- 50 new rows took 30-60 ms of the press
+local readAhead, stopAhead = {}, nil
+local function Ahead(part, from, n, idOf)
+    for i = from + 1, math.min(#part, from + n) do
+        local id = idOf(part[i])
+        if id then readAhead[#readAhead + 1] = id end
+    end
+end
+local function NpcOf(e) return e.npc end
+local function ReadAhead()
+    if stopAhead then stopAhead() end
+    stopAhead = nil
+    if #readAhead == 0 then return end
+    local list = { unpack(readAhead) }
+    stopAhead = CS:InFrames("Rows ahead", function(pause)
+        for _, npc in ipairs(list) do
+            CS:SeenNpc(npc)
+            pause()
+        end
+    end)
+end
+
 -- Sortable columns of a source table: [column] = { function(entry) return value end, descending first }, and
 -- default = the column used until the player picks one. The choice per table is kept across sessions.
 local function SortChoice(key, columns)
@@ -697,10 +720,11 @@ local function NodesOf(qs, rates)
 end
 
 -- The line that folds away the sources nobody got the item from, under the table above it, and their own table when
--- open. Table draws a part of the list under a key
-local function AddMisses(key, above, misses, what, tip, Table)
+-- open. Table draws a part of the list under a key; idOf gives an entry's creature, read ahead while the line is shut
+local function AddMisses(key, above, misses, what, tip, Table, idOf)
     if #misses == 0 then return end
     local open, missKey = key .. "MissesOpen", key .. "Misses"
+    if idOf and not expanded[open] then Ahead(misses, 0, TABLE_ROWS, idOf) end
     if above > TABLE_ROWS then cursor = cursor + 10 end -- the line belongs to the table above
     local label = ("%s %d %s%s with no drops yet"):format(expanded[open] and "Hide" or "Show", #misses, what, #misses == 1 and "" or "s")
     AddRow({ { GOLD .. label .. "|r", DETAIL_W } }, { "No drops yet", tip }, nil, function()
@@ -952,9 +976,11 @@ local function AddGathering(itemID, rates, qs)
             g.chance and ("%s(%d)|r"):format(GREY, g.k) or "" }, tip = tip, pin = pin,
             at = { zones = zones, npc = g.kind == "k" and g.id or nil, objects = g.kind == "g" and { g.id } or nil } }
     end
+    local function Corpse(g) return g.kind == "k" and g.id or nil end
     local function Table(header, part, tableKey)
-        local rows = {}
-        for i = 1, math.min(#part, TableLimit(tableKey)) do rows[i] = Row(part[i]) end
+        local rows, shown = {}, math.min(#part, TableLimit(tableKey))
+        for i = 1, shown do rows[i] = Row(part[i]) end
+        Ahead(part, shown, TABLE_MORE, Corpse)
         AddTable(header, rows, SOURCE_COLUMNS, tableKey, "sources", #part, header and columns)
     end
     -- as with creatures: those nobody got it from wait below the table, unless no source gave it
@@ -966,7 +992,7 @@ local function AddGathering(itemID, rates, qs)
     AddHeading(#listed == 0 and "Gathered from (none recorded yet)"
         or ("Gathered from %d source%s"):format(#listed, #listed == 1 and "" or "s"), "mine")
     if #listed > 0 then Table({ "Source", "How", "Zone", "Chance", "" }, listed, "gathering") end
-    AddMisses("gathering", #listed, misses, "source", "Said to hold it, but no player got it from them", Table)
+    AddMisses("gathering", #listed, misses, "source", "Said to hold it, but no player got it from them", Table, Corpse)
     return true
 end
 
@@ -1424,6 +1450,7 @@ local function AddDrops(itemID, qs, heading, key)
             Complete(e)
             rows[#rows + 1] = e.row or DropRow(e)
         end
+        Ahead(part, #rows, TABLE_MORE, NpcOf)
         AddTable(header, rows, SOURCE_COLUMNS, tableKey, "sources", #part, header and columns)
     end
     if #listed > 0 then
@@ -1432,7 +1459,7 @@ local function AddDrops(itemID, qs, heading, key)
     else
         AddHeading("Drops from creatures (none recorded yet)", "attack")
     end
-    AddMisses(key, #listed, misses, "creature", "Said to drop it, but no player got it from them", Table)
+    AddMisses(key, #listed, misses, "creature", "Said to drop it, but no player got it from them", Table, NpcOf)
     return true
 end
 
@@ -2001,7 +2028,9 @@ function private.ShowDetail(keep)
     CS.Profiler:Tally("Page beside the list drawn", "Browser ShowDetail")
     if not keep or ShownKey() ~= shownRecipe then wipe(groupNeed) end
     wipe(groupDrawn)
+    wipe(readAhead)
     private.DrawDetail(keep)
+    ReadAhead()
     for kind, list in pairs(pool) do
         for i = used[kind] + 1, drawnBefore[kind] or 0 do
             list[i]:Hide()
