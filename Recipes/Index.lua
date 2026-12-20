@@ -340,6 +340,14 @@ function CS:IsQuestTaught(recipeID)
     return self.BUILTIN_QUESTS ~= nil and self.BUILTIN_QUESTS[recipeID] ~= nil or row ~= nil and row[2]:find("q") ~= nil
 end
 
+-- Whether a recipe has an item players get, which then taught it whatever a record without an NPC says: the item's use
+-- goes unseen at times, and the place or the last mailbox hovered was taken for what taught it. One whose only source
+-- is an object ("w") may be learned from it
+function CS:IsItemTaught(recipeID)
+    local row = self:LearnRow(recipeID)
+    return row ~= nil and row[4] > 0 and row[2]:find("[vdfc]") ~= nil
+end
+
 -- A recipe's BUILTIN_SOURCES row, or nil: [1] skill, [2] how, [4] recipe item, [7] faction, [8] vendors, [9] quests
 function CS:LearnRow(recipeID)
     return self.BUILTIN_SOURCES and self.BUILTIN_SOURCES[recipeID]

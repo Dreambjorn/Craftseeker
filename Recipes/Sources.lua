@@ -1084,7 +1084,9 @@ end
 function CS:LearnedAt(recipeID)
     local out, byKey = {}, {}
     if self:IsQuestTaught(recipeID) then return out end
+    local byItem = self:IsItemTaught(recipeID)
     local function Take(npc, name, zones, pin)
+        if byItem and not npc then return end
         local key = npc or name or "?"
         local e = byKey[key]
         if not e then

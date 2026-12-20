@@ -456,9 +456,9 @@ function CS:CleanOwnNames()
         if e.n and not self.RealName(e.n) then e.n, unsure = nil, true end
     end
     for _, c in pairs(data.counts) do c.name = self.RealName(c.name) end
-    -- 1.9.0 took some recipes a quest taught for learned in the world
-    for id in pairs(data.learned) do
-        if self:IsQuestTaught(id) then data.learned[id] = nil end
+    -- 1.9.0 took some recipes a quest taught for learned in the world, versions to 1.11.0 some an item did
+    for id, e in pairs(data.learned) do
+        if self:IsQuestTaught(id) or not e.g and self:IsItemTaught(id) then data.learned[id] = nil end
     end
     for id, e in pairs(data.gather.g) do
         local sure = self:IsSureObjectName(id, e)

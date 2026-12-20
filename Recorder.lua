@@ -418,6 +418,7 @@ function Recorder:NEW_RECIPE_LEARNED(_, recipeID)
     local guid = gossipOpen and UnitGUID("npc")
     if CS.IsSecret(guid) then guid = nil end
     local npc = NpcOf(guid)
+    if not npc and CS:IsItemTaught(recipeID) then return end
     local name = (npc or guid and guid:find("^GameObject")) and UnitName("npc")
         or objectSeen and now - objectSeen.at < OBJECT_GRACE and objectSeen.name
     name = CS.RealName(name)
