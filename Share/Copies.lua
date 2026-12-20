@@ -108,19 +108,24 @@ do
     end
 end
 
--- A read copy also kept as the game's CBOR: decoding 482 took 38 ms, reading their texts 1.7 s. A new language or release
--- reads the text again; READ_FORMAT goes up whenever ReadPeer's copies change shape
+-- A read copy also kept as the game's CBOR: decoding 482 took 38 ms, reading their texts 1.7 s. The text is read again once
+-- anything its reading depends on changes: that code, the built-in data it uses, the language, the client. Not with each
+-- release, as most bring new counts only. READ_FORMAT forces it by hand
 local Saved, Save
 do
     local READ_FORMAT = 5
+    -- of the reading code: the data repository's tools/read_rules.py writes it, its tests check it
+    local READ_RULES = "ff833fee00"
     local function Key()
-        return READ_FORMAT .. ":" .. GetLocale() .. ":" .. (C_AddOns.GetAddOnMetadata("Craftseeker", "Version") or "?")
+        return table.concat({ READ_FORMAT, READ_RULES, CS.READ_DATA or "?", GetLocale(), (select(2, GetBuildInfo())) }, ":")
     end
     local function Decode(data)
         return C_EncodingUtil.DeserializeCBOR(C_EncodingUtil.DecompressString(data))
     end
 
     function Save(l, copy)
+        -- read while the game named no zones, it would lack them for good
+        if not C_Map.GetAreaInfo(1) then return end
         local ok, data = pcall(C_EncodingUtil.SerializeCBOR, copy)
         data = ok and data and C_EncodingUtil.CompressString(data)
         l.read = data and { key = Key(), data = data } or nil
