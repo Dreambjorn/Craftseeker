@@ -903,7 +903,7 @@ function CS:NodeSkill(objectID)
 end
 
 -- A fishing zone's skill by the zone's name: { base, areaID, base, ... } with the areas in it that differ
-local fishByName
+local fishByName, fishByPlace
 function CS:FishSkill(zone)
     if not fishByName then
         fishByName = {}
@@ -912,7 +912,17 @@ function CS:FishSkill(zone)
             if info and info.name then fishByName[info.name] = t end
         end
     end
-    return fishByName[zone]
+    if fishByName[zone] then return fishByName[zone] end
+    -- dungeons and Dalaran have no map; a dungeon's two names can differ by "The"
+    if not fishByPlace then
+        if not C_Map.GetAreaInfo(1) then return nil end
+        fishByPlace = {}
+        for area, base in pairs(self.BUILTIN_FISH_AREAS or {}) do
+            local name = C_Map.GetAreaInfo(area)
+            if name then fishByPlace[CS.PlaceKey(name)] = { base } end
+        end
+    end
+    return fishByPlace[CS.PlaceKey(zone)]
 end
 
 -- Skill where fish start biting (1 at least) and where they stop getting away (cmangos-classic GameObject.cpp)

@@ -30343,7 +30343,7 @@ CS.BUILTIN_NODE_SKILL = {
 CS.BUILTIN_FISH_SKILL = {
 [1411]={-70},
 [1412]={-70},
-[1413]={-20},
+[1413]={5},
 [1416]={130},
 [1417]={130},
 [1420]={-70},
@@ -30384,8 +30384,24 @@ CS.BUILTIN_FISH_SKILL = {
 [1456]={-20},
 [1457]={-20},
 [1458]={-20},
-[2482]={330},
+[2482]={205},
+[2521]={-70},
 [2548]={130},
+}
+-- The same for places without a map: [areaID] = base
+CS.BUILTIN_FISH_AREAS = {
+[279]=130,
+[718]=-20,
+[719]=-20,
+[796]=130,
+[1417]=205,
+[1477]=205,
+[1581]=-20,
+[1977]=330,
+[2017]=330,
+[2057]=330,
+[2100]=205,
+[16544]=130,
 }
 -- Maps each Forever node grows on, from GatherLite's node data: [objectID] = { uiMap, spots, ... }, most first;
 -- then the maps Craftseeker users looted it on, as spots 0

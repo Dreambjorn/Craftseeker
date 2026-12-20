@@ -21,7 +21,7 @@ generated from the sources below. Tables are named as `Data.lua` defines them. E
 | `BUILTIN_LEARNED_AT` | Objects and creatures players learned a recipe from, with no trainer, recipe item or quest | Craftseeker users | MIT |
 | `BUILTIN_COSTS` | What vendors ask besides money: tokens, items or currency | Craftseeker users, AllTheThings, WhatsTraining | MIT |
 | `BUILTIN_ITEM_SOURCES`, `BUILTIN_OBJECTS`, `BUILTIN_REWARDS` | Creatures, vendors, objects, quests and containers each recipe item and reagent comes from | AllTheThings, Craftseeker users, Drop Tables (the creatures seen dropping clams and other containers); the dragonscales' and clams' droppers and the Undermine Satchel from Wowhead's WoW: Forever loot counts | MIT; facts |
-| `BUILTIN_FISH_SKILL` | Fishing skill each zone needs, and its areas that differ | cmangos classic-db | facts |
+| `BUILTIN_FISH_SKILL`, `BUILTIN_FISH_AREAS` | Fishing skill each zone needs, and its areas that differ | cmangos classic-db, OneCast | facts |
 | `BUILTIN_FISH` | Zones each reagent and recipe item is fished in | AllTheThings, WhatsTraining (recipe items); Deviate Fish, Raw Plated Armorfish, Raw Sunscale Salmon, Bloated Rockscale Cod and Big-mouth Clam from Wowhead's WoW: Forever catch counts | MIT; facts |
 | `BUILTIN_NODES`, `BUILTIN_NODE_ZONES`, `BUILTIN_NODE_SKILL` | Which profession opens each herb and ore node, the skill it needs, and the maps it grows on | GatherLite | MIT |
 | `BUILTIN_NAMES`, `BUILTIN_LEVELS` | Creature names, levels, ranks and factions | AllTheThings, Drop Tables, EG Link, game client, Craftseeker users; levels no other source has from Polestar's forever-db, and a few names from Wowhead's WoW: Forever pages | CC BY-SA 4.0 |
@@ -246,10 +246,10 @@ Disenchanting (`DISENCHANT_RULES` and `DISENCHANT_TIERS` in `Compendium.lua`): t
 table. Which dust, essence or shard each tier gives is the classic game's rule, checked against the cmangos
 classic-db loot tables, https://github.com/cmangos/classic-db (GPL-3.0). Facts only: no data or code of it is shipped.
 
-Fishing skill (`BUILTIN_FISH_SKILL`): each zone's base fishing skill from the same classic-db's `skill_fishing_base_level`,
+Fishing skill (`BUILTIN_FISH_SKILL`, and `BUILTIN_FISH_AREAS` for places without a map): each zone's base fishing skill from the same classic-db's `skill_fishing_base_level`,
 as facts; fish bite from the base (1 at least) and stop getting away 95 above it. Leatrix Maps' zone list and Forever
-fishing guides give the same brackets. Riverglades and Mount Hyjal, which classic-db lacks, come from Warcraft Tavern's
-WoW Forever fishing guide, as facts. Skinning skill by creature level (`CS.CorpseSkill`) follows the cmangos-classic rules,
+fishing guides give the same brackets. Riverglades, Mount Hyjal, Zephras Isle, Dalaran and The Barrens come from the
+catches and escapes players reported to OneCast, https://github.com/rynmon/OneCast, as facts. Skinning skill by creature level (`CS.CorpseSkill`) follows the cmangos-classic rules,
 as facts.
 
 ## Read in game, not shipped
