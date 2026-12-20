@@ -462,6 +462,7 @@ function CS:ReagentIndex(done)
         job.short = not Share.LeanRead()
         -- the window's Filter menu, filled once the index is ready, asks for these
         self:ReadBoughtWith(Pause)
+        self:ReadSeenParts(Pause)
         for i, itemID in ipairs(items) do
             self:ReadHolders(Pause)
             -- or the first GetUses counts them all, 30 ms: "Proofs ahead" gets no share of the frame beside this job

@@ -480,6 +480,97 @@ local function Forget(old, new, all)
     end
 end
 
+-- The bake holds each install's creature zones (BUILTIN_INSTALL_ZONES) and their sums (BUILTIN_SEEN_ZONES): a copy we
+-- hold newer than its install's part, and our own, takes that part out of the sums and is read instead, as Installs()
+-- picks. Reading every copy took the compendium's index about a second
+local partOf, partsFor, leanHeld, leanHeldOf, picked = {}, nil, {}, nil, {}
+local reading, readingOf = {}, {}
+
+-- An install's part: [npc] = "zone:times,...", read once
+local function Part(self, install)
+    local parts = self.BUILTIN_INSTALL_ZONES
+    if partsFor ~= parts then partOf, partsFor = {}, parts end
+    local part = parts and parts[install]
+    if not part then return nil end
+    local hit = partOf[install]
+    if not hit then
+        hit = {}
+        for npc, zones in part[2]:gmatch("(%d+)=([^;]*)") do hit[tonumber(npc)] = zones end
+        partOf[install] = hit
+    end
+    return hit
+end
+
+-- Whether a held copy is read in place of its install's baked part
+local function Newer(self, install, copy)
+    local part = self.BUILTIN_INSTALL_ZONES and self.BUILTIN_INSTALL_ZONES[install]
+    return not part or (copy.stamp or 0) > part[1]
+end
+
+-- The compact copies read in place of the bake, kept while the copies read stay the same: { { install, npcs }, ... }
+local function LeanHeld(self)
+    local lean = self:GetModule("Share").LeanCopies()
+    if leanHeldOf ~= lean or partsFor ~= self.BUILTIN_INSTALL_ZONES then
+        leanHeld, leanHeldOf = {}, lean
+        for install, copy in pairs(lean) do
+            if copy.npcs and Newer(self, install, copy) then leanHeld[#leanHeld + 1] = { install, copy.npcs } end
+        end
+    end
+    return leanHeld
+end
+
+-- Splits ahead the parts the copies read in their place take out, pausing between installs: split on the first
+-- creature read, they took one frame 30 ms. Listed first, as a copy may arrive during a pause
+function CS:ReadSeenParts(pause)
+    local list = { self.data.install }
+    for install, peer in pairs(self.data.peers) do
+        if peer.npcs and Newer(self, install, peer) then list[#list + 1] = install end
+    end
+    for _, e in ipairs(LeanHeld(self)) do list[#list + 1] = e[1] end
+    for _, install in ipairs(list) do
+        Part(self, install)
+        pause()
+    end
+end
+
+-- The copies read in place of their parts: { { npcs, part or false }, ... }, kept while the copies stay the same
+local function Reading(self)
+    local peers, lean, version = self.data.peers, LeanHeld(self), self.sourceVersion and self.sourceVersion.shared or 0
+    local of = readingOf
+    if of[1] ~= peers or of[2] ~= lean or of[3] ~= version or of[4] ~= partsFor then
+        reading, readingOf = {}, { peers, lean, version, partsFor }
+        for install, peer in pairs(peers) do
+            if peer.npcs and Newer(self, install, peer) then reading[#reading + 1] = { peer.npcs, Part(self, install) or false } end
+        end
+        for _, e in ipairs(lean) do
+            if not peers[e[1]] then reading[#reading + 1] = { e[2], Part(self, e[1]) or false } end
+        end
+    end
+    return reading
+end
+
+-- A copy that came to be read in place of its part, or gave way to it, changes all of its creatures and the part's
+local function Swap(self)
+    local now = {}
+    for install, peer in pairs(self.data.peers) do
+        if Newer(self, install, peer) then now[install] = peer.npcs or NONE end
+    end
+    for _, e in ipairs(LeanHeld(self)) do
+        if not self.data.peers[e[1]] then now[e[1]] = e[2] end
+    end
+    for install, npcs in pairs(now) do
+        if not picked[install] then
+            Forget(npcs, Part(self, install), true)
+        end
+    end
+    for install, npcs in pairs(picked) do
+        if not now[install] then Forget(npcs, Part(self, install), true) end
+    end
+    picked = now
+end
+
+local SeenZones -- SeenNpcZones' read, below
+
 -- Stored copies are replaced whole, never changed in place, so a new npcs table is the only sign of a change
 local function SeenChanged(self)
     local peers = self.data.peers
@@ -502,6 +593,7 @@ local function SeenChanged(self)
         Forget(seenLean, lean)
         seenLean = lean
     end
+    Swap(self)
 end
 
 local function SeenCurrent(self)
@@ -524,15 +616,10 @@ function CS:SeenNpc(npc)
     local hit = seenCache[npc]
     if hit then return hit end
     local own = self.data.npcs[npc]
-    local name, lo, hi, pins, times = own and own.n, own and own.lo, own and own.hi, {}, {}
+    local name, lo, hi, pins = own and own.n, own and own.lo, own and own.hi, {}
     if own and own.p then AddPin(pins, own.p) end
     local rank, faction = own and own.r, own and own.f
     local sureLo, sureHi, lows, highs = lo, hi, {}, {}
-    local function Saw(zone, n)
-        zone = CS.ZoneSpelling(zone)
-        times[zone] = (times[zone] or 0) + n
-    end
-    for zone, n in pairs(own and own.z or {}) do Saw(zone, n) end
     local function Add(text, who)
         local e = self.ReadNpc(text, true)
         if e then
@@ -542,7 +629,6 @@ function CS:SeenNpc(npc)
             if e.hi then Note(highs, -e.hi, who) end
             if e.lo and (not lo or e.lo < lo) then lo = e.lo end
             if e.hi and (not hi or e.hi > hi) then hi = e.hi end
-            for zone, n in pairs(e.z or {}) do Saw(zone, n) end
         end
     end
     -- by sender like SharedProof, so one player's several installs count once
@@ -553,9 +639,7 @@ function CS:SeenNpc(npc)
     for who, text in (self:GetModule("Share").LeanNpcs()[npc] or ""):gmatch("([^\n]*)\t([^\n]*)") do Add(text, who) end
     if lows.second then sureLo = math.min(sureLo or lows.second, lows.second) end
     if highs.second then sureHi = math.max(sureHi or -highs.second, -highs.second) end
-    local zones = {}
-    for zone in pairs(times) do zones[#zones + 1] = zone end
-    table.sort(zones, function(a, b) return times[a] > times[b] end)
+    local zones = seenZones[npc] or SeenZones(self, npc)
     local level = lo and (hi and hi > lo and (lo .. "-" .. hi) or tostring(lo)) or nil
     hit = { name = name, level = level, zones = zones, pin = pins[1],
         rank = SEEN_RANK[rank or 0], faction = faction, sureLo = sureLo, sureHi = sureHi }
@@ -570,8 +654,10 @@ function CS:SeenNpcZones(npc)
     if seenVersion ~= (self.sourceVersion and self.sourceVersion.shared or 0) then SeenCurrent(self) end
     local hit = seenCache[npc]
     if hit then return hit.zones end
-    local zones = seenZones[npc]
-    if zones then return zones end
+    return seenZones[npc] or SeenZones(self, npc)
+end
+
+function SeenZones(self, npc)
     local own = self.data.npcs[npc]
     local times = {}
     local function Saw(zone, n)
@@ -579,17 +665,24 @@ function CS:SeenNpcZones(npc)
         times[zone] = (times[zone] or 0) + n
     end
     for zone, n in pairs(own and own.z or {}) do Saw(zone, n) end
-    local function Add(text)
-        for zone, n in pairs(self.ReadNpcZones(text)) do Saw(zone, n) end
+    local names, sum = self.BUILTIN_SEEN_ZONE_NAMES, self.BUILTIN_SEEN_ZONES and self.BUILTIN_SEEN_ZONES[npc]
+    for at, n in (sum or ""):gmatch("(%d+):(%d+)") do Saw(names[tonumber(at)], tonumber(n)) end
+    for _, e in ipairs(Reading(self)) do
+        local text = e[1][npc]
+        if text then
+            for zone, n in pairs(self.ReadNpcZones(text)) do Saw(zone, n) end
+            local part = e[2] and e[2][npc]
+            for at, n in (part or ""):gmatch("(%d+):(%d+)") do Saw(names[tonumber(at)], -tonumber(n)) end
+        end
     end
-    for _, peer in pairs(self.data.peers) do
-        local text = peer.npcs and peer.npcs[npc]
-        if text then Add(text) end
+    local mine = self.data.install and Part(self, self.data.install)
+    for at, n in (mine and mine[npc] or ""):gmatch("(%d+):(%d+)") do Saw(names[tonumber(at)], -tonumber(n)) end
+    local zones = {}
+    for zone, n in pairs(times) do
+        if n > 0 then zones[#zones + 1] = zone end
     end
-    for _, text in (self:GetModule("Share").LeanNpcs()[npc] or ""):gmatch("([^\n]*)\t([^\n]*)") do Add(text) end
-    zones = {}
-    for zone in pairs(times) do zones[#zones + 1] = zone end
-    table.sort(zones, function(a, b) return times[a] > times[b] end)
+    -- ties by name: the sums come in another order than the copies did
+    table.sort(zones, function(a, b) return times[a] > times[b] or times[a] == times[b] and a < b end)
     seenZones[npc] = zones
     return zones
 end
