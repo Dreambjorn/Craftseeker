@@ -105,7 +105,7 @@ function CS:ItemName(itemID, quiet)
     end
     if not quiet then self.missingNames[itemID] = true end
     local baked = Baked(self, itemID)
-    return baked and baked[1]
+    return baked and baked[1] or self.BUILTIN_GEAR_NAMES and self.BUILTIN_GEAR_NAMES[itemID]
 end
 
 function CS:NameArrived(itemID)

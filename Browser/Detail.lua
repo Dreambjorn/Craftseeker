@@ -1140,7 +1140,7 @@ do
                 return
             end
             CS:LoadItem(id)
-            has[id] = { id = id, name = CS:ItemName(id) or ("Item " .. id), k = tierPool.k, rare = rare,
+            has[id] = { id = id, name = CS:ItemName(id) or CS:QuestieItemName(id) or ("Item " .. id), k = tierPool.k, rare = rare,
                 chance = drops and math.min(drops / tierPool.k, 1) * 100 }
             list[#list + 1] = has[id]
         end
