@@ -501,9 +501,15 @@ function BoughtWith(self, pause)
     return boughtWith
 end
 
--- The same read ahead, a few copies at a time: the Filter menu's first filling read them all, 27 ms
+-- The same read ahead, a few copies at a time: the Filter menu's first filling read them all, 27 ms. Tokens no name is
+-- built in for load now, as the menu is filled once as it opens
 function CS:ReadBoughtWith(pause)
-    BoughtWith(self, pause)
+    for _, keys in pairs(BoughtWith(self, pause)) do
+        for key in pairs(keys) do
+            local id = tonumber(key:match("^item:(%d+)$"))
+            if id and not Baked(self, id) and C_Item.GetItemInfoInstant(id) then self:LoadItem(id, true) end
+        end
+    end
 end
 
 -- { [currency or token] = true } a recipe's recipe item costs, or { none = true }
@@ -526,7 +532,7 @@ function CS:BoughtWithFilters()
                     local ok, info = pcall(C_CurrencyInfo.GetCurrencyInfo, id)
                     name = ok and type(info) == "table" and info.name or ("Currency " .. id)
                 else
-                    name = self:ItemName(id)
+                    name = self:ItemName(id) or self:QuestieItemName(id)
                     -- a recorded token the built-in names lack: asked for, so the menu names it next time
                     if not name then self:LoadItem(id) end
                     name = name or ("Item " .. id)
