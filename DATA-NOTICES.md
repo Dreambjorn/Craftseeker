@@ -28,10 +28,10 @@ generated from the sources below. Tables are named as `Data.lua` defines them. E
 | `BUILTIN_NAMES`, `BUILTIN_LEVELS` | Creature names, levels, ranks and factions | AllTheThings, Drop Tables, EG Link, game client, Craftseeker users; levels no other source has from Polestar's forever-db, and a few names from Wowhead's WoW: Forever pages | CC BY-SA 4.0 |
 | `BUILTIN`, `BUILTIN_ITEMS`, `BUILTIN_SOURCE_ITEMS`, `BUILTIN_LEARNED_WITH`, `BUILTIN_SKILL`, `BUILTIN_AREAMAPS`, `BUILTIN_CLASS`, `BUILTIN_CLASS_SIDE`, `BUILTIN_POISON_LEVELS`, `BUILTIN_COST_ITEMS`, `BUILTIN_INSTANCES`, `BUILTIN_CATEGORIES`, `BUILTIN_CATEGORY` | Recipes, items, the containers and devices reagents come from, recipes learned with another, skill colours, zone maps, class spells and those only one faction learns, the level each poison is taught at, the tokens vendors ask for, dungeon and raid names, profession window categories | Game client | Game data |
 | `BUILTIN_REQUIRES`, `BUILTIN_TOOL_ITEMS`, `BUILTIN_STATIONS` | The tools and crafting station each recipe needs, which of those are stations, and the items they are or are placed by | Game client | Game data |
-| `BUILTIN_GEAR` | Quality and item level of gear, for the disenchant tiers of items the game hasn't loaded yet | Game client | Game data |
+| `BUILTIN_GEAR`, `BUILTIN_GEAR_NAMES` | Quality and item level of gear, for the disenchant tiers of items the game hasn't loaded yet, and the names of gear players disenchanted | Game client | Game data |
 | `BUILTIN_FACTIONS`, `BUILTIN_FACTION_NAMES`, `BUILTIN_FACTION_SIDE` | Which reputation each faction template belongs to, the names of those recipes ask for, and those only one side holds | Game client | Game data |
 | `BUILTIN_NO_DISENCHANT` | Gear that can't be disenchanted | Game client | Game data |
-| `ZONE_NAMES` | Every zone's name in each of the game's languages, so players' records read the same in all of them | Game client | Game data |
+| `ZONE_NAMES`, `ZONE_PARTS` | Every zone's name in each of the game's languages, so players' records read the same in all of them, and the places in them that are no zone, as caves | Game client | Game data |
 | `BUILTIN_DEVICES` | Reagents made by using an item: the Salt Shaker, essences turned lesser or greater | Game client | Game data |
 | `BUILTIN_NOT_SOLD` | Vendors the classic lists name for a reagent that every recorded visit showed without it | CMaNGOS classic-db, EG Link | GPL-3.0 and CC BY 4.0; facts |
 | `BUILTIN_UNCONFIRMED` | Recipes no player has seen on WoW: Forever yet | Worked out from the sources above | MIT |
@@ -238,7 +238,7 @@ until the game proves them.
 
 Recipe names and reagents (`BUILTIN`), item names and qualities (`BUILTIN_ITEMS`, and `BUILTIN_SOURCE_ITEMS` for the containers
 and devices reagents come from), recipe items, automatically learned recipes and those learned with another (`BUILTIN_LEARNED_WITH`),
-skill colours (`BUILTIN_SKILL`), zone maps (`BUILTIN_AREAMAPS`), zone names in every language (`ZONE_NAMES`), faction templates (`BUILTIN_FACTIONS`), faction names and sides (`BUILTIN_FACTION_NAMES`, `BUILTIN_FACTION_SIDE`), gear that can't be disenchanted (`BUILTIN_NO_DISENCHANT`), the quality and item level of gear (`BUILTIN_GEAR`), the tools
+skill colours (`BUILTIN_SKILL`), zone maps (`BUILTIN_AREAMAPS`), zone names in every language (`ZONE_NAMES`) and the places that are no zone (`ZONE_PARTS`), faction templates (`BUILTIN_FACTIONS`), faction names and sides (`BUILTIN_FACTION_NAMES`, `BUILTIN_FACTION_SIDE`), gear that can't be disenchanted (`BUILTIN_NO_DISENCHANT`), the quality and item level of gear (`BUILTIN_GEAR`) and the names of disenchanted gear (`BUILTIN_GEAR_NAMES`), the tools
 and crafting station each recipe needs (`BUILTIN_REQUIRES`, `BUILTIN_STATIONS`), the items those are or are placed by (`BUILTIN_TOOL_ITEMS`), the tokens
 vendors ask for (`BUILTIN_COST_ITEMS`), poison levels (`BUILTIN_POISON_LEVELS`), and class spells with reagents (`BUILTIN_CLASS`),
 with those only one faction learns (`BUILTIN_CLASS_SIDE`), come from the game client's data tables. Game data © Blizzard Entertainment, used as facts.
