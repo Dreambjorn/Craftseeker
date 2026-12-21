@@ -474,7 +474,7 @@ end
 
 -- Own drop counts feed CS:GetDropRates: each corpse counts once as opened, and reagents and recipe items count per
 -- corpse they came from
-local function CountCorpse(opened, guid, itemID)
+local function CountCorpse(opened, guid, itemID, again)
     local npc = NpcOf(guid)
     if not npc or CS.DUMMIES[npc] then return end
     local c = CS.data.counts[npc]
@@ -483,6 +483,7 @@ local function CountCorpse(opened, guid, itemID)
         CS.data.counts[npc] = c
     end
     local clams = CS:IsClamDropper(npc)
+    if again then opened[guid] = true end
     if not opened[guid] then
         opened[guid] = true
         c.opened = (c.opened or 0) + 1
@@ -568,12 +569,50 @@ local function CountLate(late)
     end
 end
 
+-- The corpse a window with nothing in it was opened on: no slot names it, so the units looted from do, the target too,
+-- as a click makes it that. In a group a corpse can be ours to loot and hold nothing. nil when two corpses are named,
+-- as the interact key leaves the last kill targeted: a corpse left out harms less than a wrong one
+local function EmptyCorpse()
+    local now = GetTime()
+    if IsFishingLoot() or lastGather and now - lastGather.at < GATHER_WINDOW
+        or lastCast and now - lastCast.t < CAST_NAMES then return nil end
+    local found
+    for _, unit in ipairs({ "target", "mouseover", "softinteract" }) do
+        local guid, dead = UnitGUID(unit), UnitIsDead(unit)
+        if not CS.IsSecret(dead) and dead and NpcOf(guid) then
+            if found and found ~= guid then return nil end
+            found = guid
+        end
+    end
+    return found
+end
+
+-- An empty corpse counts once its window closes, as its loot can still come in while it is open
+local empty        -- { guid } while an open window has shown nothing, guid nil when no corpse is sure
+local emptied = {} -- [corpse GUID] = true once counted as empty
+local function CountEmpty()
+    if not empty then return end
+    local guid = empty.guid
+    -- the cast that opened it is used up, as with a window that had loot
+    empty, lastGather, lastCast = nil, nil, nil
+    if not guid or looted["d" .. guid] or pockets[guid] and pockets[guid].open then return end
+    looted["d" .. guid], emptied[guid] = GetTime(), true
+    CountCorpse({}, guid)
+    Met(NpcOf(guid), guid, NpcOf(guid))
+    CS:News()
+    CS:CountsChanged(true)
+end
+
 function Recorder:LOOT_READY()
     if lootCounted then return end
-    lootCounted = true
+    if GetNumLootItems() == 0 and not (lastGather and lastGather.prof == "Disenchanting") then
+        empty = empty or { guid = EmptyCorpse() }
+        return
+    end
+    lootCounted, empty = true, nil
     local now = GetTime()
     for key, at in pairs(looted) do
-        if now - at > LOOTED_TTL then looted[key] = nil end
+        if now - at > LOOTED_TTL then looted[key], emptied[key:sub(2)] = nil, nil end
     end
     for guid, p in pairs(pockets) do
         if now - p.at > LOOTED_TTL then pockets[guid] = nil end
@@ -671,8 +710,9 @@ function Recorder:LOOT_READY()
                         placed[guid] = true
                         RecordObject(guid)
                     end
-                elseif not looted["d" .. guid] and not (pockets[guid] and pockets[guid].open) then
-                    CountCorpse(opened, guid, counted or clam)
+                elseif (emptied[guid] or not looted["d" .. guid]) and not (pockets[guid] and pockets[guid].open) then
+                    -- loot after all in one counted as empty: it was opened once
+                    CountCorpse(opened, guid, counted or clam, emptied[guid])
                 end
             end
             if clam and fishing then
@@ -714,7 +754,7 @@ function Recorder:LOOT_READY()
     end
     -- last, as a first find makes a creature one whose place is kept
     for guid in pairs(opened) do
-        looted["d" .. guid] = now
+        looted["d" .. guid], emptied[guid] = now, nil
         Met(NpcOf(guid), guid, lone)
     end
     lastCast = nil
@@ -869,11 +909,13 @@ end
 Recorder.LOADING_SCREEN_DISABLED = Recorder.PLAYER_ENTERING_WORLD
 
 function Recorder:LOOT_SLOT_CLEARED(_, slot)
+    if empty then empty.guid = nil end -- something was in it
     if pocket and not CS.IsSecret(slot) and slot then pocket.slots[slot] = nil end
 end
 
 function Recorder:LOOT_CLOSED()
     lootCounted = false
+    CountEmpty()
     if pocket and not next(pocket.slots) then pockets[pocket.guid].open = false end
     pocket = nil
 end
