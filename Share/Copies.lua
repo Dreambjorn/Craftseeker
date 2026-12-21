@@ -228,7 +228,7 @@ do
         local light = leanLightFor ~= version or not leanLight
         local copies, lines, npcs, names = {}, {}, {}, {}
         -- Details kept from the last read are redone only for the copies that changed since: redoing all of them took
-        -- 40 ms and 6.7 MB for each copy that arrived. A creature's text is joined again only when a changed copy has it
+        -- 40 ms and 6.7 MB for each copy that arrived. A creature's text is joined again only when a copy changed it
         local baseLight, baseNpcs = leanLight, leanNpcs
         local since = light and baseLight and baseNpcs and leanFull and lightOf == leanFull
         local changed, dirty = {}, {}
@@ -327,9 +327,9 @@ do
                         phase, i = since and "dirty" or "join", 0
                         Piece(function(pause)
                             if since then
-                                -- copies gone or replaced: their creatures' texts change too
+                                -- copies gone: their creatures' texts change too
                                 for old, c in pairs(last) do
-                                    if out[old] ~= c then changed[#changed + 1] = c end
+                                    if not out[old] then changed[#changed + 1] = { was = c } end
                                     pause()
                                 end
                             else
@@ -348,14 +348,22 @@ do
                             copies[install] = baseLight[install]
                         else
                             AddLight(install, copy, copies)
-                            changed[#changed + 1] = copy
+                            changed[#changed + 1] = { now = copy, was = last[install] }
                         end
                     end
                 elseif phase == "dirty" then
                     i = i + 1
-                    local copy = changed[i]
-                    if copy then
-                        for npc in pairs(copy.npcs or {}) do dirty[npc] = true end
+                    local c = changed[i]
+                    if c then
+                        -- a creature both copies hold alike keeps its text: 83% of those in the copies that arrive
+                        local now, was = c.now and c.now.npcs or {}, c.was and c.was.npcs or {}
+                        local renamed = c.now and c.was and c.now.from ~= c.was.from
+                        for npc, text in pairs(now) do
+                            if renamed or was[npc] ~= text then dirty[npc] = true end
+                        end
+                        for npc in pairs(was) do
+                            if not now[npc] then dirty[npc] = true end
+                        end
                     elseif not next(dirty) then
                         npcs, phase = baseNpcs, "done"
                     else

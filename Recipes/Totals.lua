@@ -1606,7 +1606,8 @@ local function Recorded(self)
     return recorded
 end
 
-local peerFinds, peerNodes, peerFindsFor, findsDone
+-- [id] = how many copies found something there; findsIn: [copy] = its finds, as counted in them
+local peerFinds, peerNodes, peerFindsFor, findsDone, findsIn
 local function Counted(items)
     for item in pairs(items or {}) do
         if CS:IsCountedItem(item) then return true end
@@ -1653,13 +1654,27 @@ local function ReadPeerFinds(self, spread)
         return Version() ~= version or findsVis ~= vis or self.indexVersion ~= vis
             or peerFinds ~= nil and peerFindsFor == version and findsVis == self.indexVersion and findsDone == findsVis
     end)
+    local function Count(f, n)
+        for _, id in ipairs(f.npcs) do npcs[id] = (npcs[id] or 0) + n end
+        for _, id in ipairs(f.nodes) do nodes[id] = (nodes[id] or 0) + n end
+    end
+    -- counted for these items before: only the copies that came or went since, as adding up all took 4.5 ms an arrival
+    local kept, now = peerFinds and findsDone == findsVis, {}
     for _, peer in ipairs(self:Installs()) do
-        local f = CopyFinds(peer)
-        for _, id in ipairs(f.npcs) do npcs[id] = true end
-        for _, id in ipairs(f.nodes) do nodes[id] = true end
+        now[peer] = CopyFinds(peer)
+        if not kept then Count(now[peer], 1) end
         if Next and Next() then return end
     end
-    peerFinds, peerNodes, peerFindsFor, findsDone = npcs, nodes, version, findsVis
+    if kept then
+        npcs, nodes = peerFinds, peerNodes
+        for peer, f in pairs(now) do
+            if not findsIn[peer] then Count(f, 1) end
+        end
+        for peer, f in pairs(findsIn) do
+            if not now[peer] then Count(f, -1) end
+        end
+    end
+    peerFinds, peerNodes, peerFindsFor, findsDone, findsIn = npcs, nodes, version, findsVis, now
 end
 
 -- A new recipe changes which items count, so every copy's finds: read over a few frames, the last answers given
@@ -1723,7 +1738,7 @@ end
 function CS:HasFinds(npc)
     Finds(self)
     local own, b = self.data.gather.k[npc], self.data.bridges
-    return peerFinds[npc] or own and Counted(own.i) or b.dt[npc] ~= nil or b.dtSkins[npc] ~= nil
+    return (peerFinds[npc] or 0) > 0 or own and Counted(own.i) or b.dt[npc] ~= nil or b.dtSkins[npc] ~= nil
         or self:GetModule("Listener").HasFinds(npc)
 end
 
@@ -1745,7 +1760,7 @@ function CS:NodeHasFinds(id)
     end
     Finds(self)
     local own = self.data.gather.g[id]
-    return builtinNodes[id] or peerNodes[id] or own and Counted(own.i) or self:GetModule("Listener").HasFinds("g" .. id)
+    return builtinNodes[id] or (peerNodes[id] or 0) > 0 or own and Counted(own.i) or self:GetModule("Listener").HasFinds("g" .. id)
 end
 
 -- for the later Recipes files
