@@ -762,7 +762,9 @@ function CS:SeenNpc(npc)
     local name, pins = own and own.n, {}
     if own and own.p then AddPin(pins, own.p) end
     local rank, faction = own and own.r, own and own.f
-    StartLevels(own)
+    -- SeenNpcLevels' answer, when there is one, saves working them out again
+    local known = seenLevels[npc] or TakeKept(npc) and seenLevels[npc]
+    if not known then StartLevels(own) end
     -- ReadNpc's answers without its zones, which SeenZones reads, and the name only until one is found
     local pinned
     local function Add(text, who)
@@ -776,7 +778,7 @@ function CS:SeenNpc(npc)
             pinned = pin
         end
         rank, faction = rank or Known(r), faction or Known(f)
-        AddLevels(Known(lo), Known(hi), who)
+        if not known then AddLevels(Known(lo), Known(hi), who) end
     end
     -- by sender like SharedProof, so one player's several installs count once
     for install, peer in pairs(self.data.peers) do
@@ -784,10 +786,13 @@ function CS:SeenNpc(npc)
         if text then Add(text, peer.from or install) end
     end
     for who, text in (self:GetModule("Share").LeanNpcs()[npc] or ""):gmatch("([^\n]*)\t([^\n]*)") do Add(text, who) end
-    local level, sureLo, sureHi = EndLevels(own)
+    if not known then
+        local level, sureLo, sureHi = EndLevels(own)
+        known = { level = level, sureLo = sureLo, sureHi = sureHi }
+    end
     local zones = seenZones[npc] or TakeKept(npc) and seenZones[npc] or SeenZones(self, npc)
-    hit = { name = name, level = level, zones = zones, pin = pins[1],
-        rank = SEEN_RANK[rank or 0], faction = faction, sureLo = sureLo, sureHi = sureHi }
+    hit = { name = name, level = known.level, zones = zones, pin = pins[1],
+        rank = SEEN_RANK[rank or 0], faction = faction, sureLo = known.sureLo, sureHi = known.sureHi }
     seenCache[npc] = hit
     return hit
 end
@@ -982,7 +987,8 @@ function CS:SeenQuests(itemID)
 end
 
 -- Other players' loots of an object, kept until their copies change: { order = zones as first read, n = { [zone] =
--- times }, pins = one per map }. A page of nodes read every copy for each node, up to 26 ms
+-- times }, pins = one per map }. A page of nodes read every copy for each node, up to 26 ms; the compendium, which asks
+-- for hundreds, only the copies that hold it
 local objectTimes, objectTimesFor = {}, nil
 local function SharedObjectTimes(self, objectID)
     local version = self.sourceVersion and self.sourceVersion.shared or 0
@@ -993,7 +999,7 @@ local function SharedObjectTimes(self, objectID)
     local hit = objectTimes[objectID]
     if hit then return hit end
     hit = { order = {}, n = {}, pins = {} }
-    for _, peer in pairs(self:Copies()) do
+    for _, peer in self:Holding("objects", objectID) do
         local pin = peer.objectPins and peer.objectPins[objectID]
         if pin then AddPin(hit.pins, pin) end
         for zone, n in pairs(peer.objects and peer.objects[objectID] or NONE) do
@@ -1277,11 +1283,8 @@ end
 -- for the compendium, which asks it of every reagent
 function CS:SeenPriceNpcs(itemID)
     local out = {}
+    for npc in pairs(self:HeldVendors(itemID)) do out[npc] = false end
     for npc in pairs(self.data.prices[itemID] or NONE) do out[npc] = true end
-    for _, peer in self:Holding("prices", itemID) do
-        local text = peer.prices and peer.prices[itemID]
-        if text then self.ReadPriceNpcs(text, out) end
-    end
     return out
 end
 

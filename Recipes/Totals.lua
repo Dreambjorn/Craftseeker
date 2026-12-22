@@ -62,7 +62,8 @@ end
 function CS:ReadHolders(pause)
     local all = self:Copies()
     if HoldersKept(self, all) then return end
-    local h = { copies = all, version = self.sourceVersion and self.sourceVersion.shared or 0, quests = {} }
+    local h = { copies = all, version = self.sourceVersion and self.sourceVersion.shared or 0,
+        quests = {}, objects = {}, vendors = {} }
     local function Add(book, itemID, peer)
         local list = book[itemID]
         if not list then
@@ -82,6 +83,8 @@ function CS:ReadHolders(pause)
         for _, q in pairs(peer.quests or {}) do
             for itemID in pairs(q.i) do Add(h.quests, itemID, peer) end
         end
+        for id in pairs(peer.objects or {}) do Add(h.objects, id, peer) end
+        for id in pairs(peer.objectPins or {}) do Add(h.objects, id, peer) end
         pause()
     end
     holders = h
@@ -100,6 +103,23 @@ function CS:Holding(book, itemID)
     local all = self:Copies()
     if HoldersKept(self, all) then return ipairs(holders[book][itemID] or {}) end
     return pairs(all)
+end
+
+-- The vendors in the copies' price texts of an item, a set not to change: read once while the copies are listed, as the
+-- compendium asks twice an item. Players' texts repeat, and each is read once
+function CS:HeldVendors(itemID)
+    local kept = HoldersKept(self, self:Copies()) and holders.vendors
+    if kept and kept[itemID] then return kept[itemID] end
+    local out, read = {}, {}
+    for _, peer in self:Holding("prices", itemID) do
+        local text = peer.prices and peer.prices[itemID]
+        if text and not read[text] then
+            read[text] = true
+            self.ReadPriceNpcs(text, out)
+        end
+    end
+    if kept then kept[itemID] = out end
+    return out
 end
 
 -- A compact copy's text for a creature, the first player's, or nil

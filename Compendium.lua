@@ -200,18 +200,30 @@ local index, building, builtAt, stale = nil, nil, -REBUILD_AFTER, false
 
 -- Sources spell some zones differently (ZoneKey): the first spelling met stands for all
 local spelling = {}
+local listedAs = {} -- the same by name, false for no zone, for one build: it meets a hundred names again and again
 
 -- any: every way met, with a zone or not, so a source whose zone is unknown still counts
 local function Note(ways, zones, how, any)
     any[how] = true
     for _, zone in ipairs(zones or {}) do
-        -- a creature only known to be somewhere on a continent, or in some crypt, is in no zone
-        if zone and zone ~= "" and not CS.IsNoZone(zone) then
-            local key = CS.ZoneKey(zone)
-            zone = spelling[key] or zone
-            spelling[key] = zone
-            ways[zone] = ways[zone] or {}
-            ways[zone][how] = true
+        local as = listedAs[zone]
+        if as == nil then
+            as = false
+            -- a creature only known to be somewhere on a continent, or in some crypt, is in no zone
+            if zone ~= "" and not CS.IsNoZone(zone) then
+                local key = CS.ZoneKey(zone)
+                as = spelling[key] or zone
+                spelling[key] = as
+            end
+            listedAs[zone] = as
+        end
+        if as then
+            local at = ways[as]
+            if not at then
+                at = {}
+                ways[as] = at
+            end
+            at[how] = true
         end
     end
 end
@@ -451,7 +463,7 @@ function CS:ReagentIndex(done)
     local items = {}
     for itemID in pairs(self.usedIn) do items[#items + 1] = itemID end
     building = { items = items, at = 0, ways = {}, any = {}, profs = {}, done = done }
-    npcZones, nodeZones, npcLevels = {}, {}, {}
+    npcZones, nodeZones, npcLevels, listedAs = {}, {}, {}, {}
     local job, lastProgress = building, 0
     local work = coroutine.create(function()
         -- its lookups need every sum: opened in the first seconds, before the warm-up was done, they were built in one
@@ -506,7 +518,7 @@ function CS:ReagentIndex(done)
         end
         ticker:Cancel()
         CS:ForgetHolders()
-        npcZones, nodeZones, npcLevels = {}, {}, {}
+        npcZones, nodeZones, npcLevels, listedAs = {}, {}, {}, {}
         local byZone, zones, lookup, allWays = {}, {}, {}, {}
         for itemID, ways in pairs(job.ways) do
             allWays[itemID] = job.any[itemID]
