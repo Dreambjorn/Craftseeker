@@ -130,3 +130,6 @@ e67098c Load faster after updating the addon
 6e0f874 Make Show more on drop lists faster
 e8aae8f Update drop rates, creature zones and item names
 c10a39b List cave and gear names in the data notices
+0ed796d Open item pages fast with any table sort
+943f27d Do less work when other players' data arrives
+10870ae Finish the compendium sooner after login
