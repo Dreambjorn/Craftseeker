@@ -462,18 +462,29 @@ local seenCache, seenZones, seenFaction, seenLevels, seenVersion = {}, {}, {}, {
 local seenGeneration = 0 -- grows whenever an answer may have been forgotten
 local seenNpcsOf, seenWho, seenLean = {}, {}, nil
 
+-- Last session's zones and levels: [npc] = "level:sureLo:sureHi:zone,zone", used once the copies they were read of are
+-- read again (keptOn) and split when asked for; forgotten with the rest
+local kept, keptKey, keptNames, keptOn, keptFull = nil, nil, nil, false, false
+
 -- nil forgets every creature
 function CS:ForgetSeenNpc(npc)
     seenGeneration = seenGeneration + 1
-    for _, kept in ipairs({ seenCache, seenZones, seenFaction, seenLevels }) do
-        if npc then kept[npc] = nil else wipe(kept) end
+    if kept then
+        if npc then kept[npc] = nil else kept = nil end
+    end
+    for _, answers in ipairs({ seenCache, seenZones, seenFaction, seenLevels }) do
+        if npc then answers[npc] = nil else wipe(answers) end
     end
 end
 
 local NONE = {}
 local function Forget(old, new, all)
-    if not (next(seenCache) or next(seenZones) or next(seenFaction) or next(seenLevels)) then return end
-    local function Drop(npc) seenCache[npc], seenZones[npc], seenFaction[npc], seenLevels[npc] = nil, nil, nil, nil end
+    local late = keptOn and kept
+    if not (late or next(seenCache) or next(seenZones) or next(seenFaction) or next(seenLevels)) then return end
+    local function Drop(npc)
+        seenCache[npc], seenZones[npc], seenFaction[npc], seenLevels[npc] = nil, nil, nil, nil
+        if late then late[npc] = nil end
+    end
     old, new = old or NONE, new or NONE
     for npc, text in pairs(old) do
         if all or new[npc] ~= text then Drop(npc) end
@@ -574,6 +585,104 @@ end
 
 local SeenZones -- SeenNpcZones' read, below
 
+local SEEN_FORMAT = 1 -- raised by hand when the answers or their saved form change within a version
+local LOGOUT_MS = 250 -- at most, reading what arriving copies made us forget: no one sees a frame then
+
+-- What the answers depend on besides our own records, which forget theirs: the copies held and baked, the version, the
+-- language, the client
+local function SeenKey(self)
+    local key = { SEEN_FORMAT, C_AddOns.GetAddOnMetadata("Craftseeker", "Version") or "?", self.READ_DATA or "?",
+        GetLocale(), (select(2, GetBuildInfo())), self.data.install or "?" }
+    for _, copies in ipairs({ self.data.peers, self.data.lean, self.BUILTIN_INSTALL_ZONES or NONE }) do
+        local n, sum = 0, 0
+        for install, copy in pairs(copies) do
+            n, sum = n + 1, sum + (tonumber(install, 16) or 0) % 1000003 * ((copy.stamp or copy[1] or 0) % 1000033 + 1)
+        end
+        key[#key + 1], key[#key + 2] = n, ("%.0f"):format(sum)
+    end
+    return table.concat(key, ":")
+end
+
+-- At logout and reload: the copies saved beside them are the ones the next login reads, so it need not work these out
+-- again
+function CS:KeepSeen()
+    local data = self.data
+    data.seen = nil
+    if not (self:GetModule("Share").LeanCurrent() and C_Map.GetAreaInfo(1)) then return end
+    self:SeenGeneration()
+    local untilMs, full = debugprofilestop() + LOGOUT_MS, true
+    local function Fill(npcs)
+        for npc in pairs(npcs or {}) do
+            if not (keptOn and kept and kept[npc]) and not (seenZones[npc] and (seenLevels[npc] or seenCache[npc])) then
+                if debugprofilestop() > untilMs then full = false return end
+                self:SeenNpcZones(npc)
+                self:SeenNpcLevels(npc)
+            end
+        end
+    end
+    Fill(self.BUILTIN_SEEN_ZONES)
+    Fill(self:GetModule("Share").LeanNpcs())
+    for _, peer in pairs(self.data.peers) do Fill(peer.npcs) end
+    Fill(self.data.npcs)
+    local names, at, out = {}, {}, {}
+    local function Id(zone)
+        if not at[zone] then
+            names[#names + 1] = zone
+            at[zone] = #names
+        end
+        return at[zone]
+    end
+    if keptOn then
+        for npc, text in pairs(kept or {}) do
+            out[npc] = text:gsub("[^:]*$", function(ids)
+                return (ids:gsub("%d+", function(id) return Id(keptNames[tonumber(id)]) end))
+            end)
+        end
+    end
+    for npc, zones in pairs(seenZones) do
+        local l = seenLevels[npc] or seenCache[npc]
+        if l then
+            local ids = {}
+            for i, zone in ipairs(zones) do ids[i] = Id(zone) end
+            out[npc] = ("%s:%s:%s:%s"):format(l.level or "", l.sureLo or "", l.sureHi or "", table.concat(ids, ","))
+        end
+    end
+    local ok, text = pcall(C_EncodingUtil.SerializeCBOR, { names = names, npcs = out })
+    text = ok and text and C_EncodingUtil.CompressString(text)
+    data.seen = text and { key = SeenKey(self), data = text, full = full } or nil
+end
+
+-- Whether last session's answers are in use and were complete: pages then open fast before the index is done
+function CS:SeenKept()
+    return keptOn and keptFull and kept ~= nil
+end
+
+-- At login, for SeenChanged to take up or drop
+function CS:ReadKeptSeen()
+    local seen = self.data.seen
+    if type(seen) ~= "table" or type(seen.data) ~= "string" then return end
+    local ok, read = pcall(function()
+        return C_EncodingUtil.DeserializeCBOR(C_EncodingUtil.DecompressString(seen.data))
+    end)
+    if ok and type(read) == "table" and type(read.npcs) == "table" and type(read.names) == "table" then
+        kept, keptNames, keptKey, keptOn = read.npcs, read.names, seen.key, false
+        keptFull = seen.full == true
+    end
+end
+
+-- Moves a creature's kept answers to the session's; false when there are none
+local function TakeKept(npc)
+    local text = keptOn and kept and kept[npc]
+    if not text then return false end
+    kept[npc] = nil
+    local level, lo, hi, ids = text:match("^([^:]*):(%d*):(%d*):(.*)$")
+    local zones = {}
+    for id in ids:gmatch("%d+") do zones[#zones + 1] = keptNames[tonumber(id)] end
+    seenZones[npc] = zones
+    seenLevels[npc] = { level = level ~= "" and level or nil, sureLo = tonumber(lo), sureHi = tonumber(hi) }
+    return true
+end
+
 -- Stored copies are replaced whole, never changed in place, so a new npcs table is the only sign of a change
 local function SeenChanged(self)
     local peers = self.data.peers
@@ -597,6 +706,9 @@ local function SeenChanged(self)
         seenLean = lean
     end
     Swap(self)
+    if kept and not keptOn and self:GetModule("Share").LeanCurrent() then
+        if keptKey == SeenKey(self) then keptOn = true else kept = nil end
+    end
 end
 
 local function SeenCurrent(self)
@@ -636,6 +748,12 @@ local function EndLevels(own)
     return lo and (hi and hi > lo and (lo .. "-" .. hi) or tostring(lo)) or nil, sureLo, sureHi
 end
 
+-- A number in a creature's text, 0 for none, as ReadNpc has it
+local function Known(text)
+    local n = tonumber(text)
+    return n ~= 0 and n or nil
+end
+
 function CS:SeenNpc(npc)
     if seenVersion ~= (self.sourceVersion and self.sourceVersion.shared or 0) then SeenCurrent(self) end
     local hit = seenCache[npc]
@@ -645,13 +763,20 @@ function CS:SeenNpc(npc)
     if own and own.p then AddPin(pins, own.p) end
     local rank, faction = own and own.r, own and own.f
     StartLevels(own)
+    -- ReadNpc's answers without its zones, which SeenZones reads, and the name only until one is found
+    local pinned
     local function Add(text, who)
-        local e = self.ReadNpc(text, true)
-        if e then
-            if e.p then AddPin(pins, e.p) end
-            name, rank, faction = name or e.n, rank or e.r, faction or e.f
-            AddLevels(e.lo, e.hi, who)
+        if not name then name = self.ReadNpc(text, true).n end
+        local lo, hi, pin, r, f = text:match("^[^,]*,([^,]*),([^,]*),([^,;]*)[^;]*;?([^,]*),?(.*)$")
+        -- players on one spot give one pin: the last is looked at once
+        if pin ~= pinned then
+            local m, x, y = (pin or ""):match("^@(%d+):(%d+):(%d+)$")
+            m, x, y = tonumber(m), tonumber(x), tonumber(y)
+            if m and x > 0 and x < 1000 and y > 0 and y < 1000 then AddPin(pins, { m, x, y }) end
+            pinned = pin
         end
+        rank, faction = rank or Known(r), faction or Known(f)
+        AddLevels(Known(lo), Known(hi), who)
     end
     -- by sender like SharedProof, so one player's several installs count once
     for install, peer in pairs(self.data.peers) do
@@ -660,7 +785,7 @@ function CS:SeenNpc(npc)
     end
     for who, text in (self:GetModule("Share").LeanNpcs()[npc] or ""):gmatch("([^\n]*)\t([^\n]*)") do Add(text, who) end
     local level, sureLo, sureHi = EndLevels(own)
-    local zones = seenZones[npc] or SeenZones(self, npc)
+    local zones = seenZones[npc] or TakeKept(npc) and seenZones[npc] or SeenZones(self, npc)
     hit = { name = name, level = level, zones = zones, pin = pins[1],
         rank = SEEN_RANK[rank or 0], faction = faction, sureLo = sureLo, sureHi = sureHi }
     seenCache[npc] = hit
@@ -674,7 +799,39 @@ function CS:SeenNpcZones(npc)
     if seenVersion ~= (self.sourceVersion and self.sourceVersion.shared or 0) then SeenCurrent(self) end
     local hit = seenCache[npc]
     if hit then return hit.zones end
-    return seenZones[npc] or SeenZones(self, npc)
+    return seenZones[npc] or TakeKept(npc) and seenZones[npc] or SeenZones(self, npc)
+end
+
+-- 160,000 creature texts held 3,600 different zone lists, so each is read once: { zone, times, ..., as = the same as a
+-- baked part has it }
+local MAX_LISTS = 8000 -- kept at most, then started over
+local zoneLists, zoneAt, listCount, listsFor = {}, {}, 0, nil
+local function ZoneList(self, text)
+    local key = text:match("^[^,]*,[^,]*,[^,]*,[^,;]*([^;]*)") or ""
+    if listsFor ~= self.BUILTIN_SEEN_ZONE_NAMES or listCount >= MAX_LISTS then
+        zoneLists, listCount, listsFor = {}, 0, self.BUILTIN_SEEN_ZONE_NAMES
+        zoneAt = {}
+        for at, zone in ipairs(listsFor or NONE) do zoneAt[zone] = at end
+    end
+    local list = zoneLists[key]
+    if list then return list end
+    list = {}
+    for zone, n in pairs(self.ReadNpcZones(text)) do
+        list[#list + 1] = zone
+        list[#list + 1] = n
+    end
+    zoneLists[key], listCount = list, listCount + 1
+    -- a zone the bake lacks has no number: never the same as a part
+    local ats, times = {}, {}
+    for i = 1, #list, 2 do
+        local at = zoneAt[list[i]]
+        if not at then return list end
+        ats[#ats + 1], times[at] = at, list[i + 1]
+    end
+    table.sort(ats)
+    for i, at in ipairs(ats) do ats[i] = at .. ":" .. times[at] end
+    list.as = table.concat(ats, ",")
+    return list
 end
 
 function SeenZones(self, npc)
@@ -690,9 +847,12 @@ function SeenZones(self, npc)
     for _, e in ipairs(Reading(self)) do
         local text = e[1][npc]
         if text then
-            for zone, n in pairs(self.ReadNpcZones(text)) do Saw(zone, n) end
-            local part = e[2] and e[2][npc]
-            for at, n in (part or ""):gmatch("(%d+):(%d+)") do Saw(names[tonumber(at)], -tonumber(n)) end
+            local list, part = ZoneList(self, text), e[2] and e[2][npc] or ""
+            -- most hold what the bake had of them, and nothing is to change
+            if list.as ~= part then
+                for i = 1, #list, 2 do Saw(list[i], list[i + 1]) end
+                for at, n in part:gmatch("(%d+):(%d+)") do Saw(names[tonumber(at)], -tonumber(n)) end
+            end
         end
     end
     local mine = self.data.install and Part(self, self.data.install)
@@ -707,16 +867,10 @@ function SeenZones(self, npc)
     return zones
 end
 
--- A level in a creature's text, 0 for none, as ReadNpc has it
-local function Known(text)
-    local n = tonumber(text)
-    return n ~= 0 and n or nil
-end
-
 -- SeenNpc's level, sureLo and sureHi alone, for CS.SeenLevel. Kept and forgotten with SeenNpc's answers
 function CS:SeenNpcLevels(npc)
     if seenVersion ~= (self.sourceVersion and self.sourceVersion.shared or 0) then SeenCurrent(self) end
-    local hit = seenCache[npc] or seenLevels[npc]
+    local hit = seenCache[npc] or seenLevels[npc] or TakeKept(npc) and seenLevels[npc]
     if hit then return hit end
     local own = self.data.npcs[npc]
     StartLevels(own)

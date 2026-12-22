@@ -191,17 +191,24 @@ function Share.LootView(peer, pool, part)
     return counts, gather, loot.m
 end
 
--- A read copy's details as LeanDetails keeps them, its creatures' texts added to lines: [npc] = { "who<tab>text", ... }.
--- Without lines, the details alone; pause is called as it goes: one copy's texts took 10.9 ms
+-- A read copy's details as LeanDetails keeps them, its creatures' texts added to lines: [npc] = pieces of its
+-- "who<tab>text" lines, to join; whole lines made first took a sixth longer. Without lines, the details alone; pause is
+-- called as it goes: one copy's texts took 10.9 ms
 local function AddLight(install, copy, copies, lines, pause)
     copies[install] = { stamp = copy.stamp, from = copy.from, objects = copy.objects, objectPins = copy.objectPins,
         fish = copy.fish, prices = copy.prices, trainers = copy.trainers, trainerPrices = copy.trainerPrices,
         quests = copy.quests, proven = copy.proven, costs = copy.costs, learned = copy.learned }
     if not lines then return end
-    local who, n = copy.from or install, 0
+    local head, n = (copy.from or install) .. "\t", 0
+    local nextHead = "\n" .. head
     for npc, text in pairs(copy.npcs or {}) do
-        lines[npc] = lines[npc] or {}
-        table.insert(lines[npc], who .. "\t" .. text)
+        local list = lines[npc]
+        if list then
+            local at = #list
+            list[at + 1], list[at + 2] = nextHead, text
+        else
+            lines[npc] = { head, text }
+        end
         n = n + 1
         if pause and n % 64 == 0 then pause() end
     end
@@ -410,7 +417,7 @@ do
                 else
                     i = i + 1
                     local npc = names[i]
-                    if npc then npcs[npc] = table.concat(lines[npc], "\n") else phase = "done" end
+                    if npc then npcs[npc] = table.concat(lines[npc]) else phase = "done" end
                 end
                 if phase == "done" then return Done() end
             until debugprofilestop() >= stop
@@ -455,10 +462,15 @@ function Share.LeanDetails()
         local copies, lines = {}, {}
         for install, copy in pairs(read) do AddLight(install, copy, copies, lines) end
         leanNpcs = {}
-        for npc, list in pairs(lines) do leanNpcs[npc] = table.concat(list, "\n") end
+        for npc, list in pairs(lines) do leanNpcs[npc] = table.concat(list) end
         leanLight, leanLightFor = copies, leanVersion
     end
     return leanLight or {}
+end
+
+-- Whether they hold every copy as it is now, none still to be read
+function Share.LeanCurrent()
+    return not next(CS.data.lean) or leanFullFor == leanVersion and leanLightFor == leanVersion
 end
 
 function Share.LeanNpcs()

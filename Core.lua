@@ -224,6 +224,9 @@ function CS:OnEnable()
     local since = debugprofilestop()
     self:IsSourceNpc(0)
     self.listsMs = debugprofilestop() - since
+    -- creatures' zones and levels as the last session left them
+    self:ReadKeptSeen()
+    self.db.RegisterCallback(self, "OnDatabaseShutdown", "KeepSeen")
     -- the window's first page is built from login: a piece behind the loading screen, the rest a little each frame
     self:WarmUp()
     -- then the compendium's index, so its first opening doesn't wait: a little each frame, as behind the loading screen

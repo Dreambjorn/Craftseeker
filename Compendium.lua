@@ -192,6 +192,7 @@ local SURE_MISS = 100      -- corpses without the item that rule a listed creatu
 local PROGRESS_EVERY = 0.5 -- seconds between progress calls
 local REBUILD_AFTER = 300  -- seconds a finished index serves before new counts may rebuild it
 local QUIET_MS = 2         -- of a frame at most, while the index before it still serves
+local AHEAD_MS = 1         -- of a frame at most, for the first index while the window is closed: 4 took 20 fps for 14 s
 local AREAS_WAIT = 5       -- seconds at most for the area names, which come a few thousand a frame
 local COPIES_WAIT = 30     -- seconds a build waits at most for the compact copies, which arrivals may keep restarting
 
@@ -486,7 +487,8 @@ function CS:ReagentIndex(done)
         -- in the frame share, more while the player waits on it
         local untilMs = CS:FrameShare("index", CS.indexHurry)
         if not untilMs then return end
-        sliceUntil = index and not CS.indexHurry and math.min(untilMs, debugprofilestop() + QUIET_MS) or untilMs
+        local quiet = index and QUIET_MS or CS:SeenKept() and not CS:GetModule("Browser"):IsOpen() and AHEAD_MS
+        sliceUntil = quiet and not CS.indexHurry and math.min(untilMs, debugprofilestop() + quiet) or untilMs
         local ok, err = coroutine.resume(work)
         if not ok then
             ticker:Cancel()

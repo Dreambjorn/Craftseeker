@@ -1632,6 +1632,10 @@ function Browser:Prebuild()
     end)
 end
 
+function Browser:IsOpen()
+    return state.f ~= nil and state.f:IsShown()
+end
+
 -- The profiler's slow frames name the page the window was on; a plain field, so the profiler never wraps it
 CS.Profiler.Page = function()
     if state.f and state.f:IsShown() then return Browser:PageName(0) end
