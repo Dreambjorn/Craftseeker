@@ -1907,7 +1907,8 @@ local function AddLearnedAt(recipeID)
         end
         if best then zones[1] = best end
         if #zones == 0 and e.npc then zones = CS:GetPlaces(e.npc) end
-        e.name = e.name or e.npc and (CS:NpcName(e.npc) or CS:GameNpcName(e.npc))
+        -- a known name first: a player's can be in another language
+        e.name = e.npc and CS:NpcName(e.npc) or e.name or e.npc and CS:GameNpcName(e.npc)
         e.zone, e.pin = zones[1], CS.PinIn(zones, e.pin, e.npc and CS:GetPin(e.npc) or nil)
         list[#list + 1] = e
     end
