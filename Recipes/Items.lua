@@ -35,7 +35,7 @@ local function AskAgain()
 end
 
 -- Only for an item the window shows; searches never ask, as they read thousands of names on every redraw. early: not
--- drawn yet, so asked for once
+-- drawn yet, so asked for once. True when it asked
 function CS:LoadItem(itemID, early)
     if unanswered[itemID] or early and requested[itemID] or C_Item.IsItemDataCachedByID(itemID) then return end
     requested[itemID] = requested[itemID] or GetTime()
@@ -48,6 +48,7 @@ function CS:LoadItem(itemID, early)
         end
     end
     C_Item.RequestLoadItemDataByID(itemID)
+    return true
 end
 
 -- Asked for and still on its way; one that takes longer than ITEM_WAIT seconds counts as never coming
@@ -636,8 +637,8 @@ function CS:FilterTest()
         if not rec then return false end
         if filters.mine and not self:SkillOf(me, rec.p) then return false end
         if filters.skillUp and not self.SKILL_ATLAS[self:Difficulty(recipeID) or ""] then return false end
-        if filters.unknown and self:WhoKnows(recipeID) == "me" then return false end
         if filters.known and self:WhoKnows(recipeID) ~= "me" then return false end
+        if filters.unknown and self:WhoKnows(recipeID) == "me" then return false end
         if filters.learnable and not self:CanLearnNow(recipeID) then return false end
         if filters.reputation and not self:NeedsReputation(recipeID) then return false end
         if filters.materials and not Makeable(rec, bags, bank) then return false end

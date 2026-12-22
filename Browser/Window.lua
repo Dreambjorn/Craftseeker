@@ -369,6 +369,28 @@ local function SetHeading(icon, text, sub, itemID)
     local color = QualityColor(itemID)
     if color then state.title:SetTextColor(color.r, color.g, color.b) else state.title:SetTextColor(NORMAL_FONT_COLOR:GetRGB()) end
     state.summary:SetText(sub or "")
+    state.headingItem = itemID
+end
+
+-- The name a link carries: a page opened by one, or saved with one, has it before the client does
+local function LinkName(query)
+    return query:match("|h%[(.+)%]|h")
+end
+
+-- An item page's heading. An unanswered request is sent again, as for any item the window shows
+local function ItemHeading(itemID, sub)
+    if not C_Item.GetItemNameByID(itemID) and not CS:LoadItem(itemID) then C_Item.RequestLoadItemDataByID(itemID) end
+    SetHeading(C_Item.GetItemIconByID(itemID), CS:ItemName(itemID) or LinkName(state.currentQuery) or ("item " .. itemID), sub, itemID)
+end
+
+-- Its name and color once they arrive
+local function RenameHeading()
+    local id = state.headingItem
+    local name = id and CS:ItemName(id, true)
+    if not name then return end
+    state.title:SetText(name)
+    local color = QualityColor(id)
+    if color then state.title:SetTextColor(color.r, color.g, color.b) end
 end
 
 -- Views return the list elements, or nil plus a message for the empty list
@@ -1173,7 +1195,6 @@ function ProfessionSections(ids, reagentID, pickNone)
 end
 
 local function ItemView(itemID)
-    if not C_Item.GetItemNameByID(itemID) then C_Item.RequestLoadItemDataByID(itemID) end
     state.currentItem = itemID
     local uses = CS:GetUses(itemID)
     -- a recipe item lists the recipes it teaches instead
@@ -1203,7 +1224,7 @@ local function ItemView(itemID)
         or CS.recipeItems[itemID] and "Teaches no recipe you can learn"
         or CS.usedIn[itemID] and "Only used in recipes the opposite faction learns"
         or gear and "Can be disenchanted" or "Not used in any recipe"
-    SetHeading(C_Item.GetItemIconByID(itemID), CS:ItemName(itemID) or ("item " .. itemID), sub, itemID)
+    ItemHeading(itemID, sub)
     if #list == (hasPage and 2 or 0) then
         if n > 0 or taught then return list, FILTERED end
         if CS.recipeItems[itemID] then return list, "Only the opposite faction can learn what this teaches." end
@@ -1215,7 +1236,6 @@ end
 
 -- Right-click on an item: the recipes that make it
 local function MadeView(itemID)
-    if not C_Item.GetItemNameByID(itemID) then C_Item.RequestLoadItemDataByID(itemID) end
     state.currentItem, state.madeView = itemID, true
     local makers = CS:GetMakers(itemID)
     local list = ProfessionSections(makers)
@@ -1227,9 +1247,8 @@ local function MadeView(itemID)
         table.insert(list, 2, { spacer = true })
         if Browser.altClicked or state.wasPage and (state.renderKeep or state.restoring) then state.itemPage, state.selectedRecipe = true, nil end
     end
-    SetHeading(C_Item.GetItemIconByID(itemID), CS:ItemName(itemID) or ("item " .. itemID),
-        n > 0 and ("Made by %d recipe%s"):format(n, n == 1 and "" or "s")
-            or (CS.madeBy[itemID] and "Only made by the opposite faction" or "No recipe makes this"), itemID)
+    ItemHeading(itemID, n > 0 and ("Made by %d recipe%s"):format(n, n == 1 and "" or "s")
+        or (CS.madeBy[itemID] and "Only made by the opposite faction" or "No recipe makes this"))
     if not listed then
         if n > 0 then return list, FILTERED end
         return list, CS.madeBy[itemID] and "Only the opposite faction can make this." or "No recipe makes this item."
@@ -1566,7 +1585,7 @@ local function SearchText(query)
     local itemID = CS.ItemIDFromText(query) or tonumber(query:match("^made:(%d+)$"))
     -- gear no recipe uses or makes isn't found by its name, so the box stays empty
     local unlisted = itemID and not CS:IsCountedItem(itemID) and not CS.madeBy[itemID] and CS:MayDisenchant(itemID)
-    state.searchBox:SetText(unlisted and "" or itemID and CS:ItemName(itemID) or query)
+    state.searchBox:SetText(unlisted and "" or itemID and (CS:ItemName(itemID) or LinkName(query)) or query)
 end
 
 -- The first opening draws every texture for the first time, and textures load in the background: the window stays
@@ -1843,9 +1862,7 @@ local function Relabel(arrived)
             row.Label:SetText(name)
         end
     end)
-    if state.currentItem and arrived[state.currentItem] and state.title:GetText() == "item " .. state.currentItem then
-        state.title:SetText(CS:ItemName(state.currentItem, true) or state.title:GetText())
-    end
+    if arrived[state.headingItem or 0] then RenameHeading() end
     private.Redraw()
 end
 
@@ -1908,7 +1925,9 @@ end
 
 -- Creature names the game supplied late: the detail pane shows them
 function Browser:NamesArrived()
-    if state.f and state.f:IsShown() then private.Redraw() end
+    if not (state.f and state.f:IsShown()) then return end
+    RenameHeading()
+    private.Redraw()
 end
 
 -- Drop and gathering counts show only in the detail pane, so the list stays as it is
