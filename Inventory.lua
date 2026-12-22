@@ -107,7 +107,10 @@ function Inventory:Update()
         Diff(mine.bank or {}, bank, changed)
         mine.bank = bank
     end
-    if next(changed) then self:SendMessage("CRAFTSEEKER_ITEMS", changed) end
+    if next(changed) then
+        CS.bagsVersion = (CS.bagsVersion or 0) + 1
+        self:SendMessage("CRAFTSEEKER_ITEMS", changed)
+    end
     if next(gearChanged) then self:SendMessage("CRAFTSEEKER_GEAR") end
 end
 

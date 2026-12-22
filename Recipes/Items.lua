@@ -513,9 +513,13 @@ function CS:ReadBoughtWith(pause)
 end
 
 -- { [currency or token] = true } a recipe's recipe item costs, or { none = true }
-function CS:RecipeBoughtWith(recipeID)
+local NO_COST = { none = true }
+local function CostsOf(self, costs, recipeID)
     local row = self:LearnRow(recipeID)
-    return row and row[4] > 0 and BoughtWith(self)[row[4]] or { none = true }
+    return row and row[4] > 0 and costs[row[4]] or NO_COST
+end
+function CS:RecipeBoughtWith(recipeID)
+    return CostsOf(self, BoughtWith(self), recipeID)
 end
 
 -- The Bought with menu: No special currency, then each currency and token by name; names load as the menu opens again
@@ -599,55 +603,68 @@ function CS:RecipeSlot(recipeID)
     return slot
 end
 
--- The browser's Filter menu: each ticked filter must hold for a recipe to be listed; sources and slots hold the
--- unticked entries
-function CS:PassesFilters(recipeID)
-    local filters, rec = self.data.settings.filters, self.recipes[recipeID]
-    if not rec then return false end
-    if filters.mine and not self:SkillOf(self.CharKey(), rec.p) then return false end
-    if filters.skillUp and not self.SKILL_ATLAS[self:Difficulty(recipeID) or ""] then return false end
-    if filters.unknown and self:WhoKnows(recipeID) == "me" then return false end
-    if filters.learnable and not self:CanLearnNow(recipeID) then return false end
-    if filters.reputation and not self:NeedsReputation(recipeID) then return false end
-    if filters.materials and not self:HasMaterials(recipeID) then return false end
-    local hidden = filters.sources
-    if hidden and next(hidden) then
-        local how, any = self:LearnSources(recipeID), false
-        if how == "" then any = not hidden.none end
-        for i = 1, #how do
-            if not hidden[how:sub(i, i)] then any = true end
-        end
-        if not any then return false end
-    end
-    if filters.slots and filters.slots[self:RecipeSlot(recipeID)] then return false end
-    if filters.requires and Hides(filters.requires, self:RecipeNeeds(recipeID)) then return false end
-    if filters.bought and Hides(filters.bought, self:RecipeBoughtWith(recipeID)) then return false end
-    if filters.quality then
-        local quality = rec.o and self:ItemQuality(rec.o)
-        if rec.o and not quality then self.filterUnsure = true end
-        if filters.quality[quality or "none"] then return false end
-    end
-    return true
-end
-
--- True when bags and bank hold every required reagent; optional reagents never block a craft. Reads this character's
--- counts as ItemCounts does, without its alts list: every listed recipe asks on each redraw
-function CS:HasMaterials(recipeID)
-    local rec = self.recipes[recipeID]
+-- Whether bags and bank hold every required reagent; optional reagents never block a craft
+local NOTHING = {}
+local function Makeable(rec, bags, bank)
     if not rec or not rec.r then return false end
-    local mine = self.data.items[self.CharKey()]
     for _, r in ipairs(rec.r) do
-        if not r[3] and (mine and (mine.bags[r[1]] or 0) + (mine.bank[r[1]] or 0) or 0) < r[2] then return false end
+        local id = r[1]
+        if not r[3] and (bags[id] or 0) + (bank[id] or 0) < r[2] then return false end
     end
     return true
 end
 
--- What the Filter menu's answers read besides the recipe, for lists kept filtered: nil while Have materials is on, as
--- every bag change moves it. An item quality the client hadn't loaded sets filterUnsure, so that list isn't kept
+-- This character's counts, as ItemCounts reads them, without its alts list: every listed recipe asks on each redraw
+local function Held(self)
+    local mine = self.data.items[self.CharKey()]
+    return mine and mine.bags or NOTHING, mine and mine.bank or NOTHING
+end
+
+function CS:HasMaterials(recipeID)
+    return Makeable(self.recipes[recipeID], Held(self))
+end
+
+-- The browser's Filter menu as a test of one recipe: each ticked filter must hold for it to be listed; sources and slots
+-- hold the unticked entries. Made once a list, so what every recipe asks alike is read once
+function CS:FilterTest()
+    local filters, recipes, me = self.data.settings.filters, self.recipes, self.CharKey()
+    local bags, bank = Held(self)
+    local hidden = filters.sources and next(filters.sources) and filters.sources
+    local costs = filters.bought and BoughtWith(self)
+    return function(recipeID)
+        local rec = recipes[recipeID]
+        if not rec then return false end
+        if filters.mine and not self:SkillOf(me, rec.p) then return false end
+        if filters.skillUp and not self.SKILL_ATLAS[self:Difficulty(recipeID) or ""] then return false end
+        if filters.unknown and self:WhoKnows(recipeID) == "me" then return false end
+        if filters.learnable and not self:CanLearnNow(recipeID) then return false end
+        if filters.reputation and not self:NeedsReputation(recipeID) then return false end
+        if filters.materials and not Makeable(rec, bags, bank) then return false end
+        if hidden then
+            local how, any = self:LearnSources(recipeID), false
+            if how == "" then any = not hidden.none end
+            for i = 1, #how do
+                if not hidden[how:sub(i, i)] then any = true end
+            end
+            if not any then return false end
+        end
+        if filters.slots and filters.slots[self:RecipeSlot(recipeID)] then return false end
+        if filters.requires and Hides(filters.requires, self:RecipeNeeds(recipeID)) then return false end
+        if costs and Hides(filters.bought, CostsOf(self, costs, recipeID)) then return false end
+        if filters.quality then
+            local quality = rec.o and self:ItemQuality(rec.o)
+            if rec.o and not quality then self.filterUnsure = true end
+            if filters.quality[quality or "none"] then return false end
+        end
+        return true
+    end
+end
+
+-- What the Filter menu's answers read besides the recipe, for lists kept filtered. An item quality the client hadn't
+-- loaded sets filterUnsure, so that list isn't kept
 local stampParts = {}
 function CS:FilterStamp()
     local filters = self.data.settings.filters
-    if filters.materials then return nil end
     local parts = stampParts
     wipe(parts)
     for name, on in pairs(filters) do
@@ -660,10 +677,10 @@ function CS:FilterStamp()
         end
     end
     table.sort(parts)
-    -- the shared counts move with each arrival: only Bought with reads them
+    -- the shared counts move with each arrival, the bags with most loot: only the filters that read them follow
     local me = self.CharKey()
     parts[#parts + 1] = table.concat({ self.visVersion or 0, tostring(self.data.skills[me]), UnitLevel("player") or 0,
-        filters.bought and BoughtWithStamp(self) or "", filters.sources and tostring(self:HasQuestieDB()) or "",
+        filters.bought and BoughtWithStamp(self) or "", filters.materials and self.bagsVersion or "", filters.sources and tostring(self:HasQuestieDB()) or "",
         self.indexVersion or 0 }, ":")
     return table.concat(parts, "|")
 end
@@ -943,11 +960,11 @@ function CS.CorpseSkill(level)
 end
 
 -- A search hit's recipes that pass the Filter menu, and whether this character has the profession of one
-local function Kept(self, list, filtered, me)
+local function Kept(self, list, passes, me)
     if not list then return nil end
     local kept, mine = {}, false
     for _, id in ipairs(list) do
-        if not filtered or self:PassesFilters(id) then
+        if not passes or passes(id) then
             kept[#kept + 1] = id
             mine = mine or self:SkillOf(me, self.recipes[id].p) ~= nil
         end
@@ -968,10 +985,10 @@ local reagentMemo = {}
 function CS:SearchReagentsByName(text)
     text = text:lower()
     local hits, names, uses, mine = {}, {}, {}, {}
-    local filtered, me = self:AnyFilter(), self.CharKey()
+    local passes, me = self:AnyFilter() and self:FilterTest(), self.CharKey()
     local ids = Matches(self, reagentMemo, text, self.usedIn, function(itemID, t) return ItemHas(self, itemID, t) end)
     for _, itemID in ipairs(ids) do
-        local list, ours = Kept(self, self:GetUses(itemID), filtered, me)
+        local list, ours = Kept(self, self:GetUses(itemID), passes, me)
         if list then
             hits[#hits + 1] = itemID
             names[itemID], uses[itemID], mine[itemID] = nameCache[itemID] or self:ItemName(itemID, true), #list, ours
@@ -987,10 +1004,10 @@ local recipeItemMemo = {}
 function CS:SearchRecipeItemsByName(text)
     text = text:lower()
     local hits, names, profs, mine = {}, {}, {}, {}
-    local filtered, me = self:AnyFilter(), self.CharKey()
+    local passes, me = self:AnyFilter() and self:FilterTest(), self.CharKey()
     local ids = Matches(self, recipeItemMemo, text, self.recipeItems, function(itemID, t) return ItemHas(self, itemID, t) end)
     for _, itemID in ipairs(ids) do
-        local taught, ours = Kept(self, self:GetTaught(itemID), filtered, me)
+        local taught, ours = Kept(self, self:GetTaught(itemID), passes, me)
         if taught and not self:TrainerInstead(itemID) then
             hits[#hits + 1] = itemID
             names[itemID], profs[itemID], mine[itemID] = nameCache[itemID] or self:ItemName(itemID, true),

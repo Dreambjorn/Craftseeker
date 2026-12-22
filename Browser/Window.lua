@@ -373,9 +373,9 @@ local homeKeep -- the start page lists the selected recipe, so it stays on the r
 
 -- A start-page section of recipes, by name, that pass the filters
 local function RecipeSection(list, title, ids)
-    local kept = {}
+    local kept, passes = {}, CS:FilterTest()
     for _, id in ipairs(ids) do
-        if CS:Shown(id) and CS:PassesFilters(id) then kept[#kept + 1] = id end
+        if CS:Shown(id) and passes(id) then kept[#kept + 1] = id end
     end
     if #kept == 0 then return end
     table.sort(kept, function(a, b) return (CS.recipes[a].n or "") < (CS.recipes[b].n or "") end)
@@ -406,9 +406,9 @@ local function Passing(ids, stamp)
     local hit = stamp and passing[ids]
     if hit and hit.stamp == stamp then return hit.kept end
     CS.filterUnsure = nil
-    local kept = {}
+    local kept, passes = {}, CS:FilterTest()
     for _, id in ipairs(ids) do
-        if CS:PassesFilters(id) then kept[#kept + 1] = id end
+        if passes(id) then kept[#kept + 1] = id end
     end
     passing[ids] = stamp and not CS.filterUnsure and { stamp = stamp, kept = kept } or nil
     return kept
@@ -1090,9 +1090,9 @@ function ProfessionSections(ids, reagentID, pickNone)
     local byProf, profs = {}, {}
     for _, id in ipairs(ids or {}) do viewRecipes[id] = true end
     if ids and CS:AnyFilter() then
-        local kept = {}
+        local kept, passes = {}, CS:FilterTest()
         for _, recipeID in ipairs(ids) do
-            if CS:PassesFilters(recipeID) then kept[#kept + 1] = recipeID end
+            if passes(recipeID) then kept[#kept + 1] = recipeID end
         end
         ids = kept
     end
