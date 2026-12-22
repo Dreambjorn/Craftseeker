@@ -479,15 +479,21 @@ local SORT_TIP = { "Sort", "Click a column title to sort by it, again to reverse
 local NEAR_LEVELS = 5
 local sourceFilter
 
+-- zones: a list, or a function that tells whether the zone of a key is among them; level: a text, or a function giving it
 local function Passes(zones, level)
     if not sourceFilter then return true end
     if sourceFilter.zone then
         local here = false
-        for _, z in ipairs(zones or {}) do
-            if CS.ZoneKey(z) == sourceFilter.zone then here = true end
+        if type(zones) == "function" then
+            here = zones(sourceFilter.zone)
+        else
+            for _, z in ipairs(zones or {}) do
+                if CS.ZoneKey(z) == sourceFilter.zone then here = true end
+            end
         end
         if not here then return false end
     end
+    if sourceFilter.level and type(level) == "function" then level = level() end
     local lo, hi = CS.LevelRange(level)
     if sourceFilter.level and lo then
         return hi >= sourceFilter.level - NEAR_LEVELS and lo <= sourceFilter.level + NEAR_LEVELS
@@ -884,8 +890,13 @@ local function AddGathering(itemID, rates, qs)
         end
     end
     if #list == 0 then return false end
-    -- a row's name, places and level; skinning lists hundreds of creatures, so only shown rows get them unless the
-    -- switches or a sort read every row
+    -- the game data's zones of a corpse, before players' join them
+    local function Places(npc)
+        local zones = CS:GetPlaces(npc)
+        return #zones == 0 and CS:NpcZones(npc) or zones
+    end
+    -- a row's name, places and level; skinning lists hundreds of creatures, so only shown rows get them. A sort or the
+    -- switches ask the rest for what they need alone
     local function Complete(g)
         -- for a corpse, a new table once anyone, or a look of ours, adds to what was seen
         local seen = g.kind == "k" and CS:SeenNpc(g.id)
@@ -893,8 +904,7 @@ local function AddGathering(itemID, rates, qs)
         g.seen = seen
         if g.kind == "k" then
             g.label = CS:NpcName(g.id) or CS:SeenNpcName(g.id) or ("NPC " .. g.id)
-            local entry = { zones = CS:GetPlaces(g.id), npc = g.id, level = CS:NpcLevel(g.id) }
-            if #entry.zones == 0 then entry.zones = CS:NpcZones(g.id) or {} end
+            local entry = { zones = Places(g.id), npc = g.id, level = CS:NpcLevel(g.id) }
             FillSeen(entry, g.id)
             g.zones, g.pin, g.level = entry.zones, CS.PinIn(entry.zones, entry.pin, CS:GetPin(g.id)), entry.level
         else
@@ -905,25 +915,38 @@ local function AddGathering(itemID, rates, qs)
             g.pin = CS.PinIn(g.zones, qpin, CS:SeenObjectPin(g.id))
         end
     end
+    local function LevelOf(g)
+        return CS.SeenLevel(CS:NpcLevel(g.id), CS:SeenNpcLevels(g.id))
+    end
     -- a node's skill levels, or a corpse's at its lowest level after its highest level when it has a range
     local function Levels(g)
         if g.p == "Cultivation" then return nil end
         if g.kind == "g" then return nil, CS:NodeSkill(g.id) end
-        local lo, hi = CS.LevelRange(g.level)
-        if g.kind ~= "k" or not lo then return nil end
+        local lo, hi = CS.LevelRange(g.kind == "k" and LevelOf(g))
+        if not lo then return nil end
         return hi ~= lo and hi or nil, CS.CorpseSkill(lo)
     end
-    local columns = { { function(g) return Lower(g.label) end },
+    local function ZoneOf(g)
+        if g.kind == "k" then return CS:RowZone(g.id, function() return Places(g.id) end) end
+        return g.zones[1]
+    end
+    local columns = { { function(g) return Lower(g.label or CS:NpcName(g.id)) end },
         { function(g) return ("%s%04d"):format(g.p or "", select(2, Levels(g)) or 0) end },
-        { function(g) return Lower(g.zones[1]) end }, { function(g) return CS.RateFloor(g.chance and g.chance / 100, g.k) end, true },
+        { function(g) return Lower(ZoneOf(g)) end }, { function(g) return CS.RateFloor(g.chance and g.chance / 100, g.k) end, true },
         { function(g) return g.k end, true }, default = 4 }
     local sortBy = SortChoice("gathering", columns)
     if sourceFilter or sortBy then
         -- chance and count need nothing more; names, places and levels do
         if sourceFilter or sortBy <= 3 then
-            for _, g in ipairs(list) do Complete(g) end
+            for _, g in ipairs(list) do
+                if g.kind ~= "k" or not CS:NpcName(g.id) then Complete(g) end
+            end
         end
-        list = Keep(list, function(g) return Passes(g.zones, g.level) end)
+        list = Keep(list, function(g)
+            if g.kind ~= "k" then return Passes(g.zones, g.level) end
+            return Passes(function(key) return CS:RowInZone(g.id, key, function() return Places(g.id) end) end,
+                function() return LevelOf(g) end)
+        end)
         if #list == 0 then return false end
         ApplySort(list, "gathering", columns)
     end
@@ -1377,12 +1400,17 @@ local function AddDrops(itemID, qs, heading, key)
     local all = list
     -- what players saw is asked again only when the generation moves: every Show more asked it of every shown row
     local generation = CS:SeenGeneration()
-    local function Fill(e)
+    -- the game data's zones of a light entry with the rest it lacks
+    local function Known(e)
         if e.source then
             CS:FillDropper(e.source)
             e.zones, e.pin, e.level, e.rank, e.source = e.source.zones, e.source.pin, e.source.level, e.source.rank, nil
             e.askedPin = true
         end
+        return e.zones
+    end
+    local function Fill(e)
+        Known(e)
         if not e.level and not e.levelAsked then
             local level, rank = CS:NpcLevel(e.npc)
             e.level, e.rank, e.levelAsked = level, e.rank or rank, true
@@ -1405,30 +1433,51 @@ local function AddDrops(itemID, qs, heading, key)
             e.row = nil
         end
     end
-    local columns = { { function(e) return Lower(e.name) end }, { function(e) return (CS.LevelRange(e.level)) end },
-        { function(e) return Lower(e.zones[1]) end }, { function(e) return CS.RateFloor(e.chance and e.chance / 100, e.kills) end, true },
+    -- the zone and level a row would show, asked of every row by the sorts and switches: read whole, they took 345 ms
+    local function FirstZone(e)
+        if e.generation == generation then return e.zones[1] end
+        return CS:RowZone(e.npc, function() return Known(e) end)
+    end
+    local function LevelOf(e)
+        if e.generation == generation then return e.level end
+        return CS.SeenLevel(e.level or CS:NpcLevel(e.npc), CS:SeenNpcLevels(e.npc))
+    end
+    local columns = { { function(e) return Lower(e.name) end }, { function(e) return (CS.LevelRange(LevelOf(e))) end },
+        { function(e) return Lower(FirstZone(e)) end }, { function(e) return CS.RateFloor(e.chance and e.chance / 100, e.kills) end, true },
         { function(e) return e.chance and e.kills end, true }, default = 4 }
-    -- rows past the table's fold aren't built: a reagent can drop from hundreds of creatures, redrawn on every loot;
-    -- the switches and a level or zone sort need every row's level and places, so only then are all completed
+    -- rows past the table's fold aren't built: a reagent can drop from hundreds of creatures, redrawn on every loot
     local sortBy, descending = SortChoice(key, columns)
     -- the order is kept until the zone, the sort or a shown row's name or zone changes: Aquamarine's 1,700 creatures
-    -- took 3.7 ms a redraw. Not with the switches or a level or zone sort, which fill in every row first. No zone here
+    -- took 3.7 ms a redraw. Not with the switches or a level or zone sort, which follow what players saw. No zone here
     -- (a cave the map can't place) keys an order of its own
     local order = not sourceFilter and sortBy ~= 2 and sortBy ~= 3
         and (tostring(here) .. "|" .. tostring(sortBy) .. tostring(descending))
     if not order or all.sortedIn ~= order then
+        local First = ZoneOf
+        if not order then
+            for _, e in ipairs(list) do
+                if e.name == "NPC " .. e.npc then Complete(e) end
+            end
+            -- each row's own zone settles ties too, or the order changed once more rows were read; asked of those alone
+            local first = {}
+            First = function(e)
+                if first[e] == nil then first[e] = FirstZone(e) or false end
+                return first[e]
+            end
+        end
         table.sort(list, function(a, b)
             if (a.chance or -1) ~= (b.chance or -1) then return (a.chance or -1) > (b.chance or -1) end
-            local ah, bh = ZoneOf(a) == here, ZoneOf(b) == here
+            local ah, bh = First(a) == here, First(b) == here
             if ah ~= bh then return ah end
             if a.name ~= b.name then return a.name < b.name end
             return a.npc < b.npc
         end)
         if sourceFilter or sortBy then
-            if sourceFilter or sortBy == 2 or sortBy == 3 then
-                for _, e in ipairs(list) do Complete(e) end
-            end
-            list = Keep(list, function(e) return Passes(e.zones, e.level) end)
+            list = Keep(list, function(e)
+                if e.generation == generation then return Passes(e.zones, e.level) end
+                return Passes(function(key) return CS:RowInZone(e.npc, key, function() return Known(e) end) end,
+                    function() return LevelOf(e) end)
+            end)
             if #list == 0 then return false end
             ApplySort(list, key, columns)
         end

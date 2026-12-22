@@ -458,25 +458,28 @@ end
 -- has one per map), and the lowest (sureLo) and highest (sureHi) level that we or two players saw.
 -- Kept until players' data changes or we learn the creature again: a table can ask for hundreds of creatures per redraw.
 -- An arrival forgets only the creatures whose texts it changed, by what was last read of each install
-local seenCache, seenZones, seenFaction, seenVersion = {}, {}, {}, nil
+local seenCache, seenZones, seenFaction, seenLevels, seenVersion = {}, {}, {}, {}, nil
 local seenGeneration = 0 -- grows whenever an answer may have been forgotten
 local seenNpcsOf, seenWho, seenLean = {}, {}, nil
 
 -- nil forgets every creature
 function CS:ForgetSeenNpc(npc)
     seenGeneration = seenGeneration + 1
-    if npc then seenCache[npc], seenZones[npc], seenFaction[npc] = nil, nil, nil else wipe(seenCache) wipe(seenZones) wipe(seenFaction) end
+    for _, kept in ipairs({ seenCache, seenZones, seenFaction, seenLevels }) do
+        if npc then kept[npc] = nil else wipe(kept) end
+    end
 end
 
 local NONE = {}
 local function Forget(old, new, all)
-    if not next(seenCache) and not next(seenZones) and not next(seenFaction) then return end
+    if not (next(seenCache) or next(seenZones) or next(seenFaction) or next(seenLevels)) then return end
+    local function Drop(npc) seenCache[npc], seenZones[npc], seenFaction[npc], seenLevels[npc] = nil, nil, nil, nil end
     old, new = old or NONE, new or NONE
     for npc, text in pairs(old) do
-        if all or new[npc] ~= text then seenCache[npc], seenZones[npc], seenFaction[npc] = nil, nil, nil end
+        if all or new[npc] ~= text then Drop(npc) end
     end
     for npc, text in pairs(new) do
-        if all or old[npc] ~= text then seenCache[npc], seenZones[npc], seenFaction[npc] = nil, nil, nil end
+        if all or old[npc] ~= text then Drop(npc) end
     end
 end
 
@@ -611,24 +614,43 @@ function CS:SeenGeneration()
     return seenGeneration
 end
 
+-- The levels of one creature, added up text by text from our own record
+local levels = { lows = {}, highs = {} }
+local function StartLevels(own)
+    levels.lo, levels.hi = own and own.lo, own and own.hi
+    wipe(levels.lows)
+    wipe(levels.highs)
+end
+local function AddLevels(lo, hi, who)
+    if lo then Note(levels.lows, lo, who) end
+    if hi then Note(levels.highs, -hi, who) end
+    if lo and (not levels.lo or lo < levels.lo) then levels.lo = lo end
+    if hi and (not levels.hi or hi > levels.hi) then levels.hi = hi end
+end
+-- "lo-hi", then the lowest and highest that we or two players saw
+local function EndLevels(own)
+    local lo, hi, low, high = levels.lo, levels.hi, levels.lows.second, levels.highs.second
+    local sureLo, sureHi = own and own.lo, own and own.hi
+    if low then sureLo = math.min(sureLo or low, low) end
+    if high then sureHi = math.max(sureHi or -high, -high) end
+    return lo and (hi and hi > lo and (lo .. "-" .. hi) or tostring(lo)) or nil, sureLo, sureHi
+end
+
 function CS:SeenNpc(npc)
     if seenVersion ~= (self.sourceVersion and self.sourceVersion.shared or 0) then SeenCurrent(self) end
     local hit = seenCache[npc]
     if hit then return hit end
     local own = self.data.npcs[npc]
-    local name, lo, hi, pins = own and own.n, own and own.lo, own and own.hi, {}
+    local name, pins = own and own.n, {}
     if own and own.p then AddPin(pins, own.p) end
     local rank, faction = own and own.r, own and own.f
-    local sureLo, sureHi, lows, highs = lo, hi, {}, {}
+    StartLevels(own)
     local function Add(text, who)
         local e = self.ReadNpc(text, true)
         if e then
             if e.p then AddPin(pins, e.p) end
             name, rank, faction = name or e.n, rank or e.r, faction or e.f
-            if e.lo then Note(lows, e.lo, who) end
-            if e.hi then Note(highs, -e.hi, who) end
-            if e.lo and (not lo or e.lo < lo) then lo = e.lo end
-            if e.hi and (not hi or e.hi > hi) then hi = e.hi end
+            AddLevels(e.lo, e.hi, who)
         end
     end
     -- by sender like SharedProof, so one player's several installs count once
@@ -637,10 +659,8 @@ function CS:SeenNpc(npc)
         if text then Add(text, peer.from or install) end
     end
     for who, text in (self:GetModule("Share").LeanNpcs()[npc] or ""):gmatch("([^\n]*)\t([^\n]*)") do Add(text, who) end
-    if lows.second then sureLo = math.min(sureLo or lows.second, lows.second) end
-    if highs.second then sureHi = math.max(sureHi or -highs.second, -highs.second) end
+    local level, sureLo, sureHi = EndLevels(own)
     local zones = seenZones[npc] or SeenZones(self, npc)
-    local level = lo and (hi and hi > lo and (lo .. "-" .. hi) or tostring(lo)) or nil
     hit = { name = name, level = level, zones = zones, pin = pins[1],
         rank = SEEN_RANK[rank or 0], faction = faction, sureLo = sureLo, sureHi = sureHi }
     seenCache[npc] = hit
@@ -685,6 +705,57 @@ function SeenZones(self, npc)
     table.sort(zones, function(a, b) return times[a] > times[b] or times[a] == times[b] and a < b end)
     seenZones[npc] = zones
     return zones
+end
+
+-- A level in a creature's text, 0 for none, as ReadNpc has it
+local function Known(text)
+    local n = tonumber(text)
+    return n ~= 0 and n or nil
+end
+
+-- SeenNpc's level, sureLo and sureHi alone, for CS.SeenLevel. Kept and forgotten with SeenNpc's answers
+function CS:SeenNpcLevels(npc)
+    if seenVersion ~= (self.sourceVersion and self.sourceVersion.shared or 0) then SeenCurrent(self) end
+    local hit = seenCache[npc] or seenLevels[npc]
+    if hit then return hit end
+    local own = self.data.npcs[npc]
+    StartLevels(own)
+    for install, peer in pairs(self.data.peers) do
+        local text = peer.npcs and peer.npcs[npc]
+        local lo, hi = (text or ""):match("^[^,]*,([^,]*),([^,]*),")
+        if lo then AddLevels(Known(lo), Known(hi), peer.from or install) end
+    end
+    for who, lo, hi in (self:GetModule("Share").LeanNpcs()[npc] or ""):gmatch("([^\t\n]*)\t[^,\n]*,([^,\n]*),([^,\n]*),[^\n]*") do
+        AddLevels(Known(lo), Known(hi), who)
+    end
+    hit = {}
+    hit.level, hit.sureLo, hit.sureHi = EndLevels(own)
+    seenLevels[npc] = hit
+    return hit
+end
+
+-- What a table's row shows of a creature, one column at a time: a sort or a switch asks it of every row, and reading
+-- them whole took a page 345 ms. known() gives the game data's zones, asked only when players' don't settle it.
+-- The first zone:
+function CS:RowZone(npc, known)
+    local seen = self:SeenNpcZones(npc)
+    local zone = seen[1]
+    if zone and zone ~= "?" and zone ~= "" and not IsWide(zone) then return zone end
+    local zones = known()
+    return (zone and self.JoinZones(seen, zones) or zones)[1]
+end
+
+-- Whether the zone with this ZoneKey is among them
+function CS:RowInZone(npc, key, known)
+    local seen = self:SeenNpcZones(npc)
+    for _, zone in ipairs(seen) do
+        if CS.ZoneKey(zone) == key and not IsWide(zone) then return true end
+    end
+    local zones = known()
+    for _, zone in ipairs(seen[1] and self.JoinZones(seen, zones) or zones) do
+        if CS.ZoneKey(zone) == key then return true end
+    end
+    return false
 end
 
 -- SeenNpc(npc).faction, reading each text only up to the first faction found: every vendor list asks it of each

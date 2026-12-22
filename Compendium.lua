@@ -230,6 +230,7 @@ local function NpcZones(npc)
     if #zones == 0 then zones = CS:NpcZones(npc) or {} end
     hit = CS.JoinZones(CS:SeenNpcZones(npc), zones)
     npcZones[npc] = hit
+    CS:SeenNpcLevels(npc) -- read ahead for the pages' level sort and switch, or the first page to ask reads them all
     return hit
 end
 
