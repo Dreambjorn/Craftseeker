@@ -7,25 +7,25 @@ generated from the sources below. Tables are named as `Data.lua` defines them. E
 
 | Table | What it holds | Sources | Licence of the table |
 | --- | --- | --- | --- |
-| `BUILTIN_RATES` | Drop rates of recipe items and clams, with creature names | Drop Tables, Polestar Recorder sessions, EG Link | CC BY-SA 4.0 |
+| `BUILTIN_RATES` | Drop rates of recipe items and clams, with creature names | Drop Tables, Polestar Recorder sessions; names as in `BUILTIN_NAMES` | CC BY-SA 4.0 |
 | `BUILTIN_DT`, `BUILTIN_DT_HEARD`, `BUILTIN_DT_ITEMS`, `BUILTIN_DT_IDS` | Drop Tables' loot counts behind `BUILTIN_RATES`, per creature and per install, the installs Craftseeker users heard in game since, and which items they list in full | Drop Tables, Craftseeker users | CC BY-SA 4.0 |
 | `BUILTIN_GATHER` | Gathering rates of reagents: skinned creatures, mining and herb nodes, chests | Drop Tables (skinning), Polestar Recorder sessions (objects) | CC BY-SA 4.0 |
 | `BUILTIN_INSTALLS`, `BUILTIN_COPIES_READ` | Loot and gathering counts, kept apart per Craftseeker install as it last shared them, so the addon counts each install once, and how new each install's data was when read | Craftseeker users | MIT |
 | `BUILTIN_SEEN_ZONES`, `BUILTIN_INSTALL_ZONES`, `BUILTIN_SEEN_ZONE_NAMES` | Where players saw each creature, added up, with each install's own part and the zone names they number | Craftseeker users | MIT |
 | `BUILTIN_PLACES` | Where each creature is | Drop Tables, AllTheThings, Craftseeker users | CC BY-SA 4.0 |
-| `BUILTIN_TRAINERS`, `BUILTIN_TRAINERS_HONORED`, `BUILTIN_VENDORS`, `BUILTIN_HONORED`, `BUILTIN_LIMITED` | Trainers and vendors, with prices, the ones at Honored apart, places and stock that sells out | EG Link, Craftseeker users, game client, WhatsTraining (MIT); the Salt Shaker's Tanaris trainer from Wowhead's WoW: Forever pages | CC BY 4.0; facts |
-| `BUILTIN_QUESTS` | Quests that teach recipes, with givers and places | AllTheThings; the givers and names it lacks from Craftseeker users, else Polestar's forever-db, and the names none of them has from WhatsTraining | MIT; facts |
+| `BUILTIN_TRAINERS`, `BUILTIN_TRAINERS_HONORED`, `BUILTIN_VENDORS`, `BUILTIN_HONORED`, `BUILTIN_LIMITED` | Trainers and vendors, with prices, the ones at Honored apart, places and stock that sells out | EG Link, Craftseeker users, game client, WhatsTraining (MIT); names as in `BUILTIN_NAMES`; the Salt Shaker's Tanaris trainer from Wowhead's WoW: Forever pages | CC BY 4.0; facts |
+| `BUILTIN_QUESTS` | Quests that teach recipes, with givers and places | AllTheThings; the givers it lacks from Craftseeker users, else Polestar's forever-db; the names it lacks from Polestar's forever-db, else WhatsTraining, else Craftseeker users | MIT; facts |
 | `BUILTIN_AH` | Recipe items seen for sale on a WoW: Forever auction house | Profitmancer's public auction scans, item ids only | facts |
 | `BUILTIN_TRAINED_BY` | Which trainers teach a recipe no player saw taught: the regular ones, or a specialization or special trainer | AllTheThings | MIT |
 | `BUILTIN_PINS` | Map pins | EG Link, AllTheThings, Craftseeker users | CC BY 4.0 |
 | `BUILTIN_SOURCES` | How each recipe is learned | WhatsTraining | MIT |
-| `BUILTIN_LEARNED_AT` | Objects and creatures players learned a recipe from, with no trainer, recipe item or quest | Craftseeker users | MIT |
+| `BUILTIN_LEARNED_AT` | Objects and creatures players learned a recipe from, with no trainer, recipe item or quest | Craftseeker users; creature names as in `BUILTIN_NAMES` | MIT |
 | `BUILTIN_COSTS` | What vendors ask besides money: tokens, items or currency | Craftseeker users, AllTheThings, WhatsTraining | MIT |
-| `BUILTIN_ITEM_SOURCES`, `BUILTIN_OBJECTS`, `BUILTIN_REWARDS` | Creatures, vendors, objects, quests and containers each recipe item and reagent comes from | AllTheThings, Craftseeker users, Drop Tables (the creatures seen dropping clams and other containers); the dragonscales' and clams' droppers and the Undermine Satchel from Wowhead's WoW: Forever loot counts; object names no other source has from Polestar's forever-db, and a few from Wowhead's WoW: Forever pages | MIT; facts |
+| `BUILTIN_ITEM_SOURCES`, `BUILTIN_OBJECTS`, `BUILTIN_REWARDS` | Creatures, vendors, objects, quests and containers each recipe item and reagent comes from | AllTheThings, Craftseeker users, Drop Tables (the creatures seen dropping clams and other containers); the dragonscales' and clams' droppers and the Undermine Satchel from Wowhead's WoW: Forever loot counts; quest and object names AllTheThings lacks from Polestar's forever-db before Craftseeker users, and a few object names from Wowhead's WoW: Forever pages | MIT; facts |
 | `BUILTIN_FISH_SKILL`, `BUILTIN_FISH_AREAS` | Fishing skill each zone needs, and its areas that differ | cmangos classic-db, OneCast | facts |
 | `BUILTIN_FISH` | Zones each reagent and recipe item is fished in | AllTheThings, WhatsTraining (recipe items); Deviate Fish, Raw Plated Armorfish, Raw Sunscale Salmon, Bloated Rockscale Cod and Big-mouth Clam from Wowhead's WoW: Forever catch counts | MIT; facts |
 | `BUILTIN_NODES`, `BUILTIN_NODE_ZONES`, `BUILTIN_NODE_SKILL` | Which profession opens each herb and ore node, the skill it needs, and the maps it grows on | GatherLite | MIT |
-| `BUILTIN_NAMES`, `BUILTIN_LEVELS` | Creature names, levels, ranks and factions | AllTheThings, Drop Tables, EG Link, game client, Craftseeker users; names and levels no other source has from Polestar's forever-db, and a few names from Wowhead's WoW: Forever pages | CC BY-SA 4.0 |
+| `BUILTIN_NAMES`, `BUILTIN_LEVELS` | Creature names, levels, ranks and factions | Names: EG Link's English creature details, a few from Wowhead's WoW: Forever pages, AllTheThings, the game client, Polestar's forever-db, then the ones players recorded in EG Link, Craftseeker and Drop Tables. The rest: Drop Tables, AllTheThings, game client, Craftseeker users, and levels no other source has from Polestar's forever-db | CC BY-SA 4.0 |
 | `BUILTIN`, `BUILTIN_ITEMS`, `BUILTIN_SOURCE_ITEMS`, `BUILTIN_LEARNED_WITH`, `BUILTIN_SKILL`, `BUILTIN_AREAMAPS`, `BUILTIN_CLASS`, `BUILTIN_CLASS_SIDE`, `BUILTIN_POISON_LEVELS`, `BUILTIN_COST_ITEMS`, `BUILTIN_INSTANCES`, `BUILTIN_CATEGORIES`, `BUILTIN_CATEGORY` | Recipes, items, the containers and devices reagents come from, recipes learned with another, skill colours, zone maps, class spells and those only one faction learns, the level each poison is taught at, the tokens vendors ask for, dungeon and raid names, profession window categories | Game client | Game data |
 | `BUILTIN_REQUIRES`, `BUILTIN_TOOL_ITEMS`, `BUILTIN_STATIONS` | The tools and crafting station each recipe needs, which of those are stations, and the items they are or are placed by | Game client | Game data |
 | `BUILTIN_GEAR`, `BUILTIN_GEAR_NAMES` | Quality and item level of gear, for the disenchant tiers of items the game hasn't loaded yet, and the names of gear players disenchanted | Game client | Game data |
@@ -106,9 +106,10 @@ Contains data from "Polestar Recorder sessions" by the Polestar authors, https:/
 Polestar's WoW: Forever database by the Polestar authors, https://github.com/fitzforge/polestar (`forever-db/data`),
 licensed under GPL-3.0. Facts only: no data file or code of it is shipped.
 
-- Used in: `BUILTIN_QUESTS` (quest givers and names that AllTheThings and Craftseeker users lack), `BUILTIN_NAMES`,
-  `BUILTIN_TRAINERS`, `BUILTIN_VENDORS` and `BUILTIN_LEVELS` (creature names and levels no other source has) and
-  `BUILTIN_OBJECTS` (names of chests and nodes no other source has).
+- Used in: `BUILTIN_QUESTS` and `BUILTIN_REWARDS` (quest names AllTheThings lacks, and givers Craftseeker users lack too),
+  `BUILTIN_NAMES`, `BUILTIN_RATES`, `BUILTIN_TRAINERS`, `BUILTIN_VENDORS` and `BUILTIN_LEARNED_AT` (creature names EG Link's
+  English details, AllTheThings and the game client lack), `BUILTIN_LEVELS` (levels no other source has) and `BUILTIN_OBJECTS`
+  (names of chests and nodes AllTheThings lacks).
 - Changed by Craftseeker: only quest ids, titles, giver ids, creature names and level ranges and object names taken;
   givers only from quests a creature offers.
 
