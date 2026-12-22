@@ -181,6 +181,7 @@ function CS:OnInitialize()
     self.db = LibStub("AceDB-3.0"):New("CraftseekerDB", defaults, true)
     self.data = self.db.global
     self.data.settings.sources = nil -- source tracking is always on now; the old switch is dropped
+    self.data.profileReport = nil -- the profiler keeps its last runs now, each with its report
     self.data.settings.dt, self.data.settings.fd = true, true -- other loot addons are always read; the switch is gone
     if self.unread then
         self.data.settings.share = false -- nothing of this session is kept, so nothing is offered
@@ -228,7 +229,6 @@ function CS:OnEnable()
     -- then the compendium's index, so its first opening doesn't wait: a little each frame, as behind the loading screen
     -- its 0.7 s would lengthen every login and reload
     self:ReagentIndex(function()
-        self.readyAt.index = self.readyAt.index or GetTimePreciseSec()
         -- then the window's frames, hidden, out of combat
         local ticker
         ticker = C_Timer.NewTicker(0, function()

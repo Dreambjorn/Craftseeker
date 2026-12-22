@@ -524,6 +524,7 @@ function CS:ReagentIndex(done)
         index, builtAt = { byZone = byZone, zones = zones, ways = job.ways, lookup = lookup, allWays = allWays,
             profs = job.profs }, GetTime()
         building = nil
+        CS.readyAt.index = CS.readyAt.index or GetTimePreciseSec()
         if job.short then RenewWithCopies(index) end
         if job.done then job.done() end
         if CS.OnIndexProgress then CS.OnIndexProgress() end

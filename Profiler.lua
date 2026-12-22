@@ -2,13 +2,14 @@
 local _, CS = ...
 
 local Profiler = { active = false, stats = {}, depth = 0, childMs = {}, childKB = {}, originals = {}, hitches = {},
-    labels = {}, tallies = {}, notes = {} }
+    labels = {}, tallies = {}, notes = {}, picks = {} }
 CS.Profiler = Profiler
 
 local HITCH_MS = 25  -- a frame this long is logged with what Craftseeker did in it
 local BUSY_MS = 16   -- Craftseeker alone taking a 60 fps frame's whole budget
 local HITCH_MAX = 15
 local TOP = 12
+local RUNS = 10     -- finished runs kept in SavedVariables, to compare two
 -- Library methods embedded in the addon and its modules; wrapping them would only add noise
 local SKIP = { NewModule = true, GetModule = true, GetName = true, Enable = true, Disable = true, EnableModule = true,
     DisableModule = true, SetDefaultModuleLibraries = true, SetDefaultModuleState = true, SetDefaultModulePrototype = true,
@@ -43,7 +44,7 @@ local function CurrentFrame()
         frame.at, frame.ms, frame.kb, frame.mem, frame.done = now, 0, 0, collectgarbage("count"), false
         frame.stage = nil
         -- measured from login: the loading screen's one long frame has its own report line
-        frame.loading = Profiler.fromLogin and not CS.loadingMs
+        frame.loading = Profiler.fromLogin and not CS.loadingMs or Profiler.pausedAt ~= nil
         wipe(frame.self)
         wipe(frame.roots)
     end
@@ -152,11 +153,17 @@ local function KeepHitch(hitch)
 end
 
 -- Counts a finished frame once; its length in ms is known only when the next one begins, never for the one Stop ends.
--- Listed when it was long, or when Craftseeker alone took a frame's budget: so the frame Stop ends shows too
+-- Listed, and then returned, when it was long, or when Craftseeker alone took a frame's budget: so the frame Stop ends
+-- shows too
 local function CloseFrame(f, length)
     if f.done then return end
     f.done = true
-    if f.loading then return end
+    if f.loading then
+        if Profiler.screens > 0 then
+            Profiler.screenMs, Profiler.screenKB = Profiler.screenMs + f.ms, Profiler.screenKB + f.kb
+        end
+        return
+    end
     Profiler.frames = Profiler.frames + 1
     Profiler.frameSum = Profiler.frameSum + f.ms
     if f.ms > Profiler.framePeak then Profiler.framePeak = f.ms end
@@ -172,9 +179,38 @@ local function CloseFrame(f, length)
     for label, ms in pairs(f.roots) do
         if ms > rootMs then root, rootMs = label, ms end
     end
-    KeepHitch({ at = f.at - Profiler.startedAt, frame = length, ms = f.ms, kb = f.kb, grown = frame.mem - f.mem,
+    local hitch = { at = f.at - Profiler.startedAt, frame = length, ms = f.ms, kb = f.kb, grown = frame.mem - f.mem,
         top = #parts > 0 and table.concat(parts, ", ") or "nothing",
-        from = root and ("%s %.1f ms"):format(root, rootMs) or nil, page = Profiler.Page and Profiler.Page(), stage = f.stage })
+        from = root and ("%s %.1f ms"):format(root, rootMs) or nil, page = Profiler.Page and Profiler.Page(), stage = f.stage }
+    KeepHitch(hitch)
+    return hitch
+end
+
+-- The game's own count for the tick that just ended: its whole length, all addons' part, the busiest three
+local function GameReading()
+    if not C_AddOnProfiler.IsEnabled() then return end
+    local last, top = Enum.AddOnProfilerMetric.LastTime, {}
+    for _, r in ipairs(C_AddOnProfiler.GetTopKAddOnsForMetric(last, 3)) do
+        if r.metricValue >= 0.1 then top[#top + 1] = ("%s %.1f ms"):format(r.addOnName, r.metricValue) end
+    end
+    return { tick = C_AddOnProfiler.GetApplicationMetric(last), ms = C_AddOnProfiler.GetOverallMetric(last),
+        top = table.concat(top, ", ") }
+end
+
+-- The reading is that frame's when its tick is as long; it can also come a frame late, so one that isn't waits for the next
+local late
+local function Off(hitch) return math.abs(hitch.game.tick - hitch.frame) end
+local function Unsure(hitch) return Off(hitch) > math.max(2, hitch.frame * 0.1) end
+
+local function AddReading(hitch)
+    if not (hitch or late) then return end
+    local game = GameReading()
+    if late and game and math.abs(game.tick - late.frame) < Off(late) then late.game = game end
+    late = nil
+    if hitch and hitch.frame and game then
+        hitch.game = game
+        if Unsure(hitch) then late = hitch end
+    end
 end
 
 -- elapsed is the length of the frame before this one, so it belongs to the work done then
@@ -183,7 +219,28 @@ ticker:Hide()
 ticker:SetScript("OnUpdate", function(_, elapsed)
     Profiler.depth = 0
     CurrentFrame()
-    CloseFrame(before, elapsed * 1000)
+    AddReading(CloseFrame(before, elapsed * 1000))
+end)
+
+-- A loading screen while measuring, login's own apart: its frames and seconds don't count, its work shows in the tables.
+-- GetTime stands still behind it, so its length comes from the other clock
+local function Pause()
+    if Profiler.pausedAt or Profiler.fromLogin and not CS.loadingMs then return end
+    CurrentFrame().loading = true
+    Profiler.pausedAt, Profiler.pausedFrom, Profiler.screens = GetTime(), GetTimePreciseSec(), Profiler.screens + 1
+end
+
+local function Resume()
+    if not Profiler.pausedAt then return end
+    CurrentFrame() -- the frame that ends it is its last
+    local seconds = GetTimePreciseSec() - Profiler.pausedFrom
+    Profiler.pausedAt, Profiler.startedAt = nil, Profiler.startedAt + seconds
+    Profiler.screenSeconds = Profiler.screenSeconds + seconds
+end
+
+local screens = CreateFrame("Frame")
+screens:SetScript("OnEvent", function(_, event)
+    if event == "LOADING_SCREEN_ENABLED" then Pause() else Resume() end
 end)
 
 local function AddonMemory()
@@ -204,18 +261,25 @@ function Profiler:Start(fromLogin)
     wipe(self.tallies)
     wipe(self.notes)
     self.frames, self.frameSum, self.framePeak, self.depth, self.busy = 0, 0, 0, 0, 0
-    self.startedAt, self.stoppedAt = GetTime(), nil
+    self.screens, self.screenSeconds, self.screenMs, self.screenKB, self.pausedAt = 0, 0, 0, 0, nil
+    self.startedAt, self.stoppedAt, self.leaving, late = GetTime(), nil, nil, nil
     self.memAtStart, self.memAtStop = AddonMemory(), nil
     -- this frame holds the stall, and the one before ran unmeasured: neither counts
     CurrentFrame().done, before.done = true, true
     self.active = true
     ticker:Show()
+    screens:RegisterEvent("LOADING_SCREEN_ENABLED")
+    screens:RegisterEvent("LOADING_SCREEN_DISABLED")
+    -- a reload or logout keeps the run too; called before the settings lose their default values, which the report reads
+    CS.db.RegisterCallback(self, "OnDatabaseShutdown", function() self:Stop(true) end)
 end
 
-function Profiler:Stop()
+-- leaving: the interface goes away, so no cleanup or memory reading to make that longer
+function Profiler:Stop(leaving)
     if not self.active then return end
-    self.active, self.stoppedAt = false, GetTime()
+    self.active, self.stoppedAt, self.leaving = false, self.pausedAt or GetTime(), leaving
     ticker:Hide()
+    screens:UnregisterAllEvents()
     for i = #self.originals, 1, -1 do
         local t, key, fn, wrapped = unpack(self.originals[i])
         if t[key] == wrapped then t[key] = fn end
@@ -223,25 +287,38 @@ function Profiler:Stop()
     wipe(self.originals)
     -- the frame before may still wait for its length; this one has none yet
     CurrentFrame()
-    CloseFrame(before, GetTickTime() * 1000)
+    AddReading(CloseFrame(before, GetTickTime() * 1000))
     CloseFrame(frame)
+    self.pausedAt = nil
+    if leaving then return self:SaveRun() end
     local full = AddonMemory()
     collectgarbage("collect")
     self.memAtStop = AddonMemory()
     self.cleared = math.max(full - self.memAtStop, 0)
-    CS.data.profileReport = self:ReportLines()
+    self:SaveRun()
     self:Refresh()
+end
+
+-- The game's count leaves out what a click runs: a page that took Craftseeker 205 ms showed 0.3 for all addons
+local function Clicked(h) return h.game.ms + 1 < h.ms end
+
+-- All addons' part of a slow frame and the busiest of them, by the game's count
+local function GameText(h)
+    if not h.game then return "unknown" end
+    return ("%.1f ms%s%s%s"):format(h.game.ms, Clicked(h) and " besides the click" or "", h.game.top ~= "" and (" (%s)"):format(h.game.top) or "",
+        Unsure(h) and (", unsure: the game's count is of a %.0f ms frame"):format(h.game.tick) or "")
 end
 
 -- The measured numbers, for the window and the saved report
 function Profiler:Summary()
-    local seconds = math.max((self.stoppedAt or GetTime()) - (self.startedAt or GetTime()), 0.001)
+    local seconds = math.max((self.stoppedAt or self.pausedAt or GetTime()) - (self.startedAt or GetTime()), 0.001)
     local list, totalKB = {}, 0
     for _, s in pairs(self.stats) do
         list[#list + 1] = s
         totalKB = totalKB + s.kb
     end
     local frames = self.frames or 0
+    totalKB = math.max(totalKB - (self.screenKB or 0), 0)
     return { seconds = seconds, frames = frames, list = list, totalKB = totalKB,
         avg = frames > 0 and self.frameSum / frames or 0, peak = self.framePeak or 0, busy = self.busy or 0 }
 end
@@ -260,28 +337,63 @@ function Profiler:ReadyLine()
         When(ready.window))
 end
 
--- Plain text lines kept in SavedVariables as profileReport, for reading after a /reload
-function Profiler:ReportLines()
-    local s = self:Summary()
-    local version = C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata("Craftseeker", "Version") or "?"
+local function Version()
+    return C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata("Craftseeker", "Version") or "?"
+end
+
+local function DataLine()
     local function Count(t)
         local n = 0
         for _ in pairs(t or {}) do n = n + 1 end
         return n
     end
     local data = CS.data
+    return ("%d recipes, %d other users, %d other loot addon peers, %d Drop Tables creatures, %d creatures seen"):format(
+        Count(CS.recipes), Count(data.peers), Count(data.bridges.fdSaved), Count(data.bridges.dt), Count(data.npcs))
+end
+
+-- What the player set that changes how much work a page is
+local SWITCHES = { { "zoneOnly", "this zone only" }, { "nearLevel", "creatures near your level" },
+    { "opposite", "opposite faction" }, { "unconfirmed", "unconfirmed recipes" }, { "others", "other professions" },
+    { "tooltip", "tooltip line" }, { "share", "sharing" }, { "reopen", "reopen where left" }, { "debug", "debug messages" } }
+local function SettingsLine()
+    local settings = CS.data.settings
+    local function List(parts)
+        table.sort(parts)
+        return #parts > 0 and table.concat(parts, ", ") or "none"
+    end
+    local sorts, on, filters = {}, {}, {}
+    for key, pick in pairs(settings.sorts) do
+        sorts[#sorts + 1] = ("%s by column %d%s"):format(key, pick[1], pick[2] and " reversed" or "")
+    end
+    for _, switch in ipairs(SWITCHES) do
+        if settings[switch[1]] then on[#on + 1] = switch[2] end
+    end
+    for key in pairs(settings.filters) do filters[#filters + 1] = tostring(key) end
+    return ("sorted tables: %s; switched on: %s; filters: %s"):format(List(sorts), List(on), List(filters))
+end
+
+-- The run as plain text lines, kept with it
+function Profiler:ReportLines()
+    local s = self:Summary()
     local lines = {
         ("Craftseeker profile %s, %.0f s, %d frames%s"):format(date("%Y-%m-%d %H:%M"), s.seconds, s.frames,
             self.fromLogin and ", measured from the reload or login" or ""),
-        ("Version %s, client %s"):format(version, (GetBuildInfo())),
-        ("Data: %d recipes, %d other users, %d other loot addon peers, %d Drop Tables creatures, %d creatures seen"):format(
-            Count(CS.recipes), Count(data.peers), Count(data.bridges.fdSaved), Count(data.bridges.dt), Count(data.npcs)),
+        ("Version %s, client %s"):format(Version(), (GetBuildInfo())),
+        "Data: " .. DataLine(),
+        "Settings: " .. SettingsLine(),
+        self.leaving and ("Addon memory %.1f MB at start without garbage; a reload or logout ended it, so none was read then")
+            :format(self.memAtStart) or
         self.memAtStop and ("Addon memory without garbage: %.1f MB at start, %.1f MB at stop; stop cleared %.1f MB of garbage")
             :format(self.memAtStart, self.memAtStop, self.cleared)
             or ("Addon memory %.1f MB at start without garbage, %.1f MB now with it"):format(self.memAtStart or 0, AddonMemory()),
         ("Craftseeker Lua avg %.3f ms/frame, peak %.1f ms, %d frames over %d ms; allocated %.1f MB, %.0f KB/s"):format(
             s.avg, s.peak, s.busy, BUSY_MS, s.totalKB / 1024, s.totalKB / s.seconds),
     }
+    if (self.screens or 0) > 0 then
+        lines[#lines + 1] = ("Loading screens left out: %d, %.1f s, with %.1f ms of Craftseeker work"):format(self.screens,
+            self.screenSeconds, self.screenMs)
+    end
     local loadingMs, ended, there = CS:WarmLoading()
     lines[#lines + 1] = ("Warm-up behind the loading screen: %.0f ms, %s; %s"):format(loadingMs,
         not ended and "still running" or there and "finished there" or "finished after it",
@@ -321,12 +433,117 @@ function Profiler:ReportLines()
     Rows("Most garbage", "kb")
     lines[#lines + 1] = ("Frames of %d ms or more, or with %d ms of Craftseeker work (the %d it worked longest in)"):format(
         HITCH_MS, BUSY_MS, HITCH_MAX)
+    if #self.hitches > 0 then
+        lines[#lines + 1] = "All addons' time is the game's count: it leaves out clicks, and puts shared library work under the addon that loaded"
+            .. " the library first"
+    end
     for _, h in ipairs(self.hitches) do
-        lines[#lines + 1] = ("- at %.1f s: %s, Craftseeker %.1f ms and %.0f KB, all addons %s;%s%s%s busiest: %s"):format(
-            h.at, h.frame and ("frame %.0f ms"):format(h.frame) or "frame length unknown", h.ms, h.kb, h.grown < 0 and ("gc freed " .. math.floor(-h.grown) .. " KB")
+        lines[#lines + 1] = ("- at %.1f s: %s, Craftseeker %.1f ms and %.0f KB, all addons %s, memory %s;%s%s%s Craftseeker ran: %s"):format(
+            h.at, h.frame and ("frame %.0f ms"):format(h.frame) or "frame length unknown", h.ms, h.kb, GameText(h), h.grown < 0 and ("gc freed " .. math.floor(-h.grown) .. " KB")
             or ("+" .. math.floor(h.grown) .. " KB"), h.from and (" started by " .. h.from .. ";") or "",
             h.page and (" window on " .. h.page .. ";") or "", h.stage and (" warm-up at " .. h.stage .. ";") or "", h.top)
     end
+    return lines
+end
+
+-- Runs --------------------------------------------------------------------------
+
+local LISTED_MS = 1 -- parts with less own time in a run aren't kept with it
+
+-- The run just ended, first in the list: its report, and the numbers two runs are compared by
+function Profiler:SaveRun()
+    local s = self:Summary()
+    local run = { at = date("%Y-%m-%d %H:%M"), version = Version(), client = (GetBuildInfo()), login = self.fromLogin,
+        seconds = s.seconds, avg = s.avg, peak = s.peak, busy = s.busy * 60 / s.seconds, kb = s.totalKB / s.seconds,
+        memStart = self.memAtStart, memStop = self.memAtStop, data = DataLine(), settings = SettingsLine(), parts = {},
+        lines = self:ReportLines() }
+    for _, part in ipairs(s.list) do
+        if part.self >= LISTED_MS then run.parts[part.label] = part.self * 60 / s.seconds end
+    end
+    local runs = CS.data.profileRuns or {}
+    CS.data.profileRuns = runs
+    table.insert(runs, 1, run)
+    while #runs > RUNS do table.remove(runs) end
+    wipe(self.picks)
+end
+
+-- A click picks a run or lets go of it; a third takes the place of the first
+function Profiler:Pick(run)
+    local picks = self.picks
+    local at = tIndexOf(picks, run)
+    if at or #picks == 2 then table.remove(picks, at or 1) end
+    if not at then picks[#picks + 1] = run end
+    self:Refresh()
+end
+
+-- The picked runs, the older first: the list has the newest first
+function Profiler:Picked()
+    local found = {}
+    for _, run in ipairs(CS.data.profileRuns or {}) do
+        if tContains(self.picks, run) then table.insert(found, 1, run) end
+    end
+    return found[1], found[2]
+end
+
+local MEASURES = { { "Average a frame", "avg", "%.3f ms" }, { "Slowest frame", "peak", "%.1f ms" },
+    { ("Frames over %d ms, a minute"):format(BUSY_MS), "busy", "%.1f" }, { "Garbage a second", "kb", "%.0f KB" },
+    { "Memory at start", "memStart", "%.1f MB" }, { "Memory at stop", "memStop", "%.1f MB" } }
+local DIFFERS = { { "Version", "version" }, { "Client", "client" }, { "Data", "data" }, { "Settings", "settings" } }
+
+-- { name, first, second, change } a row; fmt is the numbers' own, the change signed
+local function Pair(label, a, b, fmt)
+    return { label, a and fmt:format(a) or "-", b and fmt:format(b) or "-",
+        a and b and (fmt:gsub("^%%", "%%+")):format(b - a) or "" }
+end
+
+-- Two runs, the older first: the measures, the parts whose own time changed most with their title, and what else differs
+local function Compare(a, b)
+    local measures, parts, notes, order = {}, {}, {}, {}
+    -- two runs from login hold the same work there, which a minute's share made look heavier in the shorter one
+    local whole = a.login and b.login
+    local function Of(run, ms) return ms and (whole and ms * run.seconds / 60 or ms) end
+    for i, m in ipairs(MEASURES) do measures[i] = Pair(m[1], a[m[2]], b[m[2]], m[3]) end
+    for label, ms in pairs(a.parts) do order[#order + 1] = { label, Of(a, ms), Of(b, b.parts[label]) } end
+    for label, ms in pairs(b.parts) do
+        if not a.parts[label] then order[#order + 1] = { label, nil, Of(b, ms) } end
+    end
+    local function Change(o) return math.abs((o[3] or 0) - (o[2] or 0)) end
+    table.sort(order, function(p, q)
+        if Change(p) ~= Change(q) then return Change(p) > Change(q) end
+        return p[1] < q[1]
+    end)
+    for i = 1, math.min(TOP, #order) do
+        local o = order[i]
+        local row = Pair(o[1], o[2], o[3], "%.1f ms")
+        row[4] = ("%+.1f ms"):format((o[3] or 0) - (o[2] or 0))
+        parts[i] = row
+    end
+    for _, d in ipairs(DIFFERS) do
+        if a[d[2]] ~= b[d[2]] then notes[#notes + 1] = ("%s: %s, then %s"):format(d[1], a[d[2]], b[d[2]]) end
+    end
+    if a.login ~= b.login then
+        notes[#notes + 1] = ("Only the %s was measured from a reload or login"):format(a.login and "first" or "second")
+    end
+    if math.max(a.seconds, b.seconds) > 1.2 * math.min(a.seconds, b.seconds) then
+        notes[#notes + 1] = ("Length: %.0f s, then %.0f s%s"):format(a.seconds, b.seconds,
+            whole and ". Login's work weighs more in the shorter one's averages" or "")
+    end
+    return measures, parts, notes, whole and "Own time in the whole run that changed most" or "Own time a minute that changed most"
+end
+
+local function CompareLines(a, b)
+    local measures, parts, notes, title = Compare(a, b)
+    local lines = { "Craftseeker profiles compared", ("First: %s, %.0f s"):format(a.at, a.seconds),
+        ("Second: %s, %.0f s"):format(b.at, b.seconds) }
+    for _, note in ipairs(notes) do lines[#lines + 1] = "Differs - " .. note end
+    local function Rows(list)
+        for _, r in ipairs(list) do
+            lines[#lines + 1] = ("- %s: %s, then %s%s"):format(r[1], r[2], r[3], r[4] ~= "" and (" (%s)"):format(r[4]) or "")
+        end
+    end
+    Rows(measures)
+    lines[#lines + 1] = title .. (" (-: under %d ms in all)"):format(LISTED_MS)
+    Rows(parts)
     return lines
 end
 
@@ -337,7 +554,7 @@ local W, PAD_X, BUTTON_W = 760, 28, 100
 local CONTENT_W = W - 2 * PAD_X - 26
 local GREY, GOLD = "|cff9d9d9d", "|cffffd100"
 local win, content, cursor
-local pool, used = { text = {}, lines = {} }, { text = 0, lines = 0 }
+local pool, used = { text = {}, lines = {}, runs = {} }, { text = 0, lines = 0, runs = 0 }
 
 local function GoldLine(parent)
     local line = CreateFrame("Frame", nil, parent)
@@ -422,9 +639,60 @@ local function Verdict(avg, busy, seconds)
     return "|cffff4040Heavy|r: it may cost frames; the tables show where"
 end
 
--- when, the whole frame, Craftseeker's share, every addon's memory change, what Craftseeker ran most
-local SLOW_COLUMNS = { { 0, 60, "RIGHT" }, { 70, 70, "RIGHT" }, { 150, 95, "RIGHT" }, { 255, 110, "RIGHT" },
-    { 380, CONTENT_W - 380, "LEFT" } }
+-- when, the whole frame, Craftseeker's share, every addon's time and memory change, what Craftseeker ran most
+local SLOW_COLUMNS = { { 0, 60, "RIGHT" }, { 65, 65, "RIGHT" }, { 135, 85, "RIGHT" }, { 225, 80, "RIGHT" },
+    { 310, 100, "RIGHT" }, { 425, CONTENT_W - 425, "LEFT" } }
+-- when, version, length, average, slowest, busy frames a minute, garbage a second
+local RUN_COLUMNS = { { 6, 130, "LEFT" }, { 140, 100, "LEFT" }, { 240, 70, "RIGHT" }, { 310, 95, "RIGHT" },
+    { 405, 85, "RIGHT" }, { 490, 85, "RIGHT" }, { 575, CONTENT_W - 581, "RIGHT" } }
+-- measure or part, first, second, change
+local COMPARE_COLUMNS = { { 0, 300, "LEFT" }, { 300, 125, "RIGHT" }, { 425, 125, "RIGHT" }, { 550, CONTENT_W - 550, "RIGHT" } }
+
+-- a clickable row under a run's text
+local function RunButton(run, picked)
+    used.runs = used.runs + 1
+    local b = pool.runs[used.runs]
+    if not b then
+        b = CreateFrame("Button", nil, content)
+        b:SetSize(CONTENT_W, 20)
+        b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+        b:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
+        b.Picked = b:CreateTexture(nil, "BACKGROUND")
+        b.Picked:SetAllPoints()
+        b.Picked:SetColorTexture(1, 0.82, 0, 0.2)
+        b:SetScript("OnClick", function(self, button)
+            if button == "RightButton" then Profiler:ShowReport(true, self.run) else Profiler:Pick(self.run) end
+        end)
+        pool.runs[used.runs] = b
+    end
+    b.run = run
+    b.Picked:SetShown(picked)
+    b:ClearAllPoints()
+    b:SetPoint("TOPLEFT", 0, cursor + 4)
+    b:Show()
+end
+
+function Profiler:RefreshRuns()
+    local runs = CS.data.profileRuns or {}
+    Line(GREY .. ("The last %d runs. Click two to compare them, right-click one for its report.|r"):format(RUNS))
+    if #runs == 0 then return Line("No runs yet") end
+    Row({ "When", "Version", "Length", "Average", "Slowest", "Busy/min", "Garbage/s" }, "GameFontDisable", RUN_COLUMNS)
+    local a, b = self:Picked()
+    for _, run in ipairs(runs) do
+        RunButton(run, run == a or run == b)
+        Row({ run.at, run.version, ("%.0f s"):format(run.seconds), ("%.3f ms"):format(run.avg), ("%.1f ms"):format(run.peak),
+            ("%.1f"):format(run.busy), ("%.0f KB"):format(run.kb) }, nil, RUN_COLUMNS)
+    end
+    if not b then return a and Line(GREY .. "Click a second run to compare them.|r") end
+    local measures, parts, notes, title = Compare(a, b)
+    Section("Compared")
+    for _, note in ipairs(notes) do Line(GOLD .. "Differs|r  " .. note) end
+    Row({ "", a.at, b.at, "Change" }, "GameFontDisable", COMPARE_COLUMNS)
+    for _, r in ipairs(measures) do Row(r, nil, COMPARE_COLUMNS) end
+    Section(title)
+    for _, r in ipairs(parts) do Row(r, nil, COMPARE_COLUMNS) end
+    if #parts == 0 then Line(GREY .. "Nothing took a millisecond in either|r") end
+end
 
 -- the buttons, in the report too: On reload is pressed there as well
 local function Buttons()
@@ -433,12 +701,14 @@ local function Buttons()
     win.HideButton:SetShown(self.active)
     win.LoginButton:SetShown(not self.active)
     win.LoginButton:SetText(CS.data.settings.profileAtLogin and "Not on reload" or "On reload")
+    win.RunsButton:SetText(self.page == "runs" and "This run" or "Runs")
 end
 
-function Profiler:Refresh()
+-- ticking: once a second while measuring; the runs' page doesn't change then, and its rows stay under the mouse
+function Profiler:Refresh(ticking)
     if not (win and win:IsShown()) then return end
     Buttons()
-    if win.Copy:IsShown() then return end
+    if win.Copy:IsShown() or ticking and self.page == "runs" then return end
     for kind, list in pairs(pool) do
         for _, w in ipairs(list) do w:Hide() end
         used[kind] = 0
@@ -449,6 +719,11 @@ function Profiler:Refresh()
     win.Status:SetText(self.active and ("Measuring for %d s"):format(s.seconds)
         or armed and "Starts at the next /reload or login" or (self.startedAt and "Stopped" or "Not started"))
 
+    if self.page == "runs" then
+        self:RefreshRuns()
+        content:SetHeight(-cursor + 10)
+        return
+    end
     if not self.startedAt then
         Line(GREY .. "Press Start, play and use Craftseeker as usual for a few minutes, then press Stop and Report."
             .. " Start and Stop clear garbage, so the game freezes for a moment.|r")
@@ -480,12 +755,13 @@ function Profiler:Refresh()
     if #self.hitches == 0 then
         Line(GREY .. "None|r")
     else
-        Row({ "At", "Frame", "Craftseeker", "All addons", "Craftseeker ran" }, "GameFontDisable", SLOW_COLUMNS)
+        Row({ "At", "Frame", "Craftseeker", "All addons", "Memory", "Craftseeker ran" }, "GameFontDisable", SLOW_COLUMNS)
     end
     for _, h in ipairs(self.hitches) do
         Row({ ("%.1f s"):format(h.at), h.frame and ("%.0f ms"):format(h.frame) or "unknown", ("%.1f ms"):format(h.ms),
-            h.grown < 0 and ("%d KB freed"):format(math.floor(-h.grown)) or ("+%d KB"):format(math.floor(h.grown)),
-            h.from and ("from %s: %s"):format(h.from, h.top) or h.top }, nil, SLOW_COLUMNS)
+            h.game and ("%.1f ms"):format(h.game.ms + (Clicked(h) and h.ms or 0)) or "unknown", h.grown < 0 and ("%d KB freed"):format(math.floor(-h.grown)) or ("+%d KB"):format(math.floor(h.grown)),
+            h.from and ("from %s: %s"):format(h.from, h.top) or h.game and h.game.top ~= "" and "nothing; busiest " .. h.game.top
+                or h.top }, nil, SLOW_COLUMNS)
     end
     content:SetHeight(-cursor + 10)
 end
@@ -600,6 +876,19 @@ local function Build()
     win.ReportButton = report
     ButtonTip(report, function() return win.Copy:IsShown() and "Back to the tables" or "The report as text, to copy" end)
 
+    local runs = CreateFrame("Button", nil, win, "UIPanelButtonTemplate")
+    runs:SetSize(BUTTON_W, 22)
+    runs:SetPoint("RIGHT", report, "LEFT", -12 - BUTTON_W, 0) -- past Hide and On reload, which share a place
+    runs:SetScript("OnClick", function()
+        if win.minimized then win.Size:Maximize() end
+        Profiler.page = Profiler.page ~= "runs" and "runs" or nil
+        Profiler:ShowReport(false)
+    end)
+    win.RunsButton = runs
+    ButtonTip(runs, function()
+        return Profiler.page == "runs" and "Back to this run's tables" or "The last runs, to compare two"
+    end)
+
     -- while measuring only: the window goes, the measuring goes on
     local hide = CreateFrame("Button", nil, win, "UIPanelButtonTemplate")
     hide:SetSize(BUTTON_W, 22)
@@ -626,14 +915,14 @@ local function Build()
     -- the heading stops short of the buttons, so a long status never runs under them
     local title = win:CreateFontString(nil, "OVERLAY", "GameFontHighlightLarge2")
     title:SetPoint("TOPLEFT", 66, -30)
-    title:SetPoint("RIGHT", hide, "LEFT", -12, 0)
+    title:SetPoint("RIGHT", runs, "LEFT", -12, 0)
     title:SetJustifyH("LEFT")
     title:SetWordWrap(false)
     title:SetText("Time and memory")
     win.Heading = title
     win.Status = win:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     win.Status:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -3)
-    win.Status:SetPoint("RIGHT", hide, "LEFT", -12, 0)
+    win.Status:SetPoint("RIGHT", runs, "LEFT", -12, 0)
     win.Status:SetJustifyH("LEFT")
     win.Status:SetWordWrap(false)
     win.Status:SetTextColor(0.7, 0.7, 0.7)
@@ -644,7 +933,7 @@ local function Build()
         elapsed = elapsed + dt
         if elapsed >= 1 and Profiler.active then
             elapsed = 0
-            Profiler:Refresh()
+            Profiler:Refresh(true)
         end
     end)
     win:SetScript("OnHide", function()
@@ -702,8 +991,8 @@ function Profiler:SetMinimized(on)
     if on and win.Copy:IsShown() then self:ShowReport(false) end
 end
 
--- The report to copy and paste, or back to the stats
-function Profiler:ShowReport(on)
+-- The report to copy and paste, or back to the stats; run: a kept one's
+function Profiler:ShowReport(on, run)
     win.Copy:SetShown(on)
     win.CopyBar:SetShown(on)
     win.Stats:SetShown(not on)
@@ -713,8 +1002,11 @@ function Profiler:ShowReport(on)
         win.CopyBox:ClearFocus()
         return self:Refresh()
     end
-    -- nothing measured since the last /reload: the saved report
-    local lines = not self.startedAt and CS.data.profileReport or self:ReportLines()
+    -- on the runs' page the two compared or the one picked; nothing measured since the last /reload: the last run
+    local a, b
+    if self.page == "runs" and not run then a, b = self:Picked() end
+    run = run or a or (self.page == "runs" or not self.startedAt) and (CS.data.profileRuns or {})[1]
+    local lines = b and CompareLines(a, b) or run and run.lines or self:ReportLines()
     win.CopyBox.report = table.concat(lines, "\n")
     win.CopyBox:SetText(win.CopyBox.report)
     win.CopyBox:SetHeight(#lines * 30 + 20) -- long lines wrap, so room for two each
@@ -726,12 +1018,14 @@ end
 -- /cs profiler: the window; measuring waits for Start
 function Profiler:Open()
     if not win then Build() end
+    self.page = nil
     win:Show()
     self:ShowReport(false)
 end
 
 function Profiler:Toggle()
     if self.active then self:Stop() else self:Start() end
+    self.page = nil
     -- Stop or Start from the report goes back to the tables
     if win and win.Copy:IsShown() then self:ShowReport(false) end
     self:Refresh()
