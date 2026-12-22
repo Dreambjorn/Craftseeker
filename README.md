@@ -23,7 +23,7 @@ What it shows:
 - Auction House Recipes
 - Map Pins and TomTom
 
-<img alt="A recipe with its reagents, trainers and where to get a reagent" src="https://raw.githubusercontent.com/Dreambjorn/Craftseeker/main/.github/images/item-page.webp" />
+<img alt="A reagent with the recipes that use it and what drops it" src="https://raw.githubusercontent.com/Dreambjorn/Craftseeker/main/.github/images/item-page.webp" />
 
 <img alt="Reagent counts on this character and its alts" src="https://raw.githubusercontent.com/Dreambjorn/Craftseeker/main/.github/images/alt-counts.webp" />
 
@@ -47,7 +47,7 @@ Type `/cs export` to send what you recorded to the next release, so every player
 
 <img alt="Drop rates by creature and the herbs a reagent is gathered from" src="https://raw.githubusercontent.com/Dreambjorn/Craftseeker/main/.github/images/source-tables.webp" />
 
-<img alt="Zones a fish is caught in" src="https://raw.githubusercontent.com/Dreambjorn/Craftseeker/main/.github/images/fishing-zones.webp" />
+<img alt="Zones a fish is caught in and the skill each needs" src="https://raw.githubusercontent.com/Dreambjorn/Craftseeker/main/.github/images/fishing-zones.webp" />
 
 <img alt="What a piece of gear disenchants into, with each material's chance" src="https://raw.githubusercontent.com/Dreambjorn/Craftseeker/main/.github/images/disenchants-into.webp" />
 
@@ -89,7 +89,7 @@ With [QuestieDB](https://github.com/Questie/QuestieDB) installed, Craftseeker al
 
 **Q: Why are some drop rates missing?**
 
-**A:** A rate shows once someone has looted that creature. Rare drops fill in as more players loot.
+**A:** A rate shows once someone has looted that creature. Rare drops fill in as more players loot. Creatures with no drops yet are folded under the list.
 
 <br>
 
@@ -107,7 +107,7 @@ With [QuestieDB](https://github.com/Questie/QuestieDB) installed, Craftseeker al
 
 **Q: How do I know which recipes I already know?**
 
-**A:** Known recipes get a check mark. A blue name means one of your alts knows it — hover it to see who.
+**A:** Known recipes get a check mark, and "Already known" in the Filter menu lists only those. A blue name means one of your alts knows it — hover it to see who.
 
 <br>
 
