@@ -1586,6 +1586,8 @@ local function SearchText(query)
     -- gear no recipe uses or makes isn't found by its name, so the box stays empty
     local unlisted = itemID and not CS:IsCountedItem(itemID) and not CS.madeBy[itemID] and CS:MayDisenchant(itemID)
     state.searchBox:SetText(unlisted and "" or itemID and (CS:ItemName(itemID) or LinkName(query)) or query)
+    -- a name longer than the box would show its end; while typing, the cursor stays where it is
+    if not state.searchBox:HasFocus() then state.searchBox:SetCursorPosition(0) end
 end
 
 -- The first opening draws every texture for the first time, and textures load in the background: the window stays
