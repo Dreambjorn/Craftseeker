@@ -45,7 +45,7 @@ Drop rates improve as you play. Everything you loot, gather, fish and disenchant
 
 Type `/cs export` to send what you recorded to the next release, so every player gets it built in. Open the share page, paste the code and press Send; no account is needed. When you have new loot to share, a chat line reminds you while you rest at an inn or in a city. Untick "Remind me to share my data" in the settings to turn it off.
 
-<img alt="Drop rates by creature and the containers a reagent comes from" src="https://raw.githubusercontent.com/Dreambjorn/Craftseeker/main/.github/images/source-tables.webp" />
+<img alt="Drop rates by creature and the herbs a reagent is gathered from" src="https://raw.githubusercontent.com/Dreambjorn/Craftseeker/main/.github/images/source-tables.webp" />
 
 <img alt="Zones a fish is caught in" src="https://raw.githubusercontent.com/Dreambjorn/Craftseeker/main/.github/images/fishing-zones.webp" />
 
