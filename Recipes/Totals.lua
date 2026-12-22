@@ -714,6 +714,8 @@ local sharedTries, dtTries, fdTries, ownTries
 local gatherStamp = 0 -- grows whenever any gathering index is rebuilt or changes
 local disenchantStamp = 0 -- the same for the two that hold disenchants, ours and other Craftseeker users'
 local disenchants, disenchantsFor, SumDisenchants -- the warm-up sums them too
+local disenchantsVersion = 0 -- grows when the sum was made or brought up to date, which leaves it the same table
+local function KeepDisenchants(sum) disenchants, disenchantsVersion = sum, disenchantsVersion + 1 end
 local gatherFor = {} -- [source] = the version its index was built for
 local builtinGather, builtinSkins, liveSkinItems -- built-in index, most skins per creature, live skins over it
 local GATHER_PROF = { "Skinning", "Mining", "Herbalism", "Chest", "Cultivation" }
@@ -1271,7 +1273,10 @@ function CS:WarmUp()
         if not disenchants then
             local stamp = disenchantStamp
             local sum = SumDisenchants(self, Hold(function() return disenchants ~= nil or disenchantStamp ~= stamp end))
-            if sum and not disenchants and disenchantStamp == stamp then disenchants, disenchantsFor = sum, stamp end
+            if sum and not disenchants and disenchantStamp == stamp then
+                KeepDisenchants(sum)
+                disenchantsFor = stamp
+            end
         end
         if disenchants then
             local ids, Next = {}, Hold(function() return false end)
@@ -1428,60 +1433,87 @@ function CS:OwnMisses(pause)
     return out
 end
 
+-- One player's disenchants, [itemID] = { k, items = { [material] = times } }: those of an item can come apart, and are
+-- weighed together, as above
+local function PlayerDisenchants(self, gather, misses)
+    local all = {}
+    local function Take(id, e)
+        if (e.k or 0) <= 0 then return end
+        local t = all[id] or { k = 0, items = {} }
+        all[id], t.k = t, t.k + e.k
+        for material, times in pairs(e.i or {}) do t.items[material] = (t.items[material] or 0) + times end
+    end
+    for _, kind in ipairs({ "e", "c" }) do
+        for id, e in pairs(gather and gather[kind] or {}) do
+            if kind == "e" or self.IsGear(id) then Take(id, e) end
+        end
+    end
+    for key, n in pairs(misses or {}) do
+        local id = key:byte() == 101 and tonumber(key:sub(2)) -- "e<item>"
+        if id then Take(id, { k = n }) end
+    end
+    return all
+end
+
+-- Those into the sum, or out of it with sign -1
+local function AddDisenchants(into, all, own, sign)
+    for id, one in pairs(all) do
+        local t, tries = into[id] or { k = 0, own = 0, items = {} }, own and 0 or one.k
+        into[id], t.k = t, t.k + sign * Weigh(one.k, tries)
+        if own then t.own = t.own + sign * one.k end
+        for material, times in pairs(one.items) do
+            local n = (t.items[material] or 0) + sign * Weigh(times, tries)
+            t.items[material] = (sign > 0 or n > NOTHING) and n or nil
+        end
+        if t.k <= NOTHING then into[id] = nil end
+    end
+end
+
 -- Disenchants counted by us and other Craftseeker users: [itemID] = { k, own, items = { [material] = times } }. The
 -- index above holds an item only under what it gave, so its chances leave out the disenchants that gave something else.
 -- pause, if given, is called between installs; nil once it says the sum is no longer wanted
 function SumDisenchants(self, pause)
-    local disenchants = {}
-    local function Add(gather, misses, own)
-        -- one player's disenchants of an item can come apart; they are weighed together, as above
-        local all = {}
-        local function Take(id, e)
-            if (e.k or 0) <= 0 then return end
-            local t = all[id] or { k = 0, items = {} }
-            all[id], t.k = t, t.k + e.k
-            for material, times in pairs(e.i or {}) do t.items[material] = (t.items[material] or 0) + times end
-        end
-        for _, kind in ipairs({ "e", "c" }) do
-            for id, e in pairs(gather and gather[kind] or {}) do
-                if kind == "e" or self.IsGear(id) then Take(id, e) end
-            end
-        end
-        for key, n in pairs(misses or {}) do
-            local id = key:byte() == 101 and tonumber(key:sub(2)) -- "e<item>"
-            if id then Take(id, { k = n }) end
-        end
-        for id, one in pairs(all) do
-            local t, tries = disenchants[id] or { k = 0, own = 0, items = {} }, own and 0 or one.k
-            disenchants[id], t.k = t, t.k + Weigh(one.k, tries)
-            if own then t.own = t.own + one.k end
-            for material, times in pairs(one.items) do
-                t.items[material] = (t.items[material] or 0) + Weigh(times, tries)
-            end
-        end
-    end
-    Add(self.data.gather, nil, true)
-    local pool = {}
-    for _, peer in ipairs(self:Installs()) do
+    local sum, parts, pool = {}, {}, {}
+    local own = PlayerDisenchants(self, self.data.gather)
+    AddDisenchants(sum, own, true, 1)
+    local _, by = self:Installs()
+    for install, peer in pairs(by) do
         local _, gather, misses = LootView(peer, pool, "gather")
-        Add(gather, misses, false)
+        AddDisenchants(sum, PlayerDisenchants(self, gather, misses), false, 1)
+        parts[install] = Part(peer)
         if pause and pause() then return nil end
     end
-    return disenchants
+    partsOf[sum] = { by = parts, everything = everything, own = own }
+    return sum
 end
 
--- Built in one go only the first time: later, after new counts, the old sum answers while the new one is built in the
--- background, as totals are. In one go every rebuild stalled a frame up to 26 ms
+-- As UpdateShared, for the disenchants: ours whole, of others those that changed
+local function UpdateDisenchants(self, pause)
+    local sum, pool = disenchants, {}
+    local parts = partsOf[sum]
+    if not parts or parts.everything ~= everything then return SumDisenchants(self, pause) end
+    AddDisenchants(sum, parts.own, true, -1)
+    parts.own = PlayerDisenchants(self, self.data.gather)
+    AddDisenchants(sum, parts.own, true, 1)
+    local function Apply(peer, sign)
+        local _, gather, misses = LootView(peer, pool, "gather")
+        AddDisenchants(sum, PlayerDisenchants(self, gather, misses), false, sign)
+    end
+    if Changed(self, parts.by, Apply, pause) then return sum end
+end
+
+-- Built in one go only the first time: later, after new counts, it is brought up to date in the background, as totals
+-- are. Added up anew each time it took 27 ms and 2.8 MB. Also its version
 function CS:Disenchants()
     BuildGather(self)
-    if disenchants and disenchantsFor == disenchantStamp then return disenchants end
+    if disenchants and disenchantsFor == disenchantStamp then return disenchants, disenchantsVersion end
     disenchantsFor = disenchantStamp
     if disenchants then
-        Refresh(self, "disenchants", nil, SumDisenchants, function(sum) disenchants = sum end)
+        Refresh(self, "disenchants", nil, UpdateDisenchants, KeepDisenchants)
     else
-        disenchants = SumDisenchants(self)
+        KeepDisenchants(SumDisenchants(self))
     end
-    return disenchants
+    return disenchants, disenchantsVersion
 end
 
 local recorded, recordedFor, recordedFrom

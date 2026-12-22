@@ -124,8 +124,8 @@ end
 -- for the disenchants read once every item's tier is known
 local lastPools, lastLoose
 function CS:DisenchantPools()
-    local all = self:Disenchants()
-    if poolsFor == all then return lastPools, lastLoose end
+    local all, version = self:Disenchants()
+    if poolsFor == version then return lastPools, lastLoose end
     local byKey, pools, loose, waiting, unknown = {}, {}, {}, false, false
     for id, t in pairs(all) do
         local tier, class = self:DisenchantTier(id)
@@ -147,7 +147,7 @@ function CS:DisenchantPools()
         end
     end
     if not waiting then lastPools, lastLoose = pools, loose end
-    poolsFor = not (waiting or unknown) and all or nil
+    poolsFor = not (waiting or unknown) and version or nil
     return lastPools, lastLoose
 end
 
