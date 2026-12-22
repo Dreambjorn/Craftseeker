@@ -46,3 +46,4 @@ cc82868 Show item names and colours at once, in disenchant lists and the "Bought
 e0f4f0d Open and sort item pages without stutter, whichever sort you saved
 f1c676a Read other players' data about twice as fast, with less work as it arrives
 c8092af Improve the frame rate after login and reload, and finish the compendium sooner
+5cd9d58 Show names instead of numbers for some creatures, chests and herbs

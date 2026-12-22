@@ -133,3 +133,4 @@ c10a39b List cave and gear names in the data notices
 0ed796d Open item pages fast with any table sort
 943f27d Do less work when other players' data arrives
 10870ae Finish the compendium sooner after login
+8edf202 Show names instead of numbers for some chests and herbs
