@@ -115,9 +115,12 @@ local Saved, Save
 do
     local READ_FORMAT = 5
     -- of the reading code: the data repository's tools/read_rules.py writes it, its tests check it
-    local READ_RULES = "ff833fee00"
+    local READ_RULES = "968c44f6de"
+    -- reading code that gives every copy as an earlier one did goes by that one's: no client reads them all again
+    local SAME_AS = { ["968c44f6de"] = "ff833fee00" }
     local function Key()
-        return table.concat({ READ_FORMAT, READ_RULES, CS.READ_DATA or "?", GetLocale(), (select(2, GetBuildInfo())) }, ":")
+        return table.concat({ READ_FORMAT, SAME_AS[READ_RULES] or READ_RULES, CS.READ_DATA or "?", GetLocale(),
+            (select(2, GetBuildInfo())) }, ":")
     end
     local function Decode(data)
         return C_EncodingUtil.DeserializeCBOR(C_EncodingUtil.DecompressString(data))
@@ -218,6 +221,15 @@ do
     -- A compact copy that arrived read: its entry's text reads the same, but for the order of some names
     function Share.PreRead(entry, copy)
         preread[entry] = copy
+    end
+
+    -- A compact copy as read, with its loot: nil while entry l isn't the one read
+    function private.LeanWhole(install, l)
+        local copy = leanFull and readFrom[install] == l and leanFull[install]
+        if not copy or not Kept(l) then return nil end
+        local whole = setmetatable({}, { __index = copy })
+        whole.counts, whole.gather, whole.misses = Share.LootView(l, {})
+        return whole
     end
 
     function ReadLean()

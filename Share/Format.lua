@@ -842,8 +842,13 @@ do
         local held = CS.data.peers[install]
         if not held then
             local l = CS.data.lean[install]
-            local text = l and type(l.packed) == "string" and Unpack(l.packed)
-            if not text or l.damaged or Damaged(text) then return end
+            if not l or l.damaged then return end
+            held = private.LeanWhole(install, l)
+        end
+        if not held then
+            local packed = CS.data.lean[install].packed
+            local text = type(packed) == "string" and Unpack(packed)
+            if not text or Damaged(text) then return end
             held = {}
             local _, areas
             held.counts, held.prices, held.objects, _, held.npcs, held.gather, held.quests, _, held.fish, held.locale,
@@ -899,7 +904,9 @@ do
         peer.counts, peer.prices, peer.objects, peer.objectPins, peer.npcs, peer.gather, peer.quests, peer.proven,
             peer.fish, peer.locale, peer.trainers, peer.trainerPrices, peer.misses, areas, peer.costs, peer.learned =
             (pause and Parse or Share.Parse)(text, pause)
-        peer.damaged = Damaged(text) or nil
+        -- one that arrived in pieces was checked then
+        peer.damaged = not peer.sound and Damaged(text) or nil
+        peer.sound = nil
         KeepNames(peer, nil, areas, pause)
         if install and install ~= CS.data.install then Fill(peer, install, pause) end
         for id, e in pairs(install and peer.gather.g or {}) do
