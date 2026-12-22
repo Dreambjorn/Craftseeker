@@ -192,6 +192,7 @@ local SURE_MISS = 100      -- corpses without the item that rule a listed creatu
 local PROGRESS_EVERY = 0.5 -- seconds between progress calls
 local REBUILD_AFTER = 300  -- seconds a finished index serves before new counts may rebuild it
 local QUIET_MS = 2         -- of a frame at most, while the index before it still serves
+local AREAS_WAIT = 5       -- seconds at most for the area names, which come a few thousand a frame
 local COPIES_WAIT = 30     -- seconds a build waits at most for the compact copies, which arrivals may keep restarting
 
 local index, building, builtAt, stale = nil, nil, -REBUILD_AFTER, false
@@ -461,6 +462,10 @@ function CS:ReagentIndex(done)
         local since, Share = GetTime(), self:GetModule("Share")
         while not Share.LeanRead() and GetTime() - since < COPIES_WAIT do coroutine.yield() end
         job.short = not Share.LeanRead()
+        -- and on the game's area names, which tell a zone from a damaged copy's text: built first, it listed those
+        Share.ReadAreas()
+        since = GetTime()
+        while not CS.gameAreas and GetTime() - since < AREAS_WAIT do coroutine.yield() end
         -- the window's Filter menu, filled once the index is ready, asks for these
         self:ReadBoughtWith(Pause)
         self:ReadSeenParts(Pause)

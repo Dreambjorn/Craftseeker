@@ -1614,6 +1614,14 @@ function Share:GROUP_JOINED()
     self:ScheduleTimer("Hello", 5)
 end
 
+-- The game's area names, once a session: ten seconds after login, or sooner when the compendium's index asks
+local areasRead = false
+function Share.ReadAreas()
+    if areasRead then return end
+    areasRead = true
+    ScanAreas(1)
+end
+
 function Share:OnEnable()
     -- the id several installs were given mixed their counts: ours moves to a new one, and none held under it stays
     if not CS.data.install or CS.data.install == CS.CLASHED_INSTALL then CS.data.install = CS.NewInstallID() end
@@ -1638,7 +1646,7 @@ function Share:OnEnable()
     end
     CS.onReachable = function() self:PullNext() end
     addonVersion = C_AddOns.GetAddOnMetadata("Craftseeker", "Version")
-    C_Timer.After(10, function() ScanAreas(1) end)
+    C_Timer.After(10, Share.ReadAreas)
     C_ChatInfo.RegisterAddonMessagePrefix(PREFIX)
     self:RegisterEvent("CHAT_MSG_ADDON")
     self:RegisterEvent("BN_CHAT_MSG_ADDON")
