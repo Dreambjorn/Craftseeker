@@ -767,12 +767,10 @@ function CS:SeenNpc(npc)
     if not known then StartLevels(own) end
     -- ReadNpc's answers without its zones, which SeenZones reads, and the name only until one is found
     local pinned
-    local function Add(text, who)
-        if not name then name = self.ReadNpc(text, true).n end
-        local lo, hi, pin, r, f = text:match("^[^,]*,([^,]*),([^,]*),([^,;]*)[^;]*;?([^,]*),?(.*)$")
+    local function Add(who, lo, hi, pin, r, f)
         -- players on one spot give one pin: the last is looked at once
         if pin ~= pinned then
-            local m, x, y = (pin or ""):match("^@(%d+):(%d+):(%d+)$")
+            local m, x, y = pin:match("^@(%d+):(%d+):(%d+)$")
             m, x, y = tonumber(m), tonumber(x), tonumber(y)
             if m and x > 0 and x < 1000 and y > 0 and y < 1000 then AddPin(pins, { m, x, y }) end
             pinned = pin
@@ -783,9 +781,23 @@ function CS:SeenNpc(npc)
     -- by sender like SharedProof, so one player's several installs count once
     for install, peer in pairs(self.data.peers) do
         local text = peer.npcs and peer.npcs[npc]
-        if text then Add(text, peer.from or install) end
+        if text then
+            if not name then name = self.ReadNpc(text, true).n end
+            local lo, hi, pin, r, f = text:match("^[^,]*,([^,]*),([^,]*),([^,;]*)[^;]*;?([^,]*),?(.*)$")
+            if lo then Add(peer.from or install, lo, hi, pin, r, f) end
+        end
     end
-    for who, text in (self:GetModule("Share").LeanNpcs()[npc] or ""):gmatch("([^\n]*)\t([^\n]*)") do Add(text, who) end
+    -- hundreds of players' texts in one, read in one go: taking each out first took half as long again
+    local lean = self:GetModule("Share").LeanNpcs()[npc] or ""
+    if not name then
+        for text in lean:gmatch("\t([^\n]*)") do
+            name = self.ReadNpc(text, true).n
+            if name then break end
+        end
+    end
+    for who, lo, hi, pin, r, f in lean:gmatch("([^\t\n]*)\t[^,\n]*,([^,\n]*),([^,\n]*),([^,;\n]*)[^;\n]*;?([^,\n]*),?([^\n]*)") do
+        Add(who, lo, hi, pin, r, f)
+    end
     if not known then
         local level, sureLo, sureHi = EndLevels(own)
         known = { level = level, sureLo = sureLo, sureHi = sureHi }
@@ -1097,9 +1109,9 @@ local function PriceBook()
     end
 end
 
--- One item's price texts as read, by the copy's prices table: stored copies are replaced whole, never changed, and an
--- item page asks for each four times a draw. Read-only: they are handed out as they are. An entry many copies share is
--- read once, in entriesRead by its text: of Simple Wood's 3,674 entries 682 differ
+-- One item's price texts as read, by the copy's prices table: stored copies are replaced whole, never changed. Read-only:
+-- they are handed out as they are. An entry many copies share is read once, in entriesRead by its text: of Simple
+-- Wood's 3,674 entries 682 differ
 local pricesItem, pricesRead, entriesRead = nil, setmetatable({}, { __mode = "k" }), {}
 local function CopyPrices(self, peer, itemID)
     local texts = peer.prices
@@ -1127,42 +1139,73 @@ local function CopyPrices(self, peer, itemID)
     return hit
 end
 
+-- What the copies hold of the last item asked for, kept until one changes: walking them all, five times a draw, took a
+-- third of a vendor item's page. held is started over for another item or after a change, and then true comes back
+local function HeldAnew(self, held, itemID)
+    local all, version = self:Copies(), self.sourceVersion and self.sourceVersion.shared or 0
+    if held.itemID == itemID and held.copies == all and held.version == version then return false end
+    wipe(held)
+    held.itemID, held.copies, held.version = itemID, all, version
+    return true
+end
+
+-- Every price other players saw for an item, as npc, price, npc, price... in Copies' order, each once
+local heldPrices = {}
+local function HeldPrices(self, itemID)
+    local held = heldPrices
+    if not HeldAnew(self, held, itemID) then return held end
+    local added, n = {}, 0
+    for _, peer in self:Holding("prices", itemID) do
+        for npc, p in pairs(CopyPrices(self, peer, itemID) or NONE) do
+            if not added[p] then
+                added[p], held[n + 1], held[n + 2], n = true, npc, p, n + 2
+            end
+        end
+    end
+    return held
+end
+
+-- The same for costs, the first copy's for each vendor: { by = { [npc] = cost } }
+local heldCosts = {}
+local function HeldCosts(self, itemID)
+    local held = heldCosts
+    if not HeldAnew(self, held, itemID) then return held.by end
+    held.by = {}
+    for _, peer in self:Holding("costs", itemID) do
+        for npc, c in pairs(peer.costs and peer.costs[itemID] or NONE) do held.by[npc] = held.by[npc] or c end
+    end
+    return held.by
+end
+
 -- Every price seen for an item: [npc] = { { copper, stack, tier, bartering }, ... }, built-in ones over ours over
 -- other users'. One saved before standings were kept has no tier, and counts only where no other price is known
 function CS:VendorPrices(itemID)
     local out, Add = PriceBook()
-    local stacks, old, keys, added = {}, {}, {}, {}
+    local stacks, old, keys = {}, {}, {}
     -- only the standings a price holds, lowest first as the first of each kind stays: trying all 24 took 4-9 ms an item
-    local function AddSeen(prices)
-        for npc, p in pairs(prices or {}) do
-            local s = p.s
-            if added[p] then
-                -- an entry copies share: adding it again changes nothing
-            elseif not s then
-                added[p] = true
-                old[#old + 1] = { npc, p }
-            else
-                added[p] = true
-                local n = 0
-                for at in pairs(s) do
-                    if type(at) == "number" and at % 1 == 0 and at >= 10 and at < 90 and at % 10 <= 2 then
-                        n = n + 1
-                        keys[n] = at
-                    end
-                end
-                for a = 2, n do
-                    local v, b = keys[a], a - 1
-                    while b >= 1 and keys[b] > v do
-                        keys[b + 1] = keys[b]
-                        b = b - 1
-                    end
-                    keys[b + 1] = v
-                end
-                for k = 1, n do
-                    local at = keys[k]
-                    Add(npc, s[at], p[2], PriceTier(math.floor(at / 10)), at % 10)
-                end
+    local function AddSeen(npc, p)
+        local s, n = p.s, 0
+        if not s then
+            old[#old + 1] = { npc, p }
+            return
+        end
+        for at in pairs(s) do
+            if type(at) == "number" and at % 1 == 0 and at >= 10 and at < 90 and at % 10 <= 2 then
+                n = n + 1
+                keys[n] = at
             end
+        end
+        for a = 2, n do
+            local v, b = keys[a], a - 1
+            while b >= 1 and keys[b] > v do
+                keys[b + 1] = keys[b]
+                b = b - 1
+            end
+            keys[b + 1] = v
+        end
+        for k = 1, n do
+            local at = keys[k]
+            Add(npc, s[at], p[2], PriceTier(math.floor(at / 10)), at % 10)
         end
     end
     local vendors = self.BUILTIN_VENDORS and self.BUILTIN_VENDORS[itemID] or {}
@@ -1172,18 +1215,17 @@ function CS:VendorPrices(itemID)
     end
     local honored = self.BUILTIN_HONORED and self.BUILTIN_HONORED[itemID] or {}
     for i = 1, #honored, 2 do Add(honored[i], honored[i + 1], stacks[honored[i]] or 1, 6, 0) end
-    AddSeen(self.data.prices[itemID])
-    for _, peer in pairs(self:Copies()) do
-        AddSeen(CopyPrices(self, peer, itemID))
-    end
+    for npc, p in pairs(self.data.prices[itemID] or NONE) do AddSeen(npc, p) end
+    local held = HeldPrices(self, itemID)
+    for i = 1, #held, 2 do AddSeen(held[i], held[i + 1]) end
     for _, e in ipairs(old) do
         if not out[e[1]] then Add(e[1], e[2][1], e[2][2]) end
     end
     return out
 end
 
--- The same for what trainers ask to teach a recipe; Bartering doesn't cut training (measured up to build 71139)
-function CS:TrainerPrices(recipeID)
+-- The same for what these trainers ask to teach a recipe; Bartering doesn't cut training (measured up to build 71139)
+function CS:TrainerPrices(recipeID, trainers)
     local out, Add = PriceBook()
     local built = self.BUILTIN_TRAINERS and self.BUILTIN_TRAINERS[recipeID] or {}
     for i = 1, #built, 5 do Add(built[i], built[i + 4], 1, 5, 0) end
@@ -1191,15 +1233,18 @@ function CS:TrainerPrices(recipeID)
     for i = 1, #honored, 2 do Add(honored[i], honored[i + 1], 1, 6, 0) end
     local sources = { self.data }
     for _, peer in pairs(self:Copies()) do sources[#sources + 1] = peer end
+    -- those trainers alone: players' books of all of them took three times as long
     for _, src in ipairs(sources) do
-        for npc, book in pairs(src.trainerPrices or {}) do
-            local p = book[recipeID]
-            for standing = 1, p and 8 or 0 do Add(npc, p[standing], 1, PriceTier(standing), 0) end
+        local books = src.trainerPrices
+        for _, t in ipairs(books and trainers or NONE) do
+            local p = books[t.npc] and books[t.npc][recipeID]
+            for standing = 1, p and 8 or 0 do Add(t.npc, p[standing], 1, PriceTier(standing), 0) end
         end
     end
-    for _, src in ipairs(sources) do
-        for npc, book in pairs(src.trainers or {}) do
-            if not out[npc] then Add(npc, book[recipeID], 1) end
+    for _, t in ipairs(trainers) do
+        for _, src in ipairs(out[t.npc] and NONE or sources) do
+            local book = src.trainers and src.trainers[t.npc]
+            if book and book[recipeID] then Add(t.npc, book[recipeID], 1) end
         end
     end
     return out
@@ -1273,10 +1318,22 @@ function CS:SeenPrices(itemID)
     local own = self.data.prices[itemID] or {}
     local out = {}
     for npc, p in pairs(own) do out[npc] = p end
-    for _, peer in self:Holding("prices", itemID) do
-        for npc, p in pairs(CopyPrices(self, peer, itemID) or NONE) do out[npc] = out[npc] or p end
-    end
+    local held = HeldPrices(self, itemID)
+    for i = 1, #held, 2 do out[held[i]] = out[held[i]] or held[i + 1] end
     return out, own
+end
+
+-- Reads players' price texts of an item a copy at a time, before its page asks for them all
+function CS:ReadPricesAhead(itemID, pause)
+    local peers = {} -- listed first: a copy may arrive while this pauses
+    for _, peer in pairs(self:Copies()) do
+        if peer.prices and peer.prices[itemID] then peers[#peers + 1] = peer end
+    end
+    for _, peer in ipairs(peers) do
+        CopyPrices(self, peer, itemID)
+        pause()
+    end
+    HeldPrices(self, itemID)
 end
 
 -- The vendors players saw selling an item, [npc] = true where we did: SeenPrices' walk without reading each price,
@@ -1292,13 +1349,13 @@ end
 function CS:VendorsLimited(itemID)
     local out = {}
     for _, id in ipairs(self.BUILTIN_LIMITED and self.BUILTIN_LIMITED[itemID] or NONE) do out[id] = true end
-    local function AddSeen(prices)
-        for npc, p in pairs(prices or NONE) do
-            if p.l then out[npc] = true end
-        end
+    for npc, p in pairs(self.data.prices[itemID] or NONE) do
+        if p.l then out[npc] = true end
     end
-    AddSeen(self.data.prices[itemID])
-    for _, peer in pairs(self:Copies()) do AddSeen(CopyPrices(self, peer, itemID)) end
+    local held = HeldPrices(self, itemID)
+    for i = 1, #held, 2 do
+        if held[i + 1].l then out[held[i]] = true end
+    end
     return out
 end
 
@@ -1325,9 +1382,7 @@ end
 function CS:VendorCosts(itemID)
     local own, out = self.data.costs[itemID] or {}, {}
     for npc, c in pairs(own) do out[npc] = c end
-    for _, peer in self:Holding("costs", itemID) do
-        for npc, c in pairs(peer.costs and peer.costs[itemID] or {}) do out[npc] = out[npc] or c end
-    end
+    for npc, c in pairs(HeldCosts(self, itemID)) do out[npc] = out[npc] or c end
     -- built in as npc, stack, parts, then the parts' kind, id, count
     local built, i = self.BUILTIN_COSTS and self.BUILTIN_COSTS[itemID], 1
     while built and built[i] do

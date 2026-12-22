@@ -31,6 +31,8 @@ SKIP.ReadBoughtWith = true
 SKIP.ReadSeenParts = true
 -- and the index's read of every copy: wrapped, it showed 116 ms of work in a 17 ms frame
 SKIP.ReadHolders = true
+-- and a page's prices read ahead: wrapped, they showed 42 ms of work in a 19 ms frame
+SKIP.ReadPricesAhead = true
 
 -- This frame's work and the last one's: { at, ms, kb, self = { [label] = ms }, roots = { [outermost label] = ms },
 -- mem = all addons' KB as it began, done }.

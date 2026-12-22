@@ -589,10 +589,13 @@ end
 -- 60 ms on the first look. CS:FillDropper reads the rest for the rows shown
 local function LightNpcs(ids)
     local out = {}
+    local built, get = CS.BUILTIN_NAMES or {}, QuestieDB.Npc.Get
     for _, id in ipairs(ids or {}) do
-        local name = CS:NpcName(id)
+        -- CS:NpcName, whose calls took half of a long list's time; the game keeps no secrets in QuestieDB
+        local name = get(id, "name")
+        if not name or name == "" or name == UNKNOWNOBJECT or name == "Unknown" then name = built[id] end
         if name then
-            out[#out + 1] = { npc = id, name = name, main = ZoneName(QuestieDB.Npc.Get(id, "zoneID")), lazy = true }
+            out[#out + 1] = { npc = id, name = name, main = ZoneName(get(id, "zoneID")), lazy = true }
         end
     end
     return out

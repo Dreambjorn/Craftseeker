@@ -435,8 +435,12 @@ local function ReadAhead()
     local list = { unpack(readAhead) }
     stopAhead = CS:InFrames("Rows ahead", function(pause)
         for _, npc in ipairs(list) do
-            CS:SeenNpc(npc)
-            pause()
+            -- or a list no row needed in order yet, whose first rows a click on its line shows
+            local ids = type(npc) == "function" and npc(pause) or { npc }
+            for i = 1, math.min(#ids, TABLE_ROWS) do
+                CS:SeenNpc(ids[i])
+                pause()
+            end
         end
     end)
 end
@@ -469,7 +473,7 @@ local function ClickSort(key, column, columns)
     -- the default is kept as no choice
     if pick and pick[1] == columns.default and not pick[2] then pick = nil end
     sorts[key] = pick
-    private.ShowDetail(true)
+    private.OpenDetail(true)
 end
 
 local SORT_TIP = { "Sort", "Click a column title to sort by it, again to reverse, a third time for the usual order" }
@@ -600,7 +604,7 @@ local function AddTable(header, rows, justify, key, group, total, columns)
                 r.tip[#r.tip + 1] = GOLD .. "Click to set a map pin|r"
                 r.click = function() SetPin(r.at and CS:NearestPin(r.at) or r.pin, r.tip[1]) end
             elseif r.lookup then
-                r.click = function() Browser:Show("item:" .. r.lookup) end
+                r.click = function() Browser:ShowItem(r.lookup) end
             else
                 r.click = false
             end
@@ -726,11 +730,16 @@ local function NodesOf(qs, rates)
 end
 
 -- The line that folds away the sources nobody got the item from, under the table above it, and their own table when
--- open. Table draws a part of the list under a key; idOf gives an entry's creature, read ahead while the line is shut
-local function AddMisses(key, above, misses, what, tip, Table, idOf)
+-- open. Table draws a part of the list under a key; idOf gives an entry's creature, read ahead while the line is shut;
+-- order, when given, puts misses in order then, and gives their creatures
+local function AddMisses(key, above, misses, what, tip, Table, idOf, order)
     if #misses == 0 then return end
     local open, missKey = key .. "MissesOpen", key .. "Misses"
-    if idOf and not expanded[open] then Ahead(misses, 0, TABLE_ROWS, idOf) end
+    if order and not expanded[open] then
+        readAhead[#readAhead + 1] = order
+    elseif idOf and not expanded[open] then
+        Ahead(misses, 0, TABLE_ROWS, idOf)
+    end
     if above > TABLE_ROWS then cursor = cursor + 10 end -- the line belongs to the table above
     local label = ("%s %d %s%s with no drops yet"):format(expanded[open] and "Hide" or "Show", #misses, what, #misses == 1 and "" or "s")
     AddRow({ { GOLD .. label .. "|r", DETAIL_W } }, { "No drops yet", tip }, nil, function()
@@ -1058,80 +1067,141 @@ do
         end)
     end
 
+    -- Rows of equal chance: the sum's own order, which any change can turn, had them trade places
+    local function MoreFirst(x, y)
+        if x.k ~= y.k then return x.k > y.k end
+        if x.id ~= y.id then return (x.id or 0) < (y.id or 0) end
+        return (x.name or "") < (y.name or "")
+    end
+
+    local function Entry(id, t, itemID)
+        local drops = t.items[itemID]
+        local rate = math.min(drops / t.k, 1)
+        return { id = id, k = t.k, drops = drops, own = t.own, chance = rate * 100, floor = CS.RateFloor(rate, t.k) }
+    end
+
+    -- An item's name as the client has it by now; true when it changed
+    local function Name(e)
+        local name = CS:ItemName(e.id) or CS:QuestieItemName(e.id) or ("Item " .. e.id)
+        local changed = e.name ~= name
+        e.name = name
+        return changed
+    end
+
+    -- The items that gave the last material asked for, and the orders its table took, kept until the counts change: some
+    -- give 750, which took 12 ms a redraw to read and put in order
+    local given = {}
+    local function Given(itemID)
+        local all, version = CS:Disenchants()
+        if version and given.version == version and given.itemID == itemID then return given end
+        given = { itemID = itemID, version = version, byID = {}, orders = {} }
+        for id, t in pairs(all) do
+            if t.items[itemID] then
+                local e = Entry(id, t, itemID)
+                given[#given + 1], given.byID[id] = e, e
+            end
+        end
+        table.sort(given, MoreFirst)
+        return given
+    end
+
+    local COLUMNS = { { function(e) return Lower(e.name) end }, nil, nil, { function(e) return e.floor end, true },
+        { function(e) return e.k end, true }, default = 4 }
+    local function Ordered(items, column, descending, get)
+        local key = (column or 0) * (descending and -1 or 1)
+        local order = items.orders[key]
+        if order then return order end
+        order = {}
+        for i, e in ipairs(items) do order[i] = e end
+        if get then CS.SortBy(order, get, descending) end
+        items.orders[key] = order
+        return order
+    end
+
     -- The items "Each item" would show first load with the page: switched to it, they showed QuestieDB's names for a
     -- moment, which Forever changed for some
     local ahead = {}
-    local function LoadAhead(itemID)
-        if ahead[itemID] then return end
-        ahead[itemID] = true
-        local list = {}
-        for id, t in pairs(CS:Disenchants()) do
-            local n = t.items[itemID]
-            if n then list[#list + 1] = { id = id, floor = CS.RateFloor(math.min(n / t.k, 1), t.k) } end
-        end
-        CS.SortBy(list, function(e) return e.floor end, true)
+    local function LoadAhead(items)
+        if ahead[items.itemID] then return end
+        ahead[items.itemID] = true
+        local list = Ordered(items, 4, true, COLUMNS[4][1])
         for i = 1, math.min(#list, TableLimit("disenchants")) do CS:LoadItem(list[i].id, true) end
+    end
+
+    -- "Each item", in the order picked. A name is read for the rows drawn alone, unless the names order them
+    local function EachItem(items)
+        if not items.asked then
+            items.asked = true
+            for _, e in ipairs(items) do CS:LoadItem(e.id, true) end
+        end
+        local column, descending, get = SortChoice("disenchants", COLUMNS)
+        if column == 1 then
+            local changed = false
+            for _, e in ipairs(items) do changed = Name(e) or changed end
+            if changed then items.orders[1], items.orders[-1] = nil, nil end
+        end
+        return Ordered(items, column, descending, get)
     end
 
     -- Items players disenchanted into this one, with how often each gave it: by tier, or each item on its own. Items of
     -- one tier share a loot table, so their counts add up to one surer chance
     function AddDisenchants(itemID)
-        local list, items = {}, 0
+        local items, list = Given(itemID), {}
+        if #items == 0 then return false end
         local byItem = CS.data.settings.deByItem
-        local function AddItem(id, t)
-            if not t.items[itemID] then return end
-            CS:LoadItem(id, true) -- up to 587 items, of which a page draws ten
-            list[#list + 1] = { id = id, name = CS:ItemName(id) or CS:QuestieItemName(id) or ("Item " .. id), k = t.k,
-                drops = t.items[itemID], own = t.own }
-        end
-        for _, t in pairs(CS:Disenchants()) do
-            if t.items[itemID] then items = items + 1 end
-        end
-        if items == 0 then return false end
-        local pools, loose
         if byItem then
-            for id, t in pairs(CS:Disenchants()) do AddItem(id, t) end
+            list = EachItem(items)
         else
-            pools, loose = CS:DisenchantPools()
+            local pools, loose = CS:DisenchantPools()
             for _, p in ipairs(pools or {}) do
                 if p.items[itemID] then
-                    local kind, levels = TierName(p.tier, p.class)
-                    list[#list + 1] = { tier = true, quality = p.tier[1], kind = kind, levels = levels,
-                        name = kind .. " for " .. levels, k = p.k, drops = p.items[itemID], own = p.own }
+                    local e = Entry(nil, p, itemID)
+                    e.quality, e.kind, e.levels = p.tier[1], TierName(p.tier, p.class)
+                    e.name = e.kind .. " for " .. e.levels
+                    list[#list + 1] = e
                 end
             end
-            for id, t in pairs(loose or {}) do AddItem(id, t) end
-            LoadAhead(itemID)
+            for id, t in pairs(loose or {}) do
+                if t.items[itemID] then
+                    CS:LoadItem(id, true)
+                    local e = items.byID[id] or Entry(id, t, itemID)
+                    Name(e)
+                    list[#list + 1] = e
+                end
+            end
+            LoadAhead(items)
             -- every item that gives it still loads
             if #list == 0 then
-                AddHeading(("Disenchanted from %d item%s"):format(items, items == 1 and "" or "s"), "enchant")
+                AddHeading(("Disenchanted from %d item%s"):format(#items, #items == 1 and "" or "s"), "enchant")
                 AddLoading()
                 return true
             end
+            table.sort(list, MoreFirst)
+            ApplySort(list, "disenchants", COLUMNS)
         end
-        for _, e in ipairs(list) do e.chance = math.min(e.drops / e.k, 1) * 100 end
-        local columns = { { function(e) return Lower(e.name) end }, nil, nil,
-            { function(e) return CS.RateFloor(e.chance and e.chance / 100, e.k) end, true }, { function(e) return e.k end, true },
-            default = 4 }
-        ApplySort(list, "disenchants", columns)
         local rows = {}
         for i = 1, math.min(#list, TableLimit("disenchants")) do
             local e = list[i]
-            local tip = { e.name, ("%.2f%% over %d disenchanted"):format(e.chance or 0, e.k) }
             local name
-            if e.tier then
-                name = ITEM_QUALITY_COLORS[e.quality].hex .. e.kind .. "|r for " .. e.levels
-            else
+            if e.id then
                 CS:LoadItem(e.id)
+                Name(e)
                 local color = QualityColor(e.id)
                 name = color and (color.hex .. e.name .. "|r") or e.name
+            else
+                name = ITEM_QUALITY_COLORS[e.quality].hex .. e.kind .. "|r for " .. e.levels
             end
-            tip[#tip + 1] = (e.own or 0) > 0 and ("%d of those are your own"):format(e.own) or "All counted by other players"
-            rows[#rows + 1] = { cells = { name, "", "", ("%s%.2f%%|r"):format(GOLD, e.chance or 0), ("%s(%d)|r"):format(GREY, e.k) },
-                tip = tip, item = not e.tier and e.id or nil }
+            -- a kept item's row stays until its name or color arrives
+            if not e.row or e.row.cells[1] ~= name then
+                e.row = { cells = { name, "", "", ("%s%.2f%%|r"):format(GOLD, e.chance), ("%s(%d)|r"):format(GREY, e.k) },
+                    tip = { e.name, ("%.2f%% over %d disenchanted"):format(e.chance, e.k),
+                        e.own > 0 and ("%d of those are your own"):format(e.own) or "All counted by other players" },
+                    item = e.id }
+            end
+            rows[i] = e.row
         end
         local top = cursor - 14
-        AddHeading(("Disenchanted from %d item%s"):format(items, items == 1 and "" or "s"), "enchant")
+        AddHeading(("Disenchanted from %d item%s"):format(#items, #items == 1 and "" or "s"), "enchant")
         -- the switch sits on the heading's line, clear of the table's own Show more rows
         local switch = state.detail.ByItem
         switch.Text:SetText(LIGHTGRAY_FONT_COLOR:WrapTextInColorCode("Each item"))
@@ -1139,7 +1209,7 @@ do
         switch:SetPoint("TOPLEFT", DETAIL_W - 90, top + 3)
         switch:Show()
         AddTable({ byItem and "Item" or "Item type", "", "", "Chance", "" }, rows, SOURCE_COLUMNS, "disenchants", "sources",
-            #list, columns)
+            #list, COLUMNS)
         return true
     end
 
@@ -1324,10 +1394,11 @@ end
 
 -- An item's creature list, kept per table until the counts change: a pane redraws on every loot, and rebuilding 1,700
 -- entries each time made megabytes of garbage. Entries keep what Complete fills in. Only the 20 tables used last are
--- kept, most recent last in order: 250 pages held 10 MB. One table, as this file has no locals to spare
-local dropLists = { lists = {}, order = {} }
+-- kept, most recent last in order, and the shown page's: 250 pages held 10 MB. One table, as this file has no locals
+-- to spare
+local dropLists = { lists = {}, order = {}, shown = {} }
 
-local function DropList(itemID, qs, key)
+local function DropList(itemID, qs, key, reading)
     local slot, kept = key .. itemID, dropLists
     if kept.version ~= CS.countsVersion then kept.version, kept.lists, kept.order = CS.countsVersion, {}, {} end
     local order = kept.order
@@ -1338,8 +1409,14 @@ local function DropList(itemID, qs, key)
         end
     end
     order[#order + 1] = slot
-    if #order > 20 then kept.lists[table.remove(order, 1)] = nil end
-    kept = kept.lists[slot]
+    if not reading then kept.shown[slot] = true end
+    if #order > 20 then
+        local oldest = 1
+        while kept.shown[order[oldest]] do oldest = oldest + 1 end
+        kept.lists[table.remove(order, oldest)] = nil
+    end
+    local lists = kept.lists -- counts that change during a pause start others: this one is then left behind
+    kept = lists[slot]
     if kept and kept.qs == qs then return kept.list end
     local byNpc, list = {}, {}
     for _, e in ipairs(qs and qs.drops or {}) do
@@ -1357,13 +1434,17 @@ local function DropList(itemID, qs, key)
         end
         entry.chance, entry.kills, entry.own = r.chance, r.kills, r.own
     end
-    CS:FillDropMisses(itemID, list)
+    for from = 1, #list, reading and 200 or math.max(#list, 1) do
+        if reading then reading() end
+        CS:FillDropMisses(itemID, reading and { unpack(list, from, math.min(from + 199, #list)) } or list)
+    end
     -- QuestieDB has no spawns for many Forever creatures; the built-in places, then its main zone, fill in
-    for _, e in ipairs(list) do
+    for i, e in ipairs(list) do
+        if reading and i % 50 == 0 then reading() end
         if e.zones and #e.zones == 0 then e.zones = CS:GetPlaces(e.npc) end
         if e.zones and #e.zones == 0 then e.zones = CS:NpcZones(e.npc) or {} end
     end
-    dropLists.lists[slot] = { qs = qs, list = list }
+    lists[slot] = { qs = qs, list = list }
     return list
 end
 
@@ -1389,10 +1470,10 @@ end
 
 -- Every creature that drops an item, best measured rate first, then this zone's, then by name; nothing is cut, but the
 -- ones nobody got it from wait behind a line of their own. heading formats the count ("Recipe dropped by %d creature%s"
--- when nil); key names the table
-local function AddDrops(itemID, qs, heading, key)
+-- when nil); key names the table. With reading, a pause, the first rows are read and nothing is drawn
+local function AddDrops(itemID, qs, heading, key, reading)
     key = key or "drops"
-    local list = DropList(itemID, qs, key)
+    local list = DropList(itemID, qs, key, reading)
     if #list == 0 then return false end
     local here = CS.ZoneHereShown()
     -- a light entry's main zone stands in for its places until a row shows it
@@ -1423,12 +1504,16 @@ local function AddDrops(itemID, qs, heading, key)
         end
         e.generation = generation
     end
+    local columns, sortBy, descending, value
+    local bySeen -- the order follows what players saw: a level or zone sort, or the switches
     -- a row's cells are built again only once something on it changed; the game's own name can arrive any time
     local function Complete(e)
         local zone, name, wasLevel, wasRank, wasPin, wasZones = ZoneOf(e), e.name, e.level, e.rank, e.pin, e.zones
         if e.generation ~= generation or e.source then Fill(e) end
         if e.name == "NPC " .. e.npc then e.name = CS:SeenNpcName(e.npc) or e.name end
-        if ZoneOf(e) ~= zone or e.name ~= name then all.sortedIn = nil end
+        if e.name ~= name or not bySeen and ZoneOf(e) ~= zone then
+            all.sorted[e.part], all.changes[e.part] = nil, all.changes[e.part] + 1
+        end
         if e.zones ~= wasZones or e.name ~= name or e.level ~= wasLevel or e.rank ~= wasRank or e.pin ~= wasPin then
             e.row = nil
         end
@@ -1440,59 +1525,97 @@ local function AddDrops(itemID, qs, heading, key)
     end
     local function LevelOf(e)
         if e.generation == generation then return e.level end
-        return CS.SeenLevel(e.level or CS:NpcLevel(e.npc), CS:SeenNpcLevels(e.npc))
+        if e.gameLevel == nil then e.gameLevel = CS:NpcLevel(e.npc) or false end
+        return CS.SeenLevel(e.level or e.gameLevel or nil, CS:SeenNpcLevels(e.npc))
     end
-    local columns = { { function(e) return Lower(e.name) end }, { function(e) return (CS.LevelRange(LevelOf(e))) end },
+    columns = { { function(e) return Lower(e.name) end }, { function(e) return (CS.LevelRange(LevelOf(e))) end },
         { function(e) return Lower(FirstZone(e)) end }, { function(e) return CS.RateFloor(e.chance and e.chance / 100, e.kills) end, true },
         { function(e) return e.chance and e.kills end, true }, default = 4 }
-    -- rows past the table's fold aren't built: a reagent can drop from hundreds of creatures, redrawn on every loot
-    local sortBy, descending = SortChoice(key, columns)
-    -- the order is kept until the zone, the sort or a shown row's name or zone changes: Aquamarine's 1,700 creatures
-    -- took 3.7 ms a redraw. Not with the switches or a level or zone sort, which follow what players saw. No zone here
-    -- (a cave the map can't place) keys an order of its own
-    local order = not sourceFilter and sortBy ~= 2 and sortBy ~= 3
-        and (tostring(here) .. "|" .. tostring(sortBy) .. tostring(descending))
-    if not order or all.sortedIn ~= order then
-        local First = ZoneOf
-        if not order then
-            for _, e in ipairs(list) do
-                if e.name == "NPC " .. e.npc then Complete(e) end
-            end
-            -- each row's own zone settles ties too, or the order changed once more rows were read; asked of those alone
-            local first = {}
-            First = function(e)
-                if first[e] == nil then first[e] = FirstZone(e) or false end
-                return first[e]
-            end
+    sortBy, descending, value = SortChoice(key, columns)
+    bySeen = sourceFilter ~= nil or sortBy == 2 or sortBy == 3
+    -- creatures nobody got it from wait behind a line, and those nobody looted too, but not on a recipe's page, whose
+    -- rare drop few have seen, nor where nobody looted any of them: that list is all there is to show
+    if not all.listed then
+        local measured = false
+        for _, e in ipairs(all) do measured = measured or key == "reagentDrops" and e.chance ~= nil end
+        all.listed, all.misses, all.changes = {}, {}, { listed = 0, misses = 0 }
+        for _, e in ipairs(all) do
+            e.part = (e.chance == 0 or measured and not e.chance) and "misses" or "listed"
+            table.insert(all[e.part], e)
         end
-        table.sort(list, function(a, b)
+    end
+    -- the order is kept until the zone, the sort or a shown row's name or zone changes, one by what players saw until
+    -- that does: sorted by level, Aquamarine's 1,900 creatures took 43 ms a redraw. No zone here (a cave the map can't
+    -- place) keys an order of its own
+    local order = table.concat({ tostring(here), sortBy, tostring(descending), bySeen and generation or "",
+        sourceFilter and sourceFilter.zone or "", sourceFilter and sourceFilter.level or "" }, "|")
+    if all.order ~= order then all.order, all.sorted = order, {} end
+    local function Fits(e)
+        if e.generation == generation then return Passes(e.zones, e.level) end
+        return Passes(function(zone) return CS:RowInZone(e.npc, zone, function() return Known(e) end) end,
+            function() return LevelOf(e) end)
+    end
+    -- one part's rows as the table lists them; pause, if given, is called between creatures
+    local function Sorted(part, pause)
+        local sorted, changes = all.order == order and all.sorted[part], all.changes[part]
+        if sorted then return sorted end
+        sorted = {}
+        local values, first = {}, {}
+        -- each row's own zone settles ties, or the order changed once more rows were read
+        local function IsHere(e)
+            if first[e] == nil then
+                local zone
+                if bySeen then zone = FirstZone(e) else zone = ZoneOf(e) end
+                first[e] = zone == here
+            end
+            return first[e]
+        end
+        for _, e in ipairs(all[part]) do
+            if bySeen and e.name == "NPC " .. e.npc then Complete(e) end
+            if not sourceFilter or Fits(e) then
+                sorted[#sorted + 1], values[e] = e, value(e)
+                if pause then IsHere(e) end
+            end
+            if pause then pause() end
+        end
+        table.sort(sorted, function(a, b)
+            local x, y = values[a], values[b]
+            if x ~= y then
+                if x == nil or y == nil then return y == nil end
+                if descending then return x > y end
+                return x < y
+            end
             if (a.chance or -1) ~= (b.chance or -1) then return (a.chance or -1) > (b.chance or -1) end
-            local ah, bh = First(a) == here, First(b) == here
+            local ah, bh = IsHere(a), IsHere(b)
             if ah ~= bh then return ah end
             if a.name ~= b.name then return a.name < b.name end
             return a.npc < b.npc
         end)
-        if sourceFilter or sortBy then
-            list = Keep(list, function(e)
-                if e.generation == generation then return Passes(e.zones, e.level) end
-                return Passes(function(key) return CS:RowInZone(e.npc, key, function() return Known(e) end) end,
-                    function() return LevelOf(e) end)
-            end)
-            if #list == 0 then return false end
-            ApplySort(list, key, columns)
-        end
-        all.sortedIn = order or nil
-        all.listed, all.misses = {}, {}
-        -- creatures nobody looted wait there too, but not on a recipe's page, whose rare drop few have seen, nor where
-        -- nobody looted any of them: that list is all there is to show
-        local measured = false
-        for _, e in ipairs(all) do measured = measured or key == "reagentDrops" and e.chance ~= nil end
-        for _, e in ipairs(list) do
-            local miss = e.chance == 0 or measured and not e.chance
-            table.insert(miss and all.misses or all.listed, e)
-        end
+        -- a draw during a pause may have changed a row, or moved on to another order
+        if all.order == order and all.changes[part] == changes then all.sorted[part] = sorted end
+        return sorted
     end
-    local listed, misses = all.listed, all.misses
+    local open = expanded[key .. "MissesOpen"]
+    if reading then
+        -- the rows a draw shows, in order again when one's name or zone, only now read, changed it
+        local function Read(part, limit)
+            for _ = 1, 3 do
+                local rows = Sorted(part, reading)
+                for i = 1, math.min(#rows, limit) do
+                    Complete(rows[i])
+                    reading()
+                end
+                if all.sorted[part] == rows then return end
+            end
+        end
+        Read("listed", TableLimit(key))
+        if sourceFilter or open then Read("misses", open and TableLimit(key .. "Misses") or 0) end
+        return
+    end
+    -- those behind the line are put in order once it opens, or in spare frames: most of Aquamarine's
+    local listed, misses = Sorted("listed"), all.misses
+    if sourceFilter or open then misses = Sorted("misses") end
+    if #listed + #misses == 0 then return false end
     local function Table(header, part, tableKey)
         local rows = {}
         for i = 1, math.min(#part, TableLimit(tableKey)) do
@@ -1509,7 +1632,12 @@ local function AddDrops(itemID, qs, heading, key)
     else
         AddHeading("Drops from creatures (none recorded yet)", "attack")
     end
-    AddMisses(key, #listed, misses, "creature", "Said to drop it, but no player got it from them", Table, NpcOf)
+    AddMisses(key, #listed, misses, "creature", "Said to drop it, but no player got it from them", Table, NpcOf,
+        not sourceFilter and function(pause)
+            local ids = {}
+            for i, e in ipairs(Sorted("misses", pause)) do ids[i] = e.npc end
+            return ids
+        end)
     return true
 end
 
@@ -1530,8 +1658,9 @@ local function PriceTip(tip, v)
     if v.limited then tip[#tip + 1] = "Limited stock: can sell out, restocks over time" end
 end
 
--- Vendors of an item, this faction only: what players saw (with price) joined with QuestieDB's list; heading takes the count
-local function AddVendors(itemID, qs, heading)
+-- Vendors of an item, this faction only: what players saw (with price) joined with QuestieDB's list; heading takes the
+-- count. With reading, a pause, the first rows are read and nothing is drawn
+local function AddVendors(itemID, qs, heading, reading)
     local byNpc, list = {}, {}
     for _, v in ipairs(CS:GetVendors(itemID) or {}) do
         local entry = { name = v.name, zones = v.zone and { v.zone } or {}, pin = v.pin }
@@ -1564,7 +1693,10 @@ local function AddVendors(itemID, qs, heading)
         list[#list + 1] = entry
     end
     local seen, own = CS:SeenPrices(itemID)
-    for npc, p in pairs(seen) do Seen(npc, p[3], own[npc] ~= nil) end
+    for npc, p in pairs(seen) do
+        Seen(npc, p[3], own[npc] ~= nil)
+        if reading then reading() end
+    end
     local costs, ownCosts = CS:VendorCosts(itemID)
     for npc, c in pairs(costs) do Seen(npc, c.name, ownCosts[npc] ~= nil) end
     -- vendors recorded without it come back when no other is left: a doubtful row beats none
@@ -1573,6 +1705,7 @@ local function AddVendors(itemID, qs, heading)
     end
     if #list == 0 then return false end
     local prices, limited = CS:VendorPrices(itemID), CS:VendorsLimited(itemID)
+    if reading then reading() end
     for npc, entry in pairs(byNpc) do
         local p, cost = CS:PickPrice(prices[npc], npc), costs[npc]
         entry.id, entry.prices, entry.cost, entry.limited = npc, prices[npc], cost, limited[npc] == true
@@ -1598,6 +1731,13 @@ local function AddVendors(itemID, qs, heading)
     list = Keep(list, function(v) return Passes(v.zones) end)
     if #list == 0 then return false end
     ApplySort(list, key, columns)
+    if reading then
+        for i = 1, math.min(#list, TableLimit(key)) do
+            CS:SeenNpc(list[i].id)
+            reading()
+        end
+        return
+    end
     AddHeading((heading or "Recipe sold by %d vendor%s"):format(#list, #list == 1 and "" or "s"), "buy")
     local rows = {}
     for i = 1, math.min(#list, TableLimit(key)) do
@@ -1675,7 +1815,7 @@ local function AddTrainers(recipeID, likely)
     end
     local rows = {}
     -- likely trainers show no price: none was seen for this recipe
-    local prices = likely and {} or CS:TrainerPrices(recipeID)
+    local prices = likely and {} or CS:TrainerPrices(recipeID, list)
     for _, t in ipairs(list) do
         local p = CS:PickPrice(prices[t.npc], t.npc)
         local label = p and CS.PriceLabel(p.tier, p.bartering)
@@ -1975,7 +2115,7 @@ local function BuildDetail(panel)
     needsLinks:SetAllPoints(state.detail.Needs)
     needsLinks:SetScript("OnHyperlinkClick", function(_, link)
         local id = link:match("^item:(%d+)")
-        if id then Browser:Show("item:" .. id) end
+        if id then Browser:ShowItem(tonumber(id)) end
     end)
     needsLinks:SetScript("OnHyperlinkEnter", function(self, link)
         local id = tonumber(link:match("^item:(%d+)"))
@@ -2024,7 +2164,7 @@ local function BuildDetail(panel)
         box:SetSize(24, 24)
         box:SetScript("OnClick", function(self)
             CS.data.settings[setting] = self:GetChecked()
-            private.ShowDetail(true)
+            private.OpenDetail(true)
         end)
         box:SetScript("OnEnter", function(self)
             GameTooltip:SetOwner(self, "ANCHOR_NONE")
@@ -2051,6 +2191,7 @@ end
 local drawnBefore = {}
 local function ResetDetail()
     wipe(bands)
+    wipe(dropLists.shown)
     redrawn = true
     for kind in pairs(pool) do
         drawnBefore[kind] = math.max(drawnBefore[kind] or 0, used[kind] or 0)
@@ -2143,6 +2284,15 @@ local function SplitSeen(text)
     return name or text, place or "", price or (count and (GREY .. "(" .. count .. ")|r") or "")
 end
 
+-- What the switches let through, nil with neither on, and the zone's name; creatures: the page lists some
+function private.SwitchFilter(creatures)
+    local settings = CS.data.settings
+    local zone = settings.zoneOnly and CS.ZoneHere() or nil
+    if zone == "" then zone = nil end
+    local level = creatures and settings.nearLevel and UnitLevel("player") or nil
+    return (zone or level) and { zone = zone and CS.ZoneKey(zone), level = level } or nil, zone
+end
+
 local function AddWhereToGet(itemID, makersShown)
     local qs = CS:GetItemSources(itemID)
     local settings = CS.data.settings
@@ -2160,10 +2310,8 @@ local function AddWhereToGet(itemID, makersShown)
     state.detail.ZoneOnly:Show()
     state.detail.NearLevel:SetShown(creatures)
     cursor = cursor - 28
-    local zone = settings.zoneOnly and CS.ZoneHere() or nil
-    if zone == "" then zone = nil end
-    local level = creatures and settings.nearLevel and UnitLevel("player") or nil
-    sourceFilter = (zone or level) and { zone = zone and CS.ZoneKey(zone), level = level } or nil
+    local zone
+    sourceFilter, zone = private.SwitchFilter(creatures)
     local any = false
     local makers = not makersShown and CS:GetMakers(itemID)
     if makers then
@@ -2209,6 +2357,97 @@ local function AddWhereToGet(itemID, makersShown)
         cursor = top
         AddText(GREY .. "No source recorded yet.|r")
     end
+end
+
+-- What an item's page takes longest to read, a piece at a time ahead of drawing it; all of it is kept where it is read
+-- Not before the loot counts are added up; asked of CS, as SumsPending writes its note on the page shown
+function private.ReadPage(itemID, pause)
+    if CS:SumsPending() or not (CS:IsCountedItem(itemID) or CS:IsSourceItem(itemID)) then return end
+    local qs = CS:GetItemSources(itemID)
+    pause()
+    local rates = CS:GetGatherRates(itemID) or {}
+    pause()
+    CS:SeenQuests(itemID)
+    pause()
+    local creatures = HasCreatures(qs, #DropList(itemID, qs, "reagentDrops", pause) > 0, rates)
+    pause()
+    -- the tables ask the switches; a page drawn during a pause sets them for itself, and clears them
+    local filter = private.SwitchFilter(creatures)
+    local function Pause()
+        sourceFilter = nil
+        pause()
+        sourceFilter = filter
+    end
+    sourceFilter = filter
+    AddDrops(itemID, qs, nil, "reagentDrops", Pause)
+    CS:ReadPricesAhead(itemID, Pause)
+    AddVendors(itemID, qs, "", Pause)
+    sourceFilter = nil
+    for i = 1, math.min(#rates, TABLE_ROWS) do
+        if rates[i].kind == "k" then CS:SeenNpc(rates[i].id) end
+        pause()
+    end
+end
+
+-- The same for a recipe's page: where its recipe item comes from, then the sources of itemID, the reagent looked up
+function private.ReadRecipe(recipeID, itemID, pause)
+    local rec, info = CS.recipes[recipeID], CS:GetLearnInfo(recipeID)
+    if not rec or CS:SumsPending() then return end
+    local teach = info and info.teach or 0
+    if teach > 0 then
+        local qs = CS:GetItemSources(teach)
+        pause()
+        DropList(teach, qs, "drops", pause)
+        pause()
+        AddDrops(teach, qs, nil, nil, pause)
+        CS:ReadPricesAhead(teach, pause)
+        AddVendors(teach, qs, nil, pause)
+    end
+    if itemID and CS.ReagentQty(rec, itemID) then private.ReadPage(itemID, pause) end
+end
+
+-- Runs read(pause), then done: at once when all of it was read ahead or it is little, else over the next frames, what
+-- was shown before still up. Read and drawn in the click's own frame, Mageweave Cloth took 22 ms
+local READ_MS = 4 -- after more than this the drawing gets a frame of its own
+function private.ReadThen(read, done)
+    private.StopReading()
+    local ended = false
+    local stop = CS:InFrames("Page read", function(pause)
+        -- counts that change meanwhile start the lists over: read again, but once, as a click waits on it
+        for _ = 1, 2 do
+            local from, counts, seen = debugprofilestop(), CS.countsVersion, CS:SeenGeneration()
+            read(pause)
+            if debugprofilestop() - from > READ_MS then coroutine.yield() end
+            if CS.countsVersion == counts and CS:SeenGeneration() == seen then break end
+        end
+        ended, Browser.reading = true, nil
+        done()
+    end, true, true)
+    if not ended then Browser.reading, Browser.readingSince = stop, GetTime() end
+end
+
+-- A later click, search or step, or closing the window, ends the wait for an earlier page
+function private.StopReading()
+    if Browser.reading then Browser.reading() end
+    Browser.reading = nil
+end
+
+-- ShowDetail for a click: the page or recipe just picked, or the same with another sort or switch
+function private.OpenDetail(keep)
+    private.ReadThen(function(pause)
+        if state.itemPage and state.currentItem then
+            private.ReadPage(state.currentItem, pause)
+        elseif state.selectedRecipe then
+            private.ReadRecipe(state.selectedRecipe, not state.madeView and state.currentItem or nil, pause)
+        end
+    end, function() private.ShowDetail(keep) end)
+end
+
+-- ShowDetail(true) for counts, names or a zone that changed under the reader. A page on its way comes with the change,
+-- so it isn't started over; waited for a second at most, should its reading have failed
+function private.Redraw()
+    if Browser.reading and GetTime() - Browser.readingSince < 1 then return end
+    private.OpenDetail(true)
 end
 
 -- How to make an item: each recipe, known first, with its reagents; a click opens it among the item's makers

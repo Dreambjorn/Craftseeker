@@ -71,11 +71,38 @@ local function PlaceTip(self, tip)
     end
 end
 
+-- A row's page is read in spare frames once the mouse rests on the row, so a click has only to draw it: a page's
+-- creatures were half of a first click's time
+local REST = 0.1 -- seconds; the mouse crosses a row on its way in less
+local stopPage
+local function ReadPageSoon(row)
+    if stopPage then stopPage() end
+    stopPage = nil
+    -- a click on a recipe opens the recipe, on any other row the item's page
+    local recipeID, itemID, hover = row.recipeID, row.lookup, state.hoverAt
+    if recipeID then
+        if not state.itemPage and state.selectedRecipe == recipeID then return end
+    elseif not itemID or state.itemPage and state.currentItem == itemID then
+        return
+    end
+    C_Timer.After(REST, function()
+        if state.hoverAt ~= hover or row.recipeID ~= recipeID or row.lookup ~= itemID or not row:IsMouseOver() then return end
+        stopPage = CS:InFrames("Page ahead", function(pause)
+            if recipeID then
+                private.ReadRecipe(recipeID, not state.madeView and state.currentItem or nil, pause)
+            else
+                private.ReadPage(itemID, pause)
+            end
+        end)
+    end)
+end
+
 state.hoverAt, state.refreshing = 0, false -- a fresh hover, apart from the compare refresh below setting it again
 local function ShowItemTooltip(self)
     if not state.refreshing then
         state.hoverAt = state.hoverAt + 1
         self.hoverAt, self.refreshes = state.hoverAt, 0
+        ReadPageSoon(self)
     end
     if self.itemID then
         GameTooltip:SetOwner(self, "ANCHOR_NONE")
@@ -122,7 +149,7 @@ local function LinkOrLookup(self, button)
         local id = self.lookup or self.itemID
         if id then Browser:Show("made:" .. id) end
     elseif self.lookup then
-        Browser:Show("item:" .. self.lookup)
+        Browser:ShowItem(self.lookup)
     end
 end
 
@@ -179,7 +206,7 @@ local function OnRowClick(self, button)
         state.scrollBox:ForEachFrame(function(frame)
             if frame.Selected then frame.Selected:SetShown(IsSelected(frame)) end
         end)
-        private.ShowDetail()
+        private.OpenDetail()
     elseif self.recipeID and button == "RightButton" and not IsShiftKeyDown() then
         RecipeMenu(self)
     elseif self.recipeID and not IsShiftKeyDown() and button ~= "RightButton" then
@@ -188,14 +215,14 @@ local function OnRowClick(self, button)
         state.scrollBox:ForEachFrame(function(frame)
             if frame.Selected then frame.Selected:SetShown(IsSelected(frame)) end
         end)
-        private.ShowDetail()
+        private.OpenDetail()
     elseif state.compendium and self.lookup and button ~= "RightButton" and not IsShiftKeyDown() then
         -- the compendium stays on the left, like the profession window's list
         Browser:PickReagent(self.lookup)
         state.scrollBox:ForEachFrame(function(frame)
             if frame.Selected then frame.Selected:SetShown(IsSelected(frame)) end
         end)
-        private.ShowDetail()
+        private.OpenDetail()
     else
         LinkOrLookup(self, button)
     end

@@ -1245,6 +1245,11 @@ local function Find(query, pause)
     return found
 end
 
+-- The one item a search came down to, which opens as if clicked
+local function OnlyItem(found)
+    if #found.hits + #found.items == 1 and #found.recipes == 0 then return found.hits[1] or found.items[1] end
+end
+
 local function BuildView(query)
     state.currentItem, state.madeView, state.picking, homeKeep, state.compendium = nil, false, false, false, false
     CS.indexHurry = false
@@ -1266,7 +1271,8 @@ local function BuildView(query)
     local hits, uses, items, profs, recipes = found.hits, found.uses, found.items, found.profs, found.recipes
     -- it keeps recipe items without a known source only once the loot counts are added up
     CS:SumsPending(private.SumsReady)
-    if #hits + #items == 1 and #recipes == 0 then return ItemView(hits[1] or items[1]) end
+    local only = OnlyItem(found)
+    if only then return ItemView(only) end
     state.picking = #recipes > 0
     -- a new search starts on How to use; a redraw or Back keeps the recipe the player picked
     if not (state.renderKeep or state.restoring) then state.selectedRecipe = nil end
@@ -1431,7 +1437,7 @@ do
     end
 end
 
-local NextFrameDetail = CS.Profile("Page a frame later", function(keep) private.ShowDetail(keep) end)
+local NextFrameDetail = CS.Profile("Page a frame later", function(keep) private.OpenDetail(keep) end)
 
 -- listOnly: the page beside the list stays as drawn
 function private.Render(keepScroll, listOnly)
@@ -1539,6 +1545,8 @@ end
 function Browser:SearchTyped(text)
     self.finding = CS:InFrames("Typed search", function(pause)
         local found = Find(text, pause)
+        local itemID = OnlyItem(found)
+        if itemID then private.ReadPage(itemID, pause) end
         coroutine.yield()
         self.finding = nil
         state.found = found
@@ -1547,9 +1555,10 @@ function Browser:SearchTyped(text)
     end, true)
 end
 
--- show the item's name rather than item:123 or a raw link
+-- show the item's name rather than item:123 or a raw link; every way to another page but a typed search comes here
 local function SearchText(query)
     Browser:StopTyping()
+    private.StopReading()
     if query:match("^reagents:") then return state.searchBox:SetText(state.cmpSearch) end
     local itemID = CS.ItemIDFromText(query) or tonumber(query:match("^made:(%d+)$"))
     -- gear no recipe uses or makes isn't found by its name, so the box stays empty
@@ -1575,7 +1584,8 @@ function Browser:RevealWhenLoaded()
     -- a frame counts 0.1 s at most, so the frame that hitched while building the window doesn't end the wait
     self.revealer:SetScript("OnUpdate", function(watcher, elapsed)
         waited = waited + math.min(elapsed, 0.1)
-        if waited > 1 or Loaded(state.f) then
+        -- and until the page beside the list is drawn, which can take a few frames to read
+        if waited > 1 or not (pageLater or Browser.reading) and Loaded(state.f) then
             watcher:SetScript("OnUpdate", nil)
             state.f:SetAlpha(1)
         end
@@ -1588,6 +1598,7 @@ local function Make()
     Build()
     state.f:HookScript("OnHide", function()
         CS.indexHurry = false
+        private.StopReading()
         Browser:SaveLastPage()
     end)
     -- every opening asks again, in the background, for names the client lacked, and starts with the sections folded
@@ -1616,13 +1627,21 @@ local function ForgetPredrawn()
     if h.at == #h and h[h.at] and h[h.at].query == q then h[h.at], h.at = nil, h.at - 1 end
 end
 
--- After login's background work, so the first opening only draws: made then, it took 3 ms of a 40 ms frame. A frame
--- later the page it opens on, drawn hidden, so that opening redraws it in place as a reopening does
+-- After login's background work, so the first opening only draws: made then, it took 3 ms of a 40 ms frame. Then the
+-- page it opens on, read in spare frames and drawn hidden, so that opening redraws it in place as a reopening does
 function Browser:Prebuild()
     if not state.f then Make() end
-    C_Timer.After(0, function()
-        if state.currentQuery or UnitAffectingCombat("player") then return end
+    CS:InFrames("Page ahead", function(pause)
         local query, spot = FirstPage()
+        local itemID = spot and spot.cmp or CS.ItemIDFromText(query)
+        if spot and spot.recipe then
+            private.ReadRecipe(spot.recipe, itemID, pause)
+        elseif itemID then
+            private.ReadPage(itemID, pause)
+        end
+        coroutine.yield()
+        if state.currentQuery or UnitAffectingCombat("player") then return end
+        query, spot = FirstPage()
         self.predrawing = true
         local ok, err = pcall(function()
             if spot then self:RestoreLastPage(spot) else self:Show(query) end
@@ -1659,7 +1678,7 @@ function Browser:Show(query, fromTyping, spot)
     local q = strtrim(query or "")
     Remember(q, fromTyping == true)
     state.currentQuery = q
-    if not fromTyping then SearchText(state.currentQuery) end
+    if fromTyping then private.StopReading() else SearchText(state.currentQuery) end
     -- set before the one draw, as Back and Forward set theirs
     if spot then
         state.selectedRecipe, state.itemPage = spot.recipe and CS.recipes[spot.recipe] and spot.recipe or nil, spot.page
@@ -1670,6 +1689,11 @@ function Browser:Show(query, fromTyping, spot)
     private.Render(false)
     state.restoring = false
     UpdateNav()
+end
+
+-- An item clicked in the window: shown once its page is read, so the list and the page change together
+function Browser:ShowItem(itemID)
+    private.ReadThen(function(pause) private.ReadPage(itemID, pause) end, function() self:Show("item:" .. itemID) end)
 end
 
 -- What Back (step -1) or Forward (1) leads to, in words: the item, recipe list or search, and the recipe left open
@@ -1819,7 +1843,7 @@ local function Relabel(arrived)
     if state.currentItem and arrived[state.currentItem] and state.title:GetText() == "item " .. state.currentItem then
         state.title:SetText(CS:ItemName(state.currentItem, true) or state.title:GetText())
     end
-    private.ShowDetail(true)
+    private.Redraw()
 end
 
 Relabel = CS.Profile("Item names arrived", Relabel)
@@ -1881,14 +1905,14 @@ end
 
 -- Creature names the game supplied late: the detail pane shows them
 function Browser:NamesArrived()
-    if state.f and state.f:IsShown() then private.ShowDetail(true) end
+    if state.f and state.f:IsShown() then private.Redraw() end
 end
 
 -- Drop and gathering counts show only in the detail pane, so the list stays as it is
 function Browser:CountsChanged()
     -- the compendium's rows change only with its index, which a later look rebuilds
     CS:CompendiumStale()
-    if state.f and state.f:IsShown() then private.ShowDetail(true) end
+    if state.f and state.f:IsShown() then private.Redraw() end
 end
 
 -- A new zone: the compendium may show the one we are in, or an item's page only what is here
@@ -1897,7 +1921,7 @@ function Browser:ZoneChanged()
     if state.currentQuery == "reagents:here" then
         private.Render(true)
     elseif CS.data.settings.zoneOnly then
-        private.ShowDetail(true)
+        private.Redraw()
     end
 end
 
@@ -2006,10 +2030,13 @@ function Browser:OnEnable()
     local function AltAlone() return IsAltKeyDown() and not IsShiftKeyDown() and not IsControlKeyDown() end
     -- crafted gear opens on what it disenchants into. Cleared even if the page errors, or it would keep opening there
     local function ShowAltClicked(link, onRecipe)
-        self.altClicked = not onRecipe
-        local ok, err = pcall(self.Show, self, link)
-        self.altClicked = false
-        if not ok then geterrorhandler()(err) end
+        local itemID = CS.ItemIDFromText(link)
+        private.ReadThen(function(pause) if itemID then private.ReadPage(itemID, pause) end end, function()
+            self.altClicked = not onRecipe
+            local ok, err = pcall(self.Show, self, link)
+            self.altClicked = false
+            if not ok then geterrorhandler()(err) end
+        end)
     end
     -- Alt+Click any item (bags, bank, loot...) to look it up; Shift+Click drops it into a focused search box
     -- the profession window's reagent slots answer Shift alone (Blizzard_ProfessionsRecipeSchematicForm, forever
@@ -2028,7 +2055,7 @@ function Browser:OnEnable()
                         local reagent = schematic and schematic.reagents and schematic.reagents[1]
                         if reagent and reagent.itemID then
                             GameTooltip:Hide()
-                            self:Show("item:" .. reagent.itemID)
+                            self:ShowItem(reagent.itemID)
                         end
                     end)
                 end

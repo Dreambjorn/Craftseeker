@@ -37,6 +37,8 @@ function CS:AddBakedGathered(kind, set)
     end
 end
 
+local NONE = {}
+
 -- Every other Craftseeker player's copy, whole or loot-only, by install; a loot-only one with its details only
 local copies, copiesFor
 function CS:Copies()
@@ -59,32 +61,34 @@ local function HoldersKept(self, all)
         and holders.version == (self.sourceVersion and self.sourceVersion.shared or 0)
 end
 
+-- Adds a copy to those that hold an item, once
+local function AddHolder(book, itemID, peer)
+    local list = book[itemID]
+    if not list then
+        list = {}
+        book[itemID] = list
+    end
+    if list[#list] ~= peer then list[#list + 1] = peer end
+end
+
 function CS:ReadHolders(pause)
     local all = self:Copies()
     if HoldersKept(self, all) then return end
     local h = { copies = all, version = self.sourceVersion and self.sourceVersion.shared or 0,
         quests = {}, objects = {}, vendors = {} }
-    local function Add(book, itemID, peer)
-        local list = book[itemID]
-        if not list then
-            list = {}
-            book[itemID] = list
-        end
-        if list[#list] ~= peer then list[#list + 1] = peer end
-    end
     -- listed first: a copy may arrive while this pauses
     local list = {}
     for _, peer in pairs(all) do list[#list + 1] = peer end
     for _, name in ipairs(HELD_BOOKS) do h[name] = {} end
     for _, peer in ipairs(list) do
         for _, name in ipairs(HELD_BOOKS) do
-            for itemID in pairs(peer[name] or {}) do Add(h[name], itemID, peer) end
+            for itemID in pairs(peer[name] or {}) do AddHolder(h[name], itemID, peer) end
         end
         for _, q in pairs(peer.quests or {}) do
-            for itemID in pairs(q.i) do Add(h.quests, itemID, peer) end
+            for itemID in pairs(q.i) do AddHolder(h.quests, itemID, peer) end
         end
-        for id in pairs(peer.objects or {}) do Add(h.objects, id, peer) end
-        for id in pairs(peer.objectPins or {}) do Add(h.objects, id, peer) end
+        for id in pairs(peer.objects or {}) do AddHolder(h.objects, id, peer) end
+        for id in pairs(peer.objectPins or {}) do AddHolder(h.objects, id, peer) end
         pause()
     end
     holders = h
@@ -94,14 +98,34 @@ function CS:ForgetHolders()
     holders = nil
 end
 
+-- The same for quests' rewards and catches alone, kept until a copy changes: reading them takes as long as one walk over
+-- all copies, which every page asked for, and 170 KB
+local fewHolders
+local function FewHolders(self, all)
+    local version = self.sourceVersion and self.sourceVersion.shared or 0
+    local h = fewHolders
+    if h and h.copies == all and h.version == version then return h end
+    h = { copies = all, version = version, quests = {}, fish = {} }
+    for _, peer in pairs(all) do
+        for itemID in pairs(peer.fish or NONE) do AddHolder(h.fish, itemID, peer) end
+        for _, q in pairs(peer.quests or NONE) do
+            for itemID in pairs(q.i) do AddHolder(h.quests, itemID, peer) end
+        end
+    end
+    fewHolders = h
+    return h
+end
+
 function CS:HoldersRead()
     return holders ~= nil
 end
 
--- For a loop over the copies that may hold an item in a book, in Copies' order: all of them unless ReadHolders ran
+-- For a loop over the copies that may hold an item in a book, in Copies' order: all of them for prices, costs and
+-- objects unless ReadHolders ran
 function CS:Holding(book, itemID)
     local all = self:Copies()
-    if HoldersKept(self, all) then return ipairs(holders[book][itemID] or {}) end
+    if HoldersKept(self, all) then return ipairs(holders[book][itemID] or NONE) end
+    if book == "quests" or book == "fish" then return ipairs(FewHolders(self, all)[book][itemID] or NONE) end
     return pairs(all)
 end
 
@@ -1517,7 +1541,6 @@ function CS:Disenchants()
 end
 
 local recorded, recordedFor, recordedFrom
-local NONE = {}
 
 -- What the trainer lists were built from. Every arrival of other players' counts rebuilt them, 21 ms each, though books
 -- change only at a trainer's window; copies are replaced whole, as the shared sums' parts rely on (Changed)
@@ -1756,19 +1779,22 @@ function CS:WarmFinds()
 end
 
 -- work(pause) run in the frame share, profiled as label: pause() between its steps holds it to the next frame. hurry:
--- the player waits on it, so it takes the larger share. Returns what stops it
-function CS:InFrames(label, work, hurry)
+-- the player waits on it, so it takes the larger share; atOnce: its first step runs now. Returns what stops it
+function CS:InFrames(label, work, hurry, atOnce)
     local co = coroutine.create(function() work(Hold(function() return false end)) end)
     local ticker
-    ticker = C_Timer.NewTicker(0, CS.Profile(label, function()
+    local Step = CS.Profile(label, function()
         local untilMs = CS:FrameShare(co, hurry)
         if not untilMs then return end
         warmUntil = untilMs
         local ok, err = coroutine.resume(co)
         if ok and coroutine.status(co) ~= "dead" then return end
-        ticker:Cancel()
+        if ticker then ticker:Cancel() end
         if not ok then geterrorhandler()(err) end
-    end))
+    end)
+    if atOnce then Step() end
+    if coroutine.status(co) == "dead" then return function() end end
+    ticker = C_Timer.NewTicker(0, Step)
     return function() ticker:Cancel() end
 end
 
