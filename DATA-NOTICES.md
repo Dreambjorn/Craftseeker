@@ -25,7 +25,7 @@ generated from the sources below. Tables are named as `Data.lua` defines them. E
 | `BUILTIN_FISH_SKILL`, `BUILTIN_FISH_AREAS` | Fishing skill each zone needs, and its areas that differ | cmangos classic-db, OneCast | facts |
 | `BUILTIN_FISH` | Zones each reagent and recipe item is fished in | AllTheThings, WhatsTraining (recipe items); Deviate Fish, Raw Plated Armorfish, Raw Sunscale Salmon, Bloated Rockscale Cod and Big-mouth Clam from Wowhead's WoW: Forever catch counts | MIT; facts |
 | `BUILTIN_NODES`, `BUILTIN_NODE_ZONES`, `BUILTIN_NODE_SKILL` | Which profession opens each herb and ore node, the skill it needs, and the maps it grows on | GatherLite | MIT |
-| `BUILTIN_NAMES`, `BUILTIN_LEVELS` | Creature names, levels, ranks and factions | AllTheThings, Drop Tables, EG Link, game client, Craftseeker users; levels no other source has from Polestar's forever-db, and a few names from Wowhead's WoW: Forever pages | CC BY-SA 4.0 |
+| `BUILTIN_NAMES`, `BUILTIN_LEVELS` | Creature names, levels, ranks and factions | AllTheThings, Drop Tables, EG Link, game client, Craftseeker users; names and levels no other source has from Polestar's forever-db, and a few names from Wowhead's WoW: Forever pages | CC BY-SA 4.0 |
 | `BUILTIN`, `BUILTIN_ITEMS`, `BUILTIN_SOURCE_ITEMS`, `BUILTIN_LEARNED_WITH`, `BUILTIN_SKILL`, `BUILTIN_AREAMAPS`, `BUILTIN_CLASS`, `BUILTIN_CLASS_SIDE`, `BUILTIN_POISON_LEVELS`, `BUILTIN_COST_ITEMS`, `BUILTIN_INSTANCES`, `BUILTIN_CATEGORIES`, `BUILTIN_CATEGORY` | Recipes, items, the containers and devices reagents come from, recipes learned with another, skill colours, zone maps, class spells and those only one faction learns, the level each poison is taught at, the tokens vendors ask for, dungeon and raid names, profession window categories | Game client | Game data |
 | `BUILTIN_REQUIRES`, `BUILTIN_TOOL_ITEMS`, `BUILTIN_STATIONS` | The tools and crafting station each recipe needs, which of those are stations, and the items they are or are placed by | Game client | Game data |
 | `BUILTIN_GEAR`, `BUILTIN_GEAR_NAMES` | Quality and item level of gear, for the disenchant tiers of items the game hasn't loaded yet, and the names of gear players disenchanted | Game client | Game data |
@@ -106,10 +106,11 @@ Contains data from "Polestar Recorder sessions" by the Polestar authors, https:/
 Polestar's WoW: Forever database by the Polestar authors, https://github.com/fitzforge/polestar (`forever-db/data`),
 licensed under GPL-3.0. Facts only: no data file or code of it is shipped.
 
-- Used in: `BUILTIN_QUESTS` (quest givers and names that AllTheThings and Craftseeker users lack), `BUILTIN_LEVELS`
-  (creature levels no other source has) and `BUILTIN_OBJECTS` (names of chests and nodes no other source has).
-- Changed by Craftseeker: only quest ids, titles, giver ids, creature level ranges and object names taken; givers only
-  from quests a creature offers.
+- Used in: `BUILTIN_QUESTS` (quest givers and names that AllTheThings and Craftseeker users lack), `BUILTIN_NAMES`,
+  `BUILTIN_TRAINERS`, `BUILTIN_VENDORS` and `BUILTIN_LEVELS` (creature names and levels no other source has) and
+  `BUILTIN_OBJECTS` (names of chests and nodes no other source has).
+- Changed by Craftseeker: only quest ids, titles, giver ids, creature names and level ranges and object names taken;
+  givers only from quests a creature offers.
 
 ## CMaNGOS classic-db
 
