@@ -134,3 +134,5 @@ c10a39b List cave and gear names in the data notices
 943f27d Do less work when other players' data arrives
 10870ae Finish the compendium sooner after login
 8edf202 Show names instead of numbers for some chests and herbs
+5f65813 Fix wrong or missing names of some creatures and quests
+475fe0c Show known names first under Learned in the world
