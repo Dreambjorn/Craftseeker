@@ -637,6 +637,7 @@ function CS:FilterTest()
         if filters.mine and not self:SkillOf(me, rec.p) then return false end
         if filters.skillUp and not self.SKILL_ATLAS[self:Difficulty(recipeID) or ""] then return false end
         if filters.unknown and self:WhoKnows(recipeID) == "me" then return false end
+        if filters.known and self:WhoKnows(recipeID) ~= "me" then return false end
         if filters.learnable and not self:CanLearnNow(recipeID) then return false end
         if filters.reputation and not self:NeedsReputation(recipeID) then return false end
         if filters.materials and not Makeable(rec, bags, bank) then return false end

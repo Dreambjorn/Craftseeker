@@ -230,7 +230,10 @@ local function Build()
         for _, entry in ipairs(FILTERS) do
             local key = entry[1]
             root:CreateCheckbox(entry[2], function() return CS.data.settings.filters[key] == true end, function()
-                CS.data.settings.filters[key] = not CS.data.settings.filters[key] or nil
+                local filters = CS.data.settings.filters
+                filters[key] = not filters[key] or nil
+                -- no recipe is both: ticking one unticks the other
+                if key == "known" then filters.unknown = nil elseif key == "unknown" then filters.known = nil end
                 private.Render(true)
             end)
         end
@@ -506,7 +509,7 @@ do
         local lists, others = {}, {}
         if CS.data.settings.others then lists, others = OtherRecipes(names) end
         -- none of these can pass a filter only your own professions can
-        local none = f.mine or f.skillUp or f.learnable
+        local none = f.mine or f.skillUp or f.known or f.learnable
         for _, p in ipairs(none and {} or others) do
             local t = lists[p]
             local ids, key = filtered and Passing(t, stamp) or t, "other:" .. p
