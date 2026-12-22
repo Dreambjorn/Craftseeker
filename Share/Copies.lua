@@ -73,9 +73,9 @@ local leanFull, leanFullFor, leanReading, leanShort, leanLight, leanNpcs, leanLi
 
 -- A compact copy's loot as flat lists in its entry, so totals never read it again; names follow the client's language.
 -- c: npc, opened, n, then n item and drops pairs; g: kind, id, profession, tries, name, n, then n pairs
-local Lists, Kept
+local Lists, Kept, Enough, Slim
 do
-    local LOOT_FORMAT = 1
+    local LOOT_FORMAT, NAMES_FORMAT = 1, 0
     function Lists(read)
         local c, g, nc, ng = {}, {}, 0, 0
         for npc, r in pairs(read.counts or {}) do
@@ -105,6 +105,32 @@ do
     function Kept(l)
         local loot = l.loot
         return type(loot) == "table" and loot.v == LOOT_FORMAT and loot.locale == GetLocale()
+    end
+
+    -- Whether the built-in data stands in for this copy's loot, as CS:Installs picks it
+    local function Spare(install, l)
+        local b = CS.BUILTIN_INSTALLS and CS.BUILTIN_INSTALLS[install]
+        return b ~= nil and (l.stamp or 0) <= b[1]
+    end
+
+    -- Whether an entry holds all its loot is asked for: its lists, or the names alone where the built-in data stands in
+    function Enough(install, l)
+        local loot = l.loot
+        return Kept(l) or type(loot) == "table" and loot.v == NAMES_FORMAT and loot.locale == GetLocale() and Spare(install, l)
+    end
+
+    -- Lists nothing reads leave the entry, but for the nodes' and chests' names DropWrongNames looks at: of 404 copies
+    -- they took 2 MB of the saved file and 9 MB of memory. A release without that install has the text read again
+    function Slim(install, l)
+        if not Kept(l) or not Spare(install, l) then return end
+        local g, names, i = l.loot.g, {}, 1
+        while g[i] do
+            if g[i] == "g" and g[i + 4] then
+                for _, v in ipairs({ "g", g[i + 1], false, false, g[i + 4], 0 }) do names[#names + 1] = v end
+            end
+            i = i + 6 + 2 * g[i + 5]
+        end
+        l.loot = { v = NAMES_FORMAT, locale = l.loot.locale, c = {}, g = names }
     end
 end
 
@@ -296,7 +322,10 @@ do
                     local ok, copy = ReadOne(reader)
                     if not ok or coroutine.status(reader) == "dead" then
                         if ok then
-                            if not Kept(readerFrom) then readerFrom.loot = ListsOne(copy) end
+                            if not Enough(readerAt, readerFrom) then
+                                readerFrom.loot = ListsOne(copy)
+                                Slim(readerAt, readerFrom)
+                            end
                             copy.counts, copy.gather, copy.misses = nil, nil, nil
                             readerFrom.damaged = readerFrom.damaged or copy.damaged
                             SaveOne(readerFrom, copy)
@@ -318,13 +347,16 @@ do
                             local copy = preread[l]
                             preread[l] = nil
                             copy.stamp, copy.at, copy.from, copy.relayed = l.stamp, l.at, l.from, l.relayed
-                            if not Kept(l) then l.loot = ListsOne(copy) end
+                            if not Enough(install, l) then
+                                l.loot = ListsOne(copy)
+                                Slim(install, l)
+                            end
                             copy.counts, copy.gather, copy.misses = nil, nil, nil
                             SaveOne(l, copy)
                             out[install], from[install] = copy, l
                         else
                             -- the kept form lacks counts, so only beside kept loot lists
-                            local copy = Kept(l) and SavedOne(l)
+                            local copy = Enough(install, l) and SavedOne(l)
                             if copy then
                                 copy.stamp, copy.at, copy.from, copy.relayed = l.stamp, l.at, l.from, l.relayed
                                 out[install], from[install] = copy, l
@@ -433,7 +465,7 @@ function Share.LeanLoot()
     local out, peers, missing = {}, CS.data.peers, false
     for install, l in pairs(CS.data.lean) do
         if not peers[install] then
-            if Kept(l) then out[install] = l else missing = true end
+            if Enough(install, l) then out[install] = l else missing = true end
         end
     end
     if missing then Share.LeanCopies() end
@@ -631,9 +663,9 @@ function Share.DropWrongNames()
             if e.n and CS:IsWrongObjectName(id, e.n) then e.n = nil end
         end
     end
-    for _, l in pairs(CS.data.lean) do
+    for install, l in pairs(CS.data.lean) do
         -- its lists tell whether its text has one: reading every text would take seconds
-        local g, wrong, i = Kept(l) and l.loot.g or {}, false, 1
+        local g, wrong, i = Enough(install, l) and l.loot.g or {}, false, 1
         while g[i] do
             if g[i] == "g" and g[i + 4] and CS:IsWrongObjectName(g[i + 1], g[i + 4]) then g[i + 4], wrong = false, true end
             i = i + 6 + 2 * g[i + 5]
@@ -644,6 +676,7 @@ function Share.DropWrongNames()
         clean = first and clean and Share.WithoutSpellNamed(clean) or clean
         -- its kept reading goes with the old text
         if clean ~= text then l.packed, l.read = Pack(clean) or l.packed, nil end
+        Slim(install, l)
     end
 end
 
