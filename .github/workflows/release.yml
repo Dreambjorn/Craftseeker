@@ -25,7 +25,7 @@ jobs:
       - name: Read the version from the TOC
         run: |
           version=$(sed -n 's/^## Version: *\([^[:space:]]*\).*/\1/p' Craftseeker.toc)
-          interface=$(sed -n 's/^## Interface: *\([0-9]*\).*/\1/p' Craftseeker.toc)
+          interface=$(sed -n 's/^## Interface: *\([0-9, ]*\).*/\1/p' Craftseeker.toc | tr -d ' ')
           if [ -z "$version" ] || [ -z "$interface" ]; then
             echo "::error::Craftseeker.toc lacks a Version or Interface line"; exit 1
           fi
@@ -73,15 +73,17 @@ jobs:
         env:
           GH_API_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      # The packager's CurseForge upload can't take the HTML notes, so this one is done here
+      # The packager's CurseForge upload can't take the HTML notes, so this one is done here.
+      # Both sites below get every TOC version they list; a version they don't list yet is left out.
       - name: Upload to CurseForge
         if: env.CF_API_TOKEN != '' && env.CF_PROJECT_ID != ''
         run: |
           api=https://wow.curseforge.com/api
-          game=$(curl -fsS -H "X-Api-Token: $CF_API_TOKEN" "$api/game/versions" | jq --arg i "$INTERFACE" \
-            '[.[] | select(.gameVersionTypeID == 88568 and .apiVersion == $i)] | if length == 1 then .[0].id else error("no single Forever game version for interface \($i)") end')
-          jq -n --rawfile notes "$RUNNER_TEMP/changelog.html" --argjson game "$game" --arg name "Craftseeker-$VERSION.zip" \
-            '{changelog: $notes, changelogType: "html", displayName: $name, gameVersions: [$game], releaseType: "release"}' > "$RUNNER_TEMP/metadata.json"
+          games=$(curl -fsS -H "X-Api-Token: $CF_API_TOKEN" "$api/game/versions" | jq -c --arg i "$INTERFACE" \
+            '[.[] | select(.gameVersionTypeID == 88568 and (.apiVersion | IN($i | split(",")[]))) | .id] | if length > 0 then . else error("no Forever game version for interface \($i)") end')
+          echo "CurseForge game versions: $games"
+          jq -n --rawfile notes "$RUNNER_TEMP/changelog.html" --argjson games "$games" --arg name "Craftseeker-$VERSION.zip" \
+            '{changelog: $notes, changelogType: "html", displayName: $name, gameVersions: $games, releaseType: "release"}' > "$RUNNER_TEMP/metadata.json"
           curl -fsS -H "X-Api-Token: $CF_API_TOKEN" -F "metadata=<$RUNNER_TEMP/metadata.json" \
             -F "file=@.release/Craftseeker-$VERSION.zip" "$api/projects/$CF_PROJECT_ID/upload-file"
 
@@ -90,7 +92,8 @@ jobs:
         if: env.WOWI_API_TOKEN != '' && vars.WOWI_ADDON_ID != ''
         run: |
           compatible=$(curl -fsS https://api.wowinterface.com/addons/compatible.json | jq -r --arg i "$INTERFACE" \
-            '[.[] | select(.game == "Forever" and .interface == $i) | .id] | if length == 1 then .[0] else error("no single Forever version for interface \($i)") end')
+            '[.[] | select(.game == "Forever" and (.interface | IN($i | split(",")[]))) | .id] | if length > 0 then join(",") else error("no Forever version for interface \($i)") end')
+          echo "WoWInterface game versions: $compatible"
           code=$(curl -sS -w "%{http_code}" -o "$RUNNER_TEMP/wowi.json" -H "x-api-token: $WOWI_API_TOKEN" \
             -F "id=${{ vars.WOWI_ADDON_ID }}" -F "version=$VERSION" -F "compatible=$compatible" \
             -F "changelog=<$RUNNER_TEMP/changelog.bbcode" -F "updatefile=@.release/Craftseeker-$VERSION.zip" \
