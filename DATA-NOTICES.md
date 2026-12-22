@@ -21,7 +21,7 @@ generated from the sources below. Tables are named as `Data.lua` defines them. E
 | `BUILTIN_SOURCES` | How each recipe is learned | WhatsTraining | MIT |
 | `BUILTIN_LEARNED_AT` | Objects and creatures players learned a recipe from, with no trainer, recipe item or quest | Craftseeker users | MIT |
 | `BUILTIN_COSTS` | What vendors ask besides money: tokens, items or currency | Craftseeker users, AllTheThings, WhatsTraining | MIT |
-| `BUILTIN_ITEM_SOURCES`, `BUILTIN_OBJECTS`, `BUILTIN_REWARDS` | Creatures, vendors, objects, quests and containers each recipe item and reagent comes from | AllTheThings, Craftseeker users, Drop Tables (the creatures seen dropping clams and other containers); the dragonscales' and clams' droppers and the Undermine Satchel from Wowhead's WoW: Forever loot counts | MIT; facts |
+| `BUILTIN_ITEM_SOURCES`, `BUILTIN_OBJECTS`, `BUILTIN_REWARDS` | Creatures, vendors, objects, quests and containers each recipe item and reagent comes from | AllTheThings, Craftseeker users, Drop Tables (the creatures seen dropping clams and other containers); the dragonscales' and clams' droppers and the Undermine Satchel from Wowhead's WoW: Forever loot counts; object names no other source has from Polestar's forever-db, and a few from Wowhead's WoW: Forever pages | MIT; facts |
 | `BUILTIN_FISH_SKILL`, `BUILTIN_FISH_AREAS` | Fishing skill each zone needs, and its areas that differ | cmangos classic-db, OneCast | facts |
 | `BUILTIN_FISH` | Zones each reagent and recipe item is fished in | AllTheThings, WhatsTraining (recipe items); Deviate Fish, Raw Plated Armorfish, Raw Sunscale Salmon, Bloated Rockscale Cod and Big-mouth Clam from Wowhead's WoW: Forever catch counts | MIT; facts |
 | `BUILTIN_NODES`, `BUILTIN_NODE_ZONES`, `BUILTIN_NODE_SKILL` | Which profession opens each herb and ore node, the skill it needs, and the maps it grows on | GatherLite | MIT |
@@ -106,10 +106,10 @@ Contains data from "Polestar Recorder sessions" by the Polestar authors, https:/
 Polestar's WoW: Forever database by the Polestar authors, https://github.com/fitzforge/polestar (`forever-db/data`),
 licensed under GPL-3.0. Facts only: no data file or code of it is shipped.
 
-- Used in: `BUILTIN_QUESTS` (quest givers and names that AllTheThings and Craftseeker users lack) and `BUILTIN_LEVELS`
-  (creature levels no other source has).
-- Changed by Craftseeker: only quest ids, titles, giver ids and creature level ranges taken; givers only from quests
-  a creature offers.
+- Used in: `BUILTIN_QUESTS` (quest givers and names that AllTheThings and Craftseeker users lack), `BUILTIN_LEVELS`
+  (creature levels no other source has) and `BUILTIN_OBJECTS` (names of chests and nodes no other source has).
+- Changed by Craftseeker: only quest ids, titles, giver ids, creature level ranges and object names taken; givers only
+  from quests a creature offers.
 
 ## CMaNGOS classic-db
 
