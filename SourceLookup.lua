@@ -604,6 +604,8 @@ function CS:FillDropper(e)
     e.lazy = nil
     local spawns = QuestieDB.Npc.Get(e.npc, "spawns")
     e.zones, e.pin = Zones(spawns, QuestieDB.Npc.Get(e.npc, "zoneID")), SpawnPin(spawns, CS:GetPin(e.npc))
+    -- QuestieDB has no place for some of Forever's creatures; the built-in data has
+    if #e.zones == 0 then e.zones = CS:GetPlaces(e.npc) end
     e.level, e.rank = Level(e.npc), RANK[QuestieDB.Npc.Get(e.npc, "rank")]
 end
 
