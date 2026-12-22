@@ -1,4 +1,4 @@
-## Interface: 16001
+## Interface: 16001, 16002
 ## Title: |cffff8c33Craftseeker|r
 ## Category: Professions
 ## Notes: Shows what you can craft with a reagent, how to learn each recipe, and where reagents come from.
