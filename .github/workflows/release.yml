@@ -44,8 +44,8 @@ jobs:
               echo "::error::Tag $VERSION already exists on another commit; bump the TOC version first"; exit 1
             fi
           else
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git config user.name "Dreambjorn"
+            git config user.email "16270062+Dreambjorn@users.noreply.github.com"
             git tag -a "$VERSION" -m "$VERSION"
             git push origin "$VERSION"
           fi
@@ -71,7 +71,8 @@ jobs:
           # the file and its label carry the version alone; by default a Forever build adds "-forever" to both
           args: -u -n "{package-name}-{project-version}:{project-version}" ${{ vars.WAGO_PROJECT_ID && format('-a {0}', vars.WAGO_PROJECT_ID) || '' }}
         env:
-          GH_API_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # the token decides who the release is by; without the secret it is github-actions
+          GH_API_TOKEN: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
 
       # The packager's CurseForge upload can't take the HTML notes, so this one is done here.
       # Both sites below get every TOC version they list; a version they don't list yet is left out.
