@@ -29,7 +29,7 @@ local UNREADABLE = 3       -- unreadable copies of one source and stamp before i
 local answered = {}        -- [sender] = GetTime() of our last data reply
 local digested = {}        -- [install] = true once we sent them our digest this session
 local roster, online      -- group members and online friends at the last look; nil until the first
-local channelId, channelOk, pingToken
+local inChannel, channelOk, pingToken
 local replies = {}         -- GetTime() of recent data replies
 local requests = {}        -- GetTime() of recent data requests
 local REQUESTS = 3         -- data requests per minute: a busy channel answers with many hellos at once
@@ -1499,12 +1499,15 @@ end
 -- per line, no sentences: a wrapped line loses the indent in a chat frame. Zero counts stay out.
 -- full adds the debug lines without the setting, for /cs report
 function Share:Status(full)
+    -- looked up each time: a reordered channel list gives our channel another number
+    local number = inChannel and CS.ChannelNumber(CHANNEL)
     -- a command in gold, as /cs help shows commands
     local state = not Enabled() and "Off, " .. GOLD .. "/cs share|r turns it on"
         or channelOk == false and "On, but the channel carries no addon data this session; guild, group and friends still share"
-        or not channelId and "On, joining channel"
-        or channelOk and ("On, channel %s"):format(N(channelId))
-        or ("On, testing channel %s"):format(N(channelId))
+        or not inChannel and "On, joining channel"
+        or not number and "On, but out of the channel, " .. GOLD .. "/reload|r joins it again"
+        or channelOk and ("On, channel %s"):format(N(number))
+        or ("On, testing channel %s"):format(N(number))
     local function L(label) return GOLD .. label .. ":|r " end
     local opposite, elsewhere = Count(heard.opposite), Count(heard.elsewhere)
     local direct, via = Sum(heard.data), Sum(heard.relayed)
@@ -1553,13 +1556,13 @@ end
 
 -- The hidden channel reaches Craftseeker users who share no guild, group or friends list
 function Share:JoinChannel()
-    if not Enabled() or channelId or channelOk == false then return end
+    if not Enabled() or inChannel or channelOk == false then return end
     CS.JoinHidden(CHANNEL, function() self:ChannelJoined() end)
 end
 
 function Share:ChannelJoined()
-    channelId = CS.ChannelNumber(CHANNEL)
-    if not channelId then return end
+    inChannel = CS.ChannelNumber(CHANNEL) ~= nil
+    if not inChannel then return end
     CS.HideChannel(CHANNEL)
     pingToken = math.random(100000, 999999)
     self:PingChannel(pingToken, 1)
@@ -1577,10 +1580,10 @@ end
 -- No ping back after the last: this client doesn't carry addon messages there, so the channel is left until the next
 -- login
 function Share:ChannelChecked(token, try)
-    if token ~= pingToken or channelOk or not channelId then return end
+    if token ~= pingToken or channelOk or not inChannel then return end
     if PING_WAITS[try + 1] then return self:PingChannel(token, try + 1) end
     CS:Debug("sharing channel %s carries no addon messages; left until the next login", CHANNEL)
-    channelOk, channelId = false, nil
+    channelOk, inChannel = false, nil
     CS.LeaveHidden(CHANNEL)
 end
 
@@ -1605,7 +1608,7 @@ function Share:Apply()
     else
         -- turned off and on again, the channel gets another try
         CS.LeaveHidden(CHANNEL)
-        channelId, channelOk = nil, nil
+        inChannel, channelOk = nil, nil
     end
 end
 
