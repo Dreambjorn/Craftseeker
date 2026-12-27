@@ -1,6 +1,7 @@
 # Craftseeker data licences
 
-Craftseeker's code is under the MIT License (`LICENSE`). This file covers the data in `Data.lua`, which is
+Craftseeker's code is under the MIT License (`LICENSE`). This file covers the data in `Data.lua` and any
+numbered files after it (`Data2.lua` and on), which is
 generated from the sources below. Tables are named as `Data.lua` defines them. Each source keeps its licence, and its notice is reproduced here. None of these sources endorses Craftseeker.
 
 ## Overview
