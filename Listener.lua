@@ -300,7 +300,7 @@ function Listener:AskDT(npc)
     dtLast = now
     dtAsked[npc] = { at = now, answers = 0, from = {},
         step = not last and 1 or last.answers > 0 and 1 or math.min(last.step + 1, #DT_PAUSES) }
-    Enqueue(DT_PREFIX, "CHANNEL", dtChannel, DTQuestion(npc))
+    Enqueue(DT_PREFIX, "CHANNEL", dtName, DTQuestion(npc))
 end
 
 function Listener:OnDT(msg, chatType, sender)
@@ -337,7 +337,7 @@ function Listener:OnDT(msg, chatType, sender)
     local enough = question.answers >= DT_ANSWERS or DTSample(npc) >= DT_ENOUGH
     if enough and not question.calledOff and dtChannel then
         question.calledOff = true
-        Enqueue(DT_PREFIX, "CHANNEL", dtChannel, ("C|%s|%s"):format(CS.data.dtInstall, CS.Base36(npc)))
+        Enqueue(DT_PREFIX, "CHANNEL", dtName, ("C|%s|%s"):format(CS.data.dtInstall, CS.Base36(npc)))
     end
 end
 

@@ -184,7 +184,7 @@ function Share:Hello()
     if group then Greet(group) end
     if channelOk then
         lastChannelHello = lastHello
-        Greet("CHANNEL", channelId)
+        Greet("CHANNEL", CHANNEL)
     end
     online = {}
     for _, f in ipairs(Friends()) do
@@ -478,7 +478,7 @@ function Share:Advertise()
     if IsInGuild() then Name("GUILD", nil, ADVERTS) end
     local group = GroupType()
     if group then Name(group, nil, ADVERTS) end
-    if channelOk then Name("CHANNEL", channelId, ADVERTS_CHANNEL) end
+    if channelOk then Name("CHANNEL", CHANNEL, ADVERTS_CHANNEL) end
     advertNext = (advertNext + ADVERTS - 1) % #keys + 1
 end
 
@@ -815,7 +815,7 @@ function channelWaiting.Send(key)
         end)
     end
     lastChannelRelay = GetTime()
-    Push("CHANNEL", channelId, table.remove(q, 1))
+    Push("CHANNEL", CHANNEL, table.remove(q, 1))
     q.Send()
 end
 
@@ -987,7 +987,7 @@ function Share:Ask(job, h)
     local ask = ("W%s,%s,%d,%s"):format(VERSION, CS.data.install, HeldStamp(job.key), job.key)
     -- older versions read "key,install" as no key they hold, and stay silent
     if channel then
-        Send("CHANNEL", channelId, ask .. "," .. h.install)
+        Send("CHANNEL", CHANNEL, ask .. "," .. h.install)
     else
         Send(h.t, h.target, ask)
     end
@@ -1159,7 +1159,7 @@ end
 function Share:AskOnChannel(install, have)
     if not channelOk then return end
     channelAsked[install] = GetTime()
-    Send("CHANNEL", channelId, ("Q%s,%s,%d,%s,z,d"):format(VERSION, CS.data.install, have, install))
+    Send("CHANNEL", CHANNEL, ("Q%s,%s,%d,%s,z,d"):format(VERSION, CS.data.install, have, install))
     Tally(heard.asked, "channel")
 end
 
@@ -1290,7 +1290,7 @@ function Share:OnMessage(msg, chatType, sender, bnAccount)
                 Greet(ReplyTarget(chatType, sender, bnAccount))
             elseif channelOk and now - lastChannelHello > GREET_GAP then
                 greeted[install], lastChannelHello = true, now
-                Greet("CHANNEL", channelId)
+                Greet("CHANNEL", CHANNEL)
             end
         end
     elseif kind == "M" then
@@ -1324,9 +1324,9 @@ function Share:OnMessage(msg, chatType, sender, bnAccount)
             CS:Debug("sending our counts on the channel, for players a whisper can't reach")
             -- ",d": the asker reads relays, so ours goes uncut as one; older askers get the cut broadcast
             if rest:find(",d", 1, true) then
-                Push("CHANNEL", channelId, "c:" .. CS.data.install)
+                Push("CHANNEL", CHANNEL, "c:" .. CS.data.install)
             else
-                self:SendData("CHANNEL", channelId, true)
+                self:SendData("CHANNEL", CHANNEL, true)
             end
         end
     elseif kind == "R" then
@@ -1569,7 +1569,7 @@ end
 local PING_WAITS = { 20, 60, 180 }
 function Share:PingChannel(token, try)
     -- the wait starts once the ping leaves: messaging lockdown can hold it back for a whole boss fight
-    Send("CHANNEL", channelId, "P" .. VERSION .. "," .. CS.data.install .. "," .. token, nil, function()
+    Send("CHANNEL", CHANNEL, "P" .. VERSION .. "," .. CS.data.install .. "," .. token, nil, function()
         self:ScheduleTimer("ChannelChecked", PING_WAITS[try], token, try)
     end)
 end

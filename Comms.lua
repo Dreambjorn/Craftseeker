@@ -20,7 +20,7 @@ local Transmit
 -- prefix, only that channel waits, the refused message first in line and requests before data. Each refusal doubles
 -- the wait, jittered as players refused together would retry together, and each message sent shortens it
 local CHANNEL_GAP_MAX, CHANNEL_GAP_STEP, CHANNEL_CALM, CHANNEL_REQUESTS = 8, 0.1, 60, 100
-local channels = {} -- [channel number] = { gap, fullAt, timer, high = requests, low = data }, once one was refused
+local channels = {} -- [channel name] = { gap, fullAt, timer, high = requests, low = data }, once one was refused
 
 -- Whispers the server answers with "No player named ...": offline, or the other faction, which a shared channel also
 -- holds and nothing tells apart beforehand. We whisper, hide that line for our own
@@ -219,7 +219,7 @@ local function Sent(m, didSend, result)
         if not full then return Hold(m) end
         if GetTime() - channelFullAt >= 60 then
             channelFullAt = GetTime()
-            CS:Debug("sharing channel %s is busy; its messages are sent again, slower", select(2, GetChannelName(m.target)) or m.target)
+            CS:Debug("sharing channel %s is busy; its messages are sent again, slower", m.target)
         end
         return Pace(m, true)
     end
@@ -242,16 +242,26 @@ function Transmit(m, release)
     if CS.MessagingBlocked() then return Hold(m) end
     local c = m.chatType == "CHANNEL" and not release and channels[m.target]
     if c and (Gap(c) > 0 or c.high[1] or c.low[1]) then return Pace(m) end
+    -- looked up at each sending: a reordered channel list gives our channel another number
+    local target = m.target
+    if m.chatType == "CHANNEL" then
+        target = CS.ChannelNumber(target)
+        if not target then
+            if m.onSent then m.onSent(false) end
+            return
+        end
+    end
     m.released = release
     if m.chatType == "BN" then
         CTL:BNSendGameData(m.prio, m.prefix, m.msg, "WHISPER", m.target, nil, Sent, m)
     else
         -- noted when queued as well as when sent, so a whisper waiting in the queue is covered too
         if m.chatType == "WHISPER" then Remember(m) end
-        CTL:SendAddonMessage(m.prio, m.prefix, m.msg, m.chatType, m.target, nil, Sent, m)
+        CTL:SendAddonMessage(m.prio, m.prefix, m.msg, m.chatType, target, nil, Sent, m)
     end
 end
 
+-- target: a player, a game account, or a channel by name.
 -- prio: "NORMAL" for announcements and requests, "BULK" for data; onSent(didSend) runs once it really goes out
 function CS.Transmit(prefix, chatType, target, msg, prio, onSent)
     Transmit({ prefix = prefix, chatType = chatType, target = target, msg = msg, prio = prio or "NORMAL", onSent = onSent })
