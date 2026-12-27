@@ -254,10 +254,23 @@ end
 -- What is left of a sum once every part is out is rounding, far below the least one find can weigh (300 / 1,000,000)
 local NOTHING = 1e-6
 
--- sign -1 takes another player's counts out again
-local function AddCounts(into, from, counts, own, sign)
+-- An install's creature records, but for those the bake found impossible beside everyone else's. They are kept and passed
+-- on all the same, and the next bake judges them anew
+local function Records(counts, install)
+    local aside = install and (CS.BUILTIN_SET_ASIDE or NONE)[install]
+    if not aside then return pairs(counts) end
+    return function(_, npc)
+        local c
+        repeat npc, c = next(counts, npc) until not aside[npc]
+        return npc, c
+    end
+end
+
+-- sign -1 takes another player's counts out again; install: whose they are, nil for ours
+local function AddCounts(into, from, counts, install, sign)
+    local own = not install
     sign = sign or 1
-    for npc, c in pairs(counts) do
+    for npc, c in Records(counts, install) do
         local e, opened = Total(into, npc), CS.LootedCorpses(c.opened or 0, c.items)
         local tries = own and 0 or opened -- our own count in full
         e.opened = e.opened + sign * Weigh(opened, tries)
@@ -416,14 +429,14 @@ local function Changed(self, parts, apply, pause)
         local peer = now[install]
         if not (peer and part.loot == peer.loot and part.counts == peer.counts and part.gather == peer.gather
             and part.misses == peer.misses) then
-            apply(part, -1)
+            apply(part, -1, install)
             parts[install] = nil
             if pause and pause() then return nil end
         end
     end
     for install, peer in pairs(now) do
         if not parts[install] then
-            apply(peer, 1)
+            apply(peer, 1, install)
             parts[install] = Part(peer)
             if pause and pause() then return nil end
         end
@@ -435,7 +448,7 @@ local function SumShared(self, pause)
     local totals, from, pool, parts = {}, {}, {}, {}
     local _, by = self:Installs()
     for install, peer in pairs(by) do
-        AddCounts(totals, from, LootView(peer, pool, "counts") or {}, false)
+        AddCounts(totals, from, LootView(peer, pool, "counts") or {}, install)
         parts[install] = Part(peer)
         if pause and pause() then return nil end
     end
@@ -449,7 +462,7 @@ local function UpdateShared(self, pause)
     local totals, from, pool = sharedTotals, sharedFrom, {}
     local parts = partsOf[totals]
     if not parts or parts.everything ~= everything then return SumShared(self, pause) end
-    local function Apply(peer, sign) AddCounts(totals, from, LootView(peer, pool, "counts") or {}, false, sign) end
+    local function Apply(peer, sign, install) AddCounts(totals, from, LootView(peer, pool, "counts") or {}, install, sign) end
     if Changed(self, parts.by, Apply, pause) then return totals, from end
 end
 
@@ -587,7 +600,7 @@ function CS:BuildTotals()
     if ownBuiltFor ~= self.ownVersion or not ownTotals then
         ownBuiltFor = self.ownVersion
         ownTotals, ownFrom = {}, {}
-        AddCounts(ownTotals, ownFrom, self.data.counts, true)
+        AddCounts(ownTotals, ownFrom, self.data.counts)
     end
     if Stale(self, totalsFor, "shared") then
         local function Keep(t, f) sharedTotals, sharedFrom = t, f end
@@ -1697,13 +1710,13 @@ local function FreshFinds(self)
 end
 
 local findsPool = {}
-local function CopyFinds(peer)
+local function CopyFinds(peer, install)
     local f = findsOf[peer]
     if f then return f end
     local counts, gather = LootView(peer, findsPool)
     local npcs, nodes = {}, {}
     gather = gather or {}
-    for id, c in pairs(counts or {}) do
+    for id, c in Records(counts or {}, install) do
         if Counted(c.items) then npcs[#npcs + 1] = id end
     end
     for id, e in pairs(gather.k or {}) do
@@ -1735,8 +1748,9 @@ local function ReadPeerFinds(self, spread)
     end
     -- counted for these items before: only the copies that came or went since, as adding up all took 4.5 ms an arrival
     local kept, now = peerFinds and findsDone == findsVis, {}
-    for _, peer in ipairs(self:Installs()) do
-        now[peer] = CopyFinds(peer)
+    local _, by = self:Installs()
+    for install, peer in pairs(by) do
+        now[peer] = CopyFinds(peer, install)
         if not kept then Count(now[peer], 1) end
         if Next and Next() then return end
     end
