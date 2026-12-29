@@ -15,11 +15,11 @@ local function ForMe(faction, mine)
 end
 CS.ForMe = ForMe
 
--- A map's name; the built-in data has Dalaran, a zone without a map, as its area's id, negative
+-- A map's name as rows spell it; the built-in data has Dalaran, a zone without a map, as its area's id, negative
 local function MapName(uiMap)
     if uiMap and uiMap < 0 then return C_Map.GetAreaInfo(-uiMap) end
     local info = uiMap and uiMap > 0 and C_Map.GetMapInfo(uiMap)
-    return info and info.name or nil
+    return info and info.name and CS.ZoneSpelling(info.name) or nil
 end
 
 -- Whether a trainer or vendor serves this character: the faction players saw when speaking to it, else the listed one,
@@ -49,10 +49,12 @@ function CS:GetPin(npcID)
     if p then return { p[1], p[2] / 1000, p[3] / 1000 } end
 end
 
--- How zones are compared: sources differ in capitals and in a leading "The" ("Deadmines", "The Deadmines"), which no
--- two places differ in
+-- How zones are compared: sources differ in capitals and in a leading article ("Deadmines", "The Deadmines"; the German
+-- map's "Das Brachland" is "Brachland" in the game's text), which no two places differ in
+local LEADING = { ["the "] = true, ["der "] = true, ["die "] = true, ["das "] = true }
 function CS.ZoneKey(zone)
-    return (zone:lower():gsub("^the ", ""))
+    zone = zone:lower()
+    return LEADING[zone:sub(1, 4)] and zone:sub(5) or zone
 end
 
 -- A zone's name as this client has it, from its name in any of the game's languages: a player who changes their client's

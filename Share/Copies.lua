@@ -141,9 +141,9 @@ local Saved, Save
 do
     local READ_FORMAT = 5
     -- of the reading code: the data repository's tools/read_rules.py writes it, its tests check it
-    local READ_RULES = "968c44f6de"
+    local READ_RULES = "a7aebaa173"
     -- reading code that gives every copy as an earlier one did goes by that one's: no client reads them all again
-    local SAME_AS = { ["968c44f6de"] = "ff833fee00" }
+    local SAME_AS = { ["a7aebaa173"] = "ff833fee00" }
     local function Key()
         return table.concat({ READ_FORMAT, SAME_AS[READ_RULES] or READ_RULES, CS.READ_DATA or "?", GetLocale(),
             (select(2, GetBuildInfo())) }, ":")
