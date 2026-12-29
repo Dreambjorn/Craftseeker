@@ -237,8 +237,9 @@ local function PlaceColumns(row, columns, font, arrow)
     end
 end
 
--- One table row: columns are { text, width, justify }; tip is shown on hover; onClick gets the clicked column.
--- arrow = { column, reversed } marks a header's sorted column like the auction house does; item gives the row its tooltip.
+-- One table row: columns are { text, width, justify }; tip is shown on hover; onClick gets the column a left click hit.
+-- arrow = { column, reversed } marks a header's sorted column like the auction house does; item gives the row its
+-- tooltip; a right click opens creature in the bestiary, and does nothing on a row without one, as a header.
 local function NewRow()
     local row = CreateFrame("Button", nil, content)
     row:SetSize(DETAIL_W, ROW)
@@ -251,17 +252,24 @@ local function NewRow()
     row.Arrow:SetAtlas("auctionhouse-ui-sortarrow", true)
     row:SetScript("OnEnter", RowTooltip)
     row:SetScript("OnLeave", HideRowTooltip)
-    row:SetScript("OnClick", function(self) if self.onClick then self.onClick(ColumnAt(self)) end end)
+    row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    row:SetScript("OnClick", function(self, button)
+        if button == "RightButton" then
+            if self.creature then Browser:OpenCreature(self.creature) end
+        elseif self.onClick then
+            self.onClick(ColumnAt(self))
+        end
+    end)
     return row
 end
 
-local function PlaceRow(row, y, columns, tip, font, onClick, arrow, item)
+local function PlaceRow(row, y, columns, tip, font, onClick, arrow, item, creature)
     if row.csY ~= y then
         row:ClearAllPoints()
         row:SetPoint("TOPLEFT", 0, Px(y))
         row.csY = y
     end
-    row.tip, row.onClick, row.item = tip, onClick, item
+    row.tip, row.onClick, row.item, row.creature = tip, onClick, item, creature
     PlaceColumns(row, columns, font, arrow)
     row:Show()
 end
@@ -338,7 +346,7 @@ local function PaintRows()
                 end
                 band.Prepare(r)
                 local was = row.tip
-                PlaceRow(row, y, r.columns, r.tip, nil, r.click or nil, nil, r.item)
+                PlaceRow(row, y, r.columns, r.tip, nil, r.click or nil, nil, r.item, r.creature)
                 row.painted, row.drawnWith = true, band.widths
                 -- the frame under the mouse now shows another row; IsMouseOver is true for a hidden one too
                 if was ~= r.tip and row:IsVisible() and row:IsMouseOver() then RowTooltip(row) end
@@ -612,6 +620,7 @@ local function AddTable(header, rows, justify, key, group, total, columns)
             else
                 r.click = false
             end
+            if r.creature then r.tip[#r.tip + 1] = GOLD .. "Right-click to open it in the bestiary|r" end
         end
         if r.columnsFor ~= band.widths then
             r.columns, r.columnsFor = Columns(r.cells, r.columns, band.widths), band.widths
@@ -1016,7 +1025,8 @@ local function AddGathering(itemID, rates, qs)
         return { cells = { label, how, ZoneCell(zones),
             g.chance and ("%s%.2f%%|r"):format(g.chance > 0 and GOLD or GREY, g.chance) or (GREY .. "no data|r"),
             g.chance and ("%s(%d)|r"):format(GREY, g.k) or "" }, tip = tip, pin = pin,
-            at = { zones = zones, npc = g.kind == "k" and g.id or nil, objects = g.kind == "g" and { g.id } or nil } }
+            at = { zones = zones, npc = g.kind == "k" and g.id or nil, objects = g.kind == "g" and { g.id } or nil },
+            creature = g.kind == "k" and g.id or nil }
     end
     local function Corpse(g) return g.kind == "k" and g.id or nil end
     local function Table(header, part, tableKey)
@@ -1474,7 +1484,7 @@ local function DropRow(e)
         or ("None in %d corpse%s looted"):format(e.kills, e.kills < 2 and "" or "s")
     if e.own and e.own > 0 then tip[#tip + 1] = ("%d of those corpses are your own"):format(e.own) end
     e.row = { cells = { name, e.level and tostring(e.level) or "", ZoneCell(e.zones), chance, corpses }, tip = tip,
-        pin = e.pin, at = e }
+        pin = e.pin, at = e, creature = e.npc }
     return e.row
 end
 
