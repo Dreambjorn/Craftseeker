@@ -657,6 +657,8 @@ end
 function Browser.IndexReady()
     Browser:CompendiumChanged()
     if state.f and state.f:IsShown() and state.currentQuery:match("^reagents:") then private.Render(true) end
+    -- the bestiary's list next, so its tab opens at once
+    CS:CreatureIndex()
 end
 
 local zonesAwaited = false -- the zone menu was last filled before the first index was ready
@@ -1941,6 +1943,7 @@ end
 function Browser:CountsChanged()
     -- the compendium's rows change only with its index, which a later look rebuilds
     CS:CompendiumStale()
+    CS:BestiaryStale()
     if state.f and state.f:IsShown() then private.Redraw() end
 end
 

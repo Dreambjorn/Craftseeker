@@ -1,6 +1,7 @@
 -- Craftseeker: the reagent compendium's index, which zones each reagent comes from and how
 local _, CS = ...
-local ServesMe, MapName = CS.private.ServesMe, CS.private.MapName
+local private = CS.private
+local ServesMe, MapName = private.ServesMe, private.MapName
 
 -- Compendium sections, alphabetical with Other last: { trade goods subclass or nil, title, item IDs placed there by hand }
 CS.REAGENT_TYPES = {
@@ -202,19 +203,22 @@ local index, building, builtAt, stale = nil, nil, -REBUILD_AFTER, false
 local spelling = {}
 local listedAs = {} -- the same by name, false for no zone, for one build: it meets a hundred names again and again
 
+-- A zone as every list spells it, or false for none: a creature only known to be somewhere on a continent, or in some
+-- crypt, is in no zone
+function CS.ListedZone(zone)
+    if zone == "" or CS.IsNoZone(zone) then return false end
+    local key = CS.ZoneKey(zone)
+    spelling[key] = spelling[key] or zone
+    return spelling[key]
+end
+
 -- any: every way met, with a zone or not, so a source whose zone is unknown still counts
 local function Note(ways, zones, how, any)
     any[how] = true
     for _, zone in ipairs(zones or {}) do
         local as = listedAs[zone]
         if as == nil then
-            as = false
-            -- a creature only known to be somewhere on a continent, or in some crypt, is in no zone
-            if zone ~= "" and not CS.IsNoZone(zone) then
-                local key = CS.ZoneKey(zone)
-                as = spelling[key] or zone
-                spelling[key] = as
-            end
+            as = CS.ListedZone(zone)
             listedAs[zone] = as
         end
         if as then
@@ -237,12 +241,17 @@ end
 -- Many reagents share droppers (humanoids drop all the cloth) and nodes: each one's zones are read once a build
 local npcZones, nodeZones = {}, {}
 
+-- Every zone a creature is known in: players' first, then the game data's
+function CS:CreatureZones(npc)
+    local zones = self:GetPlaces(npc)
+    if #zones == 0 then zones = self:NpcZones(npc) or {} end
+    return self.JoinZones(self:SeenNpcZones(npc), zones)
+end
+
 local function NpcZones(npc)
     local hit = npcZones[npc]
     if hit then return hit end
-    local zones = CS:GetPlaces(npc)
-    if #zones == 0 then zones = CS:NpcZones(npc) or {} end
-    hit = CS.JoinZones(CS:SeenNpcZones(npc), zones)
+    hit = CS:CreatureZones(npc)
     npcZones[npc] = hit
     CS:SeenNpcLevels(npc) -- read ahead for the pages' level sort and switch, or the first page to ask reads them all
     return hit
@@ -447,6 +456,25 @@ local function RenewWithCopies(short)
     end)
 end
 
+-- In an index's coroutine, before it is built: waits for what its lookups need. True when it goes on without some
+-- compact copies
+function private.WaitForData()
+    -- its lookups need every sum: opened in the first seconds, before the warm-up was done, they were built in one
+    -- frame of 785 ms. So the warm-up starts now if it hadn't, and the index waits on it
+    CS:WarmUp()
+    while CS:WarmingUp() do coroutine.yield() end
+    -- and on the compact copies: built before they were read, login's index lacked a tenth of its entries until a
+    -- rebuild minutes later
+    local since, Share = GetTime(), CS:GetModule("Share")
+    while not Share.LeanRead() and GetTime() - since < COPIES_WAIT do coroutine.yield() end
+    local short = not Share.LeanRead()
+    -- and on the game's area names, which tell a zone from a damaged copy's text: built first, it listed those
+    Share.ReadAreas()
+    since = GetTime()
+    while not CS.gameAreas and GetTime() - since < AREAS_WAIT do coroutine.yield() end
+    return short
+end
+
 -- The index: { byZone = { [zone] = { [itemID] = { [way] = true } } }, zones = { sorted }, ways = { [itemID] = ... },
 -- lookup = { [ZoneKey(zone)] = zone }, allWays = { [itemID] = { [way] = true } }, profs = { [itemID] = ItemProfs } },
 -- and the share done (0 to 1) while one is built a little each frame. Until the new one is ready the old one serves, nil
@@ -466,19 +494,7 @@ function CS:ReagentIndex(done)
     npcZones, nodeZones, npcLevels, listedAs = {}, {}, {}, {}
     local job, lastProgress = building, 0
     local work = coroutine.create(function()
-        -- its lookups need every sum: opened in the first seconds, before the warm-up was done, they were built in one
-        -- frame of 785 ms. So the warm-up starts now if it hadn't, and the index waits on it
-        self:WarmUp()
-        while self:WarmingUp() do coroutine.yield() end
-        -- and on the compact copies: built before they were read, login's index lacked a tenth of its entries until a
-        -- rebuild minutes later
-        local since, Share = GetTime(), self:GetModule("Share")
-        while not Share.LeanRead() and GetTime() - since < COPIES_WAIT do coroutine.yield() end
-        job.short = not Share.LeanRead()
-        -- and on the game's area names, which tell a zone from a damaged copy's text: built first, it listed those
-        Share.ReadAreas()
-        since = GetTime()
-        while not CS.gameAreas and GetTime() - since < AREAS_WAIT do coroutine.yield() end
+        job.short = private.WaitForData()
         -- the window's Filter menu, filled once the index is ready, asks for these
         self:ReadBoughtWith(Pause)
         self:ReadSeenParts(Pause)
@@ -494,13 +510,15 @@ function CS:ReagentIndex(done)
     local ticker
     -- profiled by name, so its slices show in /cs profiler instead of as unexplained frame time
     ticker = C_Timer.NewTicker(0, CS.Profile("Compendium index", function()
+        -- waited on for the bestiary, the frame is that list's
+        local hurry = CS.indexHurry and CS.indexHurry ~= "bestiary"
         -- in combat only while the player waits on it, as the warm-up
-        if not CS.indexHurry and UnitAffectingCombat("player") then return end
+        if not hurry and UnitAffectingCombat("player") then return end
         -- in the frame share, more while the player waits on it
-        local untilMs = CS:FrameShare("index", CS.indexHurry)
+        local untilMs = CS:FrameShare("index", hurry)
         if not untilMs then return end
         local quiet = index and QUIET_MS or CS:SeenKept() and not CS:GetModule("Browser"):IsOpen() and AHEAD_MS
-        sliceUntil = quiet and not CS.indexHurry and math.min(untilMs, debugprofilestop() + quiet) or untilMs
+        sliceUntil = quiet and not hurry and math.min(untilMs, debugprofilestop() + quiet) or untilMs
         local ok, err = coroutine.resume(work)
         if not ok then
             ticker:Cancel()

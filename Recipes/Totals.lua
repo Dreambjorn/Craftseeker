@@ -1170,6 +1170,45 @@ function CS:CreatureGathers(npc)
     return out
 end
 
+-- Every creature CreatureDrops or CreatureGathers lists one of these items for: { [npc] = true }. pause() is called
+-- between its steps
+function CS:CreaturesGiving(items, pause)
+    local out, e, rows = {}, {}, nil
+    local function Add(npc, row)
+        if not out[npc] then rows[npc] = rows[npc] or row end
+    end
+    for at, itemID in ipairs(items) do
+        -- listed first: the sums may be replaced while this pauses
+        rows = {}
+        self:BuildTotals()
+        local r = self.BUILTIN_RATES and self.BUILTIN_RATES[itemID]
+        for i = 1, r and #r or 0, 4 do Add(r[i], i) end
+        for _, from in ipairs({ sharedFrom, fdFrom, dtFrom, ownFrom }) do
+            for npc in pairs(from[itemID] or NONE) do Add(npc, 0) end
+        end
+        for npc, i in pairs(rows) do
+            e.npc, e.drops, e.kills, e.baked = npc, 0, 0, nil
+            if i > 0 then TakeBuiltin(e, r, i) end
+            if RateDrop(self, itemID, e) and e.drops > NOTHING then out[npc] = true end
+            pause(at)
+        end
+        BuildGather(self)
+        local indexes, keys = GatherIndexes(), {}
+        for _, index in ipairs(indexes) do
+            for key, t in pairs(index[itemID] or NONE) do
+                if t.kind == "k" and not out[t.id] and not CS.DUMMIES[t.id] then keys[key] = t.id end
+            end
+        end
+        for key, npc in pairs(keys) do
+            local m = not out[npc] and Gathered(self, indexes, itemID, key)
+            if m and m.drops > NOTHING then out[npc] = true end
+            pause(at)
+        end
+        pause(at)
+    end
+    return out
+end
+
 -- How often an object or container was opened, whatever it gave, and how many of those are ours; nil for an item whose
 -- drops aren't counted there, such as a clam
 function CS:TimesOpened(itemID, kind, id)
