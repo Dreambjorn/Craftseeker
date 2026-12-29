@@ -685,6 +685,19 @@ local function CountDrops(self, itemID, e)
     end
 end
 
+-- A built-in rate into a creature's entry: r is BUILTIN_RATES' list for an item, i where the creature starts in it
+local function TakeBuiltin(e, r, i)
+    e.drops, e.kills, e.baked = r[i + 2] / 10000 * r[i + 3], r[i + 3], true
+end
+
+-- Finishes an entry for an item's list or a creature's, so both show one number; false when nobody looted the creature
+local function RateDrop(self, itemID, e)
+    CountDrops(self, itemID, e)
+    if e.kills <= 0 or CS.DUMMIES[e.npc] then return false end
+    e.chance = e.drops / e.kills * 100
+    return true
+end
+
 -- Drop rates for an item: the built-in counts plus what Drop Tables users gained since (or their live counts where the
 -- built-in rate isn't theirs and they have more corpses), this account's own loot, other Craftseeker users' (baked or
 -- live, each install once) and other loot addon users' counts.
@@ -703,23 +716,52 @@ function CS:GetDropRates(itemID)
     end
     local r = self.BUILTIN_RATES and self.BUILTIN_RATES[itemID]
     for i = 1, r and #r or 0, 4 do
-        local e = Entry(r[i], r[i + 1])
-        e.drops, e.kills, e.baked = r[i + 2] / 10000 * r[i + 3], r[i + 3], true
+        TakeBuiltin(Entry(r[i], r[i + 1]), r, i)
     end
     for _, from in ipairs({ sharedFrom, fdFrom, dtFrom }) do
         for npc in pairs(from[itemID] or {}) do Entry(npc, sharedTotals[npc] and sharedTotals[npc].name) end
     end
     for npc in pairs(ownFrom[itemID] or {}) do Entry(npc, ownTotals[npc].name) end
-    for _, e in ipairs(out) do CountDrops(self, itemID, e) end
     for i = #out, 1, -1 do
-        if out[i].kills <= 0 or CS.DUMMIES[out[i].npc] then table.remove(out, i) end
+        if not RateDrop(self, itemID, out[i]) then table.remove(out, i) end
     end
     if #out == 0 then return nil end
     for _, e in ipairs(out) do
-        e.chance = e.drops / e.kills * 100
         if e.name == "" then e.name = self:NpcName(e.npc) or self:SeenNpcName(e.npc) or ("NPC " .. e.npc) end
     end
     table.sort(out, function(a, b) return a.chance > b.chance end)
+    return out
+end
+
+-- The other way round, what a creature drops: { { item, npc, chance %, kills, own }, ... }, best first, each as
+-- GetDropRates has it; nil for nothing. Items everyone looted it for in vain are left out
+function CS:CreatureDrops(npc)
+    self:BuildTotals()
+    local byItem, out = {}, {}
+    local function Entry(itemID)
+        byItem[itemID] = byItem[itemID] or { item = itemID, npc = npc, drops = 0, kills = 0 }
+        return byItem[itemID]
+    end
+    -- under 2,000 creatures in all lists together: walking them takes less than an index would hold
+    for itemID, r in pairs(self.BUILTIN_RATES or {}) do
+        for i = 1, #r, 4 do
+            if r[i] == npc then TakeBuiltin(Entry(itemID), r, i) end
+        end
+    end
+    for _, totals in ipairs({ sharedTotals, fdTotals, dtTotals, ownTotals }) do
+        for itemID in pairs(totals[npc] and totals[npc].items or {}) do
+            -- a count of corpses, not an item
+            if itemID ~= self.CLAM_CORPSES then Entry(itemID) end
+        end
+    end
+    for itemID, e in pairs(byItem) do
+        if RateDrop(self, itemID, e) and e.drops > NOTHING then out[#out + 1] = e end
+    end
+    if #out == 0 then return nil end
+    table.sort(out, function(a, b)
+        if a.chance ~= b.chance then return a.chance > b.chance end
+        return a.item < b.item
+    end)
     return out
 end
 
@@ -769,12 +811,16 @@ function CS.IsGear(itemID)
     return classID == 2 or classID == 4
 end
 
+local corpseProfs = {} -- [profession] = true: every one a corpse's key was made for
 -- A source's key, and its kind and profession
 local function SourceKey(kind, id, prof)
     -- earlier versions saved some disenchants as containers opened
     if kind == "c" and CS.IsGear(id) then kind, prof = "e", "Disenchanting" end
-    -- each profession takes its own loot from a corpse; a node or chest has only one kind, though some are mislabelled
-    return kind == "k" and kind .. id .. ":" .. (prof or "?") or kind .. id, kind, prof
+    -- a node or chest has only one kind, though some are mislabelled
+    if kind ~= "k" then return kind .. id, kind, prof end
+    -- each profession takes its own loot from a corpse
+    corpseProfs[prof or "?"] = true
+    return kind .. id .. ":" .. (prof or "?"), kind, prof
 end
 
 -- weighed: another player's tries of each source; without it the record counts in full. sign -1 takes it out again
@@ -1036,24 +1082,27 @@ local function BuildGather(self)
     end
 end
 
--- Where an item is gathered: { { kind, id, p = profession, n = name, k = times, drops, chance %, own }, ... }, best first
-local function GatherRates(self, itemID)
-    BuildGather(self)
-    local merged = {}
+-- Every index of gathering, the built-in one last
+local function GatherIndexes()
+    return { ownGather, sharedGather, dtGather, fdGather, builtinGather }
+end
+
+-- One source's entry for an item, from every index: for an item's list or a creature's, so both show one number. nil
+-- when only the built-in index has it and live counts replace that
+local function Gathered(self, indexes, itemID, key)
     -- ours wins, then the one most times gathered; a node's or chest's, the one other players agree on, which also beats
     -- one of ours that isn't certain
-    local nameK, names = {}, partsOf[sharedGather].names
-    for _, index in ipairs({ ownGather, sharedGather, dtGather, fdGather }) do
-        for key, t in pairs(index[itemID] or {}) do
-            local m = merged[key]
-            if not m then
-                m = { kind = t.kind, id = t.id, k = 0, drops = 0, own = 0 }
-                merged[key] = m
-            end
-            m.drops = m.drops + t.drops
+    local m, nameK, names = nil, 0, partsOf[sharedGather].names
+    for _, index in ipairs(indexes) do
+        local byKey = index[itemID]
+        local t = byKey and byKey[key]
+        -- live counts replace an item's built-in figure only when they hold that item; otherwise it stays
+        local live = t and index == builtinGather and t.kind == "k" and liveSkinItems[t.id]
+        if t and not (live and live[itemID]) then
+            m = m or { kind = t.kind, id = t.id, k = 0, drops = 0, own = 0 }
+            m.drops, m.p = m.drops + t.drops, Prof(m.p, t.p)
             -- Drop Tables' skins stand in for the built-in ones, so they count only where the built-in ones don't
-            if index == dtGather then m.k = m.k + dtTries[key] end
-            m.p = Prof(m.p, t.p)
+            if index == dtGather then m.k = m.k + dtTries[key] elseif index == builtinGather then m.k = m.k + t.k end
             local name = t.n
             if index == sharedGather and t.kind == "g" then
                 name = AgreedName(self, names[t.id])
@@ -1061,35 +1110,63 @@ local function GatherRates(self, itemID)
                 local own = self.data.gather.g[t.id]
                 if own and not self:IsSureObjectName(t.id, own) then name = AgreedName(self, names[t.id]) or name end
             end
-            if name and (nameK[key] or 0) < (index == ownGather and math.huge or t.k) then
-                m.n, nameK[key] = name, index == ownGather and math.huge or t.k
-            end
+            local weight = index == ownGather and math.huge or t.k
+            if name and nameK < weight then m.n, nameK = name, weight end
         end
     end
-    -- live counts replace an item's built-in figure only when they hold that item; otherwise it stays
-    for key, t in pairs(builtinGather[itemID] or {}) do
-        local live = t.kind == "k" and liveSkinItems[t.id]
-        if not (live and live[itemID]) then
-            local m = merged[key]
-            if not m then
-                m = { kind = t.kind, id = t.id, p = t.p, n = t.n, k = 0, drops = 0, own = 0 }
-                merged[key] = m
-            end
-            m.k, m.drops = m.k + t.k, m.drops + t.drops
-            m.p, m.n = Prof(m.p, t.p), m.n or t.n
+    if not m then return nil end
+    m.own = ownTries[key] or 0
+    m.k = m.k + m.own + (sharedTries[key] or 0) + (fdTries[key] or 0)
+    m.chance = math.min(m.drops / m.k, 1) * 100
+    -- a known node's profession beats whatever a recording said
+    if m.kind == "g" then m.p = self:NodeProf(m.id) or m.p end
+    return m
+end
+
+-- Where an item is gathered: { { kind, id, p = profession, n = name, k = times, drops, chance %, own }, ... }, best first
+local function GatherRates(self, itemID)
+    BuildGather(self)
+    local indexes, merged, out = GatherIndexes(), {}, {}
+    for _, index in ipairs(indexes) do
+        for key in pairs(index[itemID] or {}) do
+            if not merged[key] then merged[key] = Gathered(self, indexes, itemID, key) end
         end
     end
-    local out = {}
-    for key, m in pairs(merged) do
-        m.own = ownTries[key] or 0
-        m.k = m.k + m.own + (sharedTries[key] or 0) + (fdTries[key] or 0)
-        m.chance = math.min(m.drops / m.k, 1) * 100
-        -- a known node's profession beats whatever a recording said
-        if m.kind == "g" then m.p = self:NodeProf(m.id) or m.p end
-        out[#out + 1] = m
-    end
+    for _, m in pairs(merged) do out[#out + 1] = m end
     if #out == 0 then return nil end
     table.sort(out, function(a, b) return a.chance > b.chance end)
+    return out
+end
+
+-- The other way round, what a creature's corpse gives by skinning, mining or herb gathering: { { item, p, k, drops,
+-- chance %, own }, ... }, best first, each as GetGatherRates has it; nil for nothing
+function CS:CreatureGathers(npc)
+    if CS.DUMMIES[npc] then return nil end
+    BuildGather(self)
+    local indexes, out = GatherIndexes(), {}
+    for prof in pairs(corpseProfs) do
+        local key, seen = SourceKey("k", npc, prof), {}
+        -- most creatures have none, and the indexes hold every item gathered anywhere
+        local known = ownTries[key] or sharedTries[key] or dtTries[key] or fdTries[key] or builtinSkins[npc]
+        for _, index in ipairs(known and indexes or NONE) do
+            for itemID, byKey in pairs(index) do
+                if byKey[key] and not seen[itemID] then
+                    seen[itemID] = true
+                    local m = Gathered(self, indexes, itemID, key)
+                    if m and m.drops > NOTHING then
+                        m.item = itemID
+                        out[#out + 1] = m
+                    end
+                end
+            end
+        end
+    end
+    if #out == 0 then return nil end
+    table.sort(out, function(a, b)
+        if a.chance ~= b.chance then return a.chance > b.chance end
+        if a.item ~= b.item then return a.item < b.item end
+        return (a.p or "") < (b.p or "")
+    end)
     return out
 end
 
