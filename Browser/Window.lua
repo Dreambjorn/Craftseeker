@@ -1336,7 +1336,7 @@ local function BuildView(query)
 end
 
 -- Each section or category lists LIST_ROWS rows, then a "Show all" row, and in full a "Show fewer" row at its end; the
--- selected recipe stays listed
+-- selected recipe or creature stays listed
 local function Trim(list)
     local out, key, n, held = {}, "", 0, 0 -- "": rows before any header, as a search of one kind has
     local function Close()
@@ -1358,7 +1358,8 @@ local function Trim(list)
             n, held = n + e.held, held + e.held
         else
             n = n + 1
-            if n <= LIST_ROWS or listedAll[key] or (e.recipeID and e.recipeID == state.selectedRecipe) then
+            if n <= LIST_ROWS or listedAll[key] or (e.recipeID and e.recipeID == state.selectedRecipe)
+                or (e.npc and e.npc == state.creature) then
                 out[#out + 1] = e
             else
                 held = held + 1
@@ -1531,8 +1532,9 @@ function private.Render(keepScroll, listOnly)
     end)
 end
 
--- Pages visited, for Back and Forward: { query, recipe, page, typed, cmp }. A search typed letter by letter is one
--- entry. Each tab keeps its own, so Back and Forward stay inside the tab shown; cmp is a reagent picked in the compendium
+-- Pages visited, for Back and Forward: { query, recipe, page, typed, cmp, npc }. A search typed letter by letter is one
+-- entry. Each tab keeps its own, so Back and Forward stay inside the tab shown; cmp is a reagent picked in the
+-- compendium, npc a creature in the bestiary
 local HISTORY_MAX = 50
 local histories = {}
 for tab in ipairs(TABS) do histories[tab] = { at = 0 } end
@@ -1566,17 +1568,17 @@ local function Push(h, entry)
     h.at = #h
 end
 
-local function Remember(query, typed, cmp)
+local function Remember(query, typed, cmp, npc)
     SaveSpot()
     local h = histories[TabOf(query)]
     local e = h[h.at]
     -- the same lookup again is one step, unless a recipe was picked there: the item's page again is a new one
-    local same = e and e.query == query and e.cmp == cmp and not (e.recipe and not e.page)
+    local same = e and e.query == query and e.cmp == cmp and e.npc == npc and not (e.recipe and not e.page)
     if e and (same or (typed and e.typed)) then
         e.query, e.typed = query, typed
         return
     end
-    Push(h, { query = query, typed = typed, cmp = cmp })
+    Push(h, { query = query, typed = typed, cmp = cmp, npc = npc })
 end
 
 -- A recipe or the item's own page picked on the left: a step of its own, as the compendium's reagents are, so
@@ -1737,13 +1739,13 @@ function Browser:Show(query, fromTyping, spot)
     end
     -- remembered first: the page being left is saved with its own query
     local q = strtrim(query or "")
-    Remember(q, fromTyping == true)
+    Remember(q, fromTyping == true, nil, spot and TabOf(q) == BESTIARY and spot.npc or nil)
     state.currentQuery = q
     if fromTyping then private.StopReading() else SearchText(state.currentQuery) end
     -- set before the one draw, as Back and Forward set theirs
     if spot then
         state.selectedRecipe, state.itemPage = spot.recipe and CS.recipes[spot.recipe] and spot.recipe or nil, spot.page
-        if TabOf(q) == COMPENDIUM then state.cmpItem = spot.cmp end
+        if TabOf(q) == COMPENDIUM then state.cmpItem = spot.cmp elseif TabOf(q) == BESTIARY then state.creature = spot.npc end
         state.restoring = true
     end
     detailNextFrame = first
@@ -1773,6 +1775,7 @@ function Browser:PageName(step)
     end
     local home = q:match("^creatures:(.*)$")
     if home then
+        if e.npc then return CS:CreatureName(e.npc) or "A creature" end
         return home == "" and "The bestiary" or home == "here" and "Creatures in this zone" or ("Creatures in " .. home)
     end
     local name = q == "" and "The start page"
@@ -1793,7 +1796,7 @@ function Browser:Go(step)
     SaveSpot()
     h.at = h.at + step
     state.currentQuery, state.selectedRecipe, state.itemPage = e.query, e.recipe, e.page
-    if TabOf(e.query) == COMPENDIUM then state.cmpItem = e.cmp end
+    if TabOf(e.query) == COMPENDIUM then state.cmpItem = e.cmp elseif TabOf(e.query) == BESTIARY then state.creature = e.npc end
     SearchText(state.currentQuery)
     state.restoring = true
     private.Render(false)
@@ -1806,6 +1809,13 @@ end
 function Browser:PickReagent(itemID)
     Remember(state.currentQuery, false, itemID)
     state.cmpItem, state.currentItem, state.itemPage, state.selectedRecipe = itemID, itemID, true, nil
+    UpdateNav()
+end
+
+-- A creature picked in the bestiary, a step the same way
+function Browser:PickCreature(npc)
+    Remember(state.currentQuery, false, nil, npc)
+    state.creature = npc
     UpdateNav()
 end
 
@@ -1847,7 +1857,8 @@ end
 function Browser:SaveLastPage()
     if not state.currentQuery then return end
     CS.data.lastPage = { query = state.currentQuery, recipe = state.selectedRecipe, page = state.itemPage,
-        cmp = TabOf(state.currentQuery) == COMPENDIUM and state.cmpItem or nil }
+        cmp = TabOf(state.currentQuery) == COMPENDIUM and state.cmpItem or nil,
+        npc = TabOf(state.currentQuery) == BESTIARY and state.creature or nil }
 end
 
 -- After a reload: the saved page, its recipe only while that recipe still exists

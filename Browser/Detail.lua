@@ -876,6 +876,42 @@ local function AddObjects(itemID, qs, heading, key, rates)
     return true
 end
 
+-- A gathering row's profession and skill, coloured by this character's, with the skill levels added to its tooltip;
+-- lo and hi: a corpse's levels, hi nil when it has one
+do
+    local function Need(rank, learn, ...)
+        local color = rank and CS.DIFFICULTY_COLOR[CS.SkillStep(rank, learn, ...) or ""]
+        return color and (color .. learn .. "|r") or tostring(learn)
+    end
+    local function SkillLine(learn, yellow, green, grey)
+        local c = CS.DIFFICULTY_COLOR
+        if not yellow then return ("Skill  %s%d|r"):format(c.orange, learn) end
+        return ("Skill  %s%d|r  %s%d|r  %s%d|r  %s%d|r"):format(c.orange, learn, c.yellow, yellow, c.green, green, c.grey, grey)
+    end
+    function private.HowCell(tip, p, lo, hi, learn, yellow, green, grey)
+        local how = p and (GREY .. p .. "|r") or ""
+        if not learn then return how end
+        local rank = (CS.data.skills[CS.CharKey()] or {})[p]
+        how = how .. " " .. Need(rank, learn, yellow, green, grey)
+        local hiLearn = learn
+        if hi then
+            hiLearn = CS.CorpseSkill(hi)
+            how = how .. "-" .. Need(rank, CS.CorpseSkill(hi))
+            tip[#tip + 1] = ("Level %d:  %s"):format(lo, SkillLine(learn, yellow, green, grey))
+            tip[#tip + 1] = ("Level %d:  %s"):format(hi, SkillLine(CS.CorpseSkill(hi)))
+        else
+            tip[#tip + 1] = SkillLine(learn, yellow, green, grey)
+        end
+        if rank and rank < learn then
+            tip[#tip + 1] = ("You %sneed %d more skill|r (%s %d)"):format(RED, learn - rank, p, rank)
+        elseif rank then
+            tip[#tip + 1] = ("You %s%s|r (%s %d)"):format(CS.DIFFICULTY_COLOR[CS.SkillStep(rank, learn, yellow, green, grey) or ""] or "",
+                rank >= hiLearn and "can gather it now" or "can gather the lower levels now", p, rank)
+        end
+        return how
+    end
+end
+
 -- Skinning, mining and herb gathering corpses and nodes, with how often each gave the item; chests go with the objects
 local function AddGathering(itemID, rates, qs)
     local list = {}
@@ -963,42 +999,12 @@ local function AddGathering(itemID, rates, qs)
         if #list == 0 then return false end
         ApplySort(list, "gathering", columns)
     end
-    local c, ranks = CS.DIFFICULTY_COLOR, CS.data.skills[CS.CharKey()] or {}
-    -- the skill needed, coloured by where this character stands; plain without the profession
-    local function Need(rank, learn, ...)
-        local color = rank and c[CS.SkillStep(rank, learn, ...) or ""]
-        return color and (color .. learn .. "|r") or tostring(learn)
-    end
-    local function SkillLine(learn, yellow, green, grey)
-        if not yellow then return ("Skill  %s%d|r"):format(c.orange, learn) end
-        return ("Skill  %s%d|r  %s%d|r  %s%d|r  %s%d|r"):format(c.orange, learn, c.yellow, yellow, c.green, green, c.grey, grey)
-    end
     local function Row(g)
         Complete(g)
         local label, zones, pin = g.label, g.zones, g.pin
         local tip = { label .. (g.p and (" - " .. g.p) or "") }
         if g.p == "Cultivation" then tip[2] = "Grows where a tauren casts Cultivation on a herb" end
-        local how = g.p and (GREY .. g.p .. "|r") or ""
-        local hi, learn, yellow, green, grey = Levels(g)
-        if learn then
-            local rank = ranks[g.p]
-            how = how .. " " .. Need(rank, learn, yellow, green, grey)
-            local hiLearn = learn
-            if hi then
-                hiLearn = CS.CorpseSkill(hi)
-                how = how .. "-" .. Need(rank, CS.CorpseSkill(hi))
-                tip[#tip + 1] = ("Level %d:  %s"):format(CS.LevelRange(g.level), SkillLine(learn, yellow, green, grey))
-                tip[#tip + 1] = ("Level %d:  %s"):format(hi, SkillLine(CS.CorpseSkill(hi)))
-            else
-                tip[#tip + 1] = SkillLine(learn, yellow, green, grey)
-            end
-            if rank and rank < learn then
-                tip[#tip + 1] = ("You %sneed %d more skill|r (%s %d)"):format(RED, learn - rank, g.p, rank)
-            elseif rank then
-                tip[#tip + 1] = ("You %s%s|r (%s %d)"):format(c[CS.SkillStep(rank, learn, yellow, green, grey) or ""] or "",
-                    rank >= hiLearn and "can gather it now" or "can gather the lower levels now", g.p, rank)
-            end
-        end
+        local how = private.HowCell(tip, g.p, CS.LevelRange(g.level), Levels(g))
         ZoneTip(tip, zones)
         tip[#tip + 1] = not g.chance and "Nobody gathered it yet"
             or g.chance > 0 and ("%.2f%% over %d times gathered"):format(g.chance, g.k)
@@ -2215,6 +2221,7 @@ end
 -- keep: a redraw of the same recipe (show-more, new bag counts, a list refresh) stays where the reader is
 local shownRecipe
 local function ShownKey()
+    if state.tab == private.BESTIARY then return state.creature and ("creature:" .. state.creature) end
     return state.itemPage and state.currentItem and ("item:" .. state.currentItem) or state.selectedRecipe
 end
 
@@ -2583,6 +2590,7 @@ local function DrawBestiaryHelp()
     AddSection("Bestiary")
     AddText("Every creature that gives reagents or recipes, by the zones it lives in.")
     AddSection("How to use")
+    AddTip("Click a creature to see what it gives and to pin it on your map.")
     AddTip("The zone you are in comes first. Click another zone to see its creatures.")
     AddTip("Pick a zone at the top to list only that one. \"This zone\" follows you as you travel.")
     AddTip("Type a name in the search box to find a creature.")
@@ -2607,6 +2615,12 @@ function private.DrawDetail(keep)
     state.detail.SetBackground(atlas)
     if not keep then state.detail.scroll:SetVerticalScroll(0) end
     cursor = 8 -- the first section's gap brings it to the top
+    if state.tab == private.BESTIARY and state.creature then
+        cursor = -6
+        private.DrawCreature(state.creature)
+        content:SetHeight(-cursor + 12)
+        return
+    end
     if not rec then
         local Help = state.tab == COMPENDIUM and DrawCompendiumHelp or state.tab == private.BESTIARY and DrawBestiaryHelp
             or DrawStartHelp
@@ -2659,4 +2673,6 @@ end
 
 -- for the later Browser files
 private.Text, private.CanCultivate, private.BuildDetail = Text, CanCultivate, BuildDetail
-private.ZoneTip, private.RowTooltip = ZoneTip, RowTooltip
+private.ZoneTip, private.RowTooltip, private.ZoneCell = ZoneTip, RowTooltip, ZoneCell
+private.AddText, private.AddSection, private.AddHeading, private.AddTable = AddText, AddSection, AddHeading, AddTable
+private.ApplySort, private.SOURCE_COLUMNS, private.SumsPending = ApplySort, SOURCE_COLUMNS, SumsPending

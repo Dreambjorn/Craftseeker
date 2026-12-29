@@ -765,6 +765,18 @@ function CS:CreatureDrops(npc)
     return out
 end
 
+-- How many of a creature's corpses this account looted, and whether anyone's counts hold one; a built-in rate from
+-- elsewhere counts as neither
+function CS:CorpsesLooted(npc)
+    self:BuildTotals()
+    local own, base = ownTotals[npc] and ownTotals[npc].own or 0, self.BUILTIN_DT and self.BUILTIN_DT[npc]
+    local any = own > 0 or base ~= nil and base[3] > 0
+    for _, totals in ipairs({ sharedTotals, fdTotals, dtTotals }) do
+        any = any or totals[npc] ~= nil and totals[npc].opened > 0
+    end
+    return own, any
+end
+
 -- Gives 0% to the entries without a rate whose creature was looted without the item: { npc, chance, kills, own }, and
 -- marks the ones nobody looted at all. Only for items whose drops are counted; a clam's corpses before it was counted
 -- are unknown, so none is marked there

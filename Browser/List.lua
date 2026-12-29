@@ -29,6 +29,7 @@ local state = {
     cmpItem = nil,    -- the reagent picked in the compendium, shown on the right while the list stays
     cmpSearch = "",   -- the compendium's own search: reagent names it narrows its list to, lower case
     bstSearch = "",   -- the bestiary's: creature names
+    creature = nil,   -- the creature picked there, shown on the right while the list stays
     picking = nil,    -- search results with recipes in them: one the player picks stays on the right
 }
 -- What the Browser files use of each other's; each binds a name at load, so only one an earlier file set
@@ -187,6 +188,7 @@ end
 
 local function IsSelected(row)
     if row.page then return state.itemPage == true end
+    if row.npc then return row.npc == state.creature end
     if state.tab == COMPENDIUM and row.lookup and not row.recipeID then return state.itemPage == true and row.lookup == state.currentItem end
     return row.recipeID ~= nil and not state.itemPage and row.recipeID == state.selectedRecipe
 end
@@ -205,7 +207,13 @@ local function OnRowClick(self, button)
         return state.scrollBox:ScrollToElementDataByPredicate(function(node) return node:GetData().key == key end,
             ScrollBoxConstants.AlignBegin, 0, ScrollBoxConstants.NoScrollInterpolation)
     end
-    if self.page and button ~= "RightButton" and not IsShiftKeyDown() then
+    if self.npc then
+        Browser:PickCreature(self.npc)
+        state.scrollBox:ForEachFrame(function(frame)
+            if frame.Selected then frame.Selected:SetShown(IsSelected(frame)) end
+        end)
+        private.OpenDetail()
+    elseif self.page and button ~= "RightButton" and not IsShiftKeyDown() then
         Browser:PickRecipe(nil)
         state.itemPage, state.selectedRecipe = true, nil
         state.scrollBox:ForEachFrame(function(frame)
@@ -378,7 +386,7 @@ local function InitRow(row, data)
     end
     row.Selected:SetShown(IsSelected(row))
     row.Highlight:SetShown(data.recipeID ~= nil or data.lookup ~= nil or data.page ~= nil or data.more ~= nil
-        or data.fewer ~= nil or data.action ~= nil)
+        or data.fewer ~= nil or data.action ~= nil or data.npc ~= nil)
 end
 
 local function InitHeader(button, data)
