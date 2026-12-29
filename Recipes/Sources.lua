@@ -855,7 +855,8 @@ function SeenZones(self, npc)
     local own = self.data.npcs[npc]
     local times = {}
     local function Saw(zone, n)
-        zone = CS.ZoneSpelling(zone)
+        -- the bake's names are English
+        zone = CS.ZoneSpelling(CS.ZoneName(zone) or zone)
         times[zone] = (times[zone] or 0) + n
     end
     for zone, n in pairs(own and own.z or {}) do Saw(zone, n) end
