@@ -10,6 +10,7 @@ local REAGENT_STEP, REAGENT_COL = 54, 300
 local DEFAULT_ICON = "Interface\\Icons\\INV_Misc_Bag_Hearthstone"
 local GREY, GOLD, RED = "|cff9d9d9d", "|cffffd100", "|cffff4040"
 local FACTION_NAME = { "Alliance", "Horde" }
+local WORKBENCH, COMPENDIUM = 1, 2 -- the window's tabs
 
 -- The window's state, which every Browser file changes: always read through state, never kept in a local
 local state = {
@@ -24,7 +25,7 @@ local state = {
     wasPage = nil,    -- the item page was up before this redraw
     restoring = nil,  -- Back or Forward redraws a page as it was left
     madeView = nil,   -- the list shows the recipes that make currentItem, not those that use it
-    compendium = nil, -- the list is the reagent compendium
+    tab = WORKBENCH,  -- the tab the list belongs to
     cmpItem = nil,    -- the reagent picked in the compendium, shown on the right while the list stays
     cmpSearch = "",   -- the compendium's own search: reagent names it narrows its list to, lower case
     picking = nil,    -- search results with recipes in them: one the player picks stays on the right
@@ -48,7 +49,7 @@ end
 local expanded = {}  -- [table] = true: shown in full, until another recipe is picked
 local listedAll = {} -- [section or category key] = true: its list rows shown in full, until a new lookup
 local LIST_ROWS = 25 -- list rows a section or category shows before its "Show all" row
-local tabSpots = {}  -- [1] Workbench, [2] Compendium: each as it was left, to return to exactly
+local tabSpots = {}  -- [tab] = as it was left, to return to exactly
 local TABLE_ROWS = 10
 local FILTERS = { { "mine", "My professions only" }, { "skillUp", "Has skill up" }, { "known", "Already known" },
     { "unknown", "Not known yet" }, { "learnable", "I can learn now" }, { "materials", "Have materials" },
@@ -183,7 +184,7 @@ end
 
 local function IsSelected(row)
     if row.page then return state.itemPage == true end
-    if state.compendium and row.lookup and not row.recipeID then return state.itemPage == true and row.lookup == state.currentItem end
+    if state.tab == COMPENDIUM and row.lookup and not row.recipeID then return state.itemPage == true and row.lookup == state.currentItem end
     return row.recipeID ~= nil and not state.itemPage and row.recipeID == state.selectedRecipe
 end
 
@@ -217,7 +218,7 @@ local function OnRowClick(self, button)
             if frame.Selected then frame.Selected:SetShown(IsSelected(frame)) end
         end)
         private.OpenDetail()
-    elseif state.compendium and self.lookup and button ~= "RightButton" and not IsShiftKeyDown() then
+    elseif state.tab == COMPENDIUM and self.lookup and button ~= "RightButton" and not IsShiftKeyDown() then
         -- the compendium stays on the left, like the profession window's list
         Browser:PickReagent(self.lookup)
         state.scrollBox:ForEachFrame(function(frame)
@@ -401,6 +402,7 @@ private.LIST_W, private.SLOT, private.REAGENT_COL, private.REAGENT_STEP = LIST_W
 private.DEFAULT_ICON, private.GOLD, private.GREY, private.RED = DEFAULT_ICON, GOLD, GREY, RED
 private.FACTION_NAME, private.collapsed, private.IsCollapsed = FACTION_NAME, collapsed, IsCollapsed
 private.expanded, private.listedAll, private.LIST_ROWS, private.tabSpots = expanded, listedAll, LIST_ROWS, tabSpots
+private.WORKBENCH, private.COMPENDIUM = WORKBENCH, COMPENDIUM
 private.TABLE_ROWS, private.FILTERS, private.FILTERED, private.SKILL_ORDER = TABLE_ROWS, FILTERS, FILTERED, SKILL_ORDER
 private.FAVORITES, private.PlaceTip, private.ShowItemTooltip = FAVORITES, PlaceTip, ShowItemTooltip
 private.LinkOrLookup, private.QualityColor, private.GoldLine = LinkOrLookup, QualityColor, GoldLine

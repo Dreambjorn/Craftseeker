@@ -11,6 +11,17 @@ local FILTERED, SKILL_ORDER, FAVORITES = private.FILTERED, private.SKILL_ORDER, 
 local PlaceTip, ShowItemTooltip, QualityColor = private.PlaceTip, private.ShowItemTooltip, private.QualityColor
 local InitDivider, InitRow, InitHeader, Text = private.InitDivider, private.InitRow, private.InitHeader, private.Text
 local CanCultivate, BuildDetail = private.CanCultivate, private.BuildDetail
+local WORKBENCH, COMPENDIUM = private.WORKBENCH, private.COMPENDIUM
+
+-- Each tab's button and its tooltip, what its search box looks for, and its own first page with that page's name
+local TABS = {
+    [WORKBENCH] = { name = "Workbench", finds = "Item or recipe", first = "", firstName = "The start page",
+        tip = "Your favorite and tracked recipes, your reagents, and any item or recipe you look up" },
+    [COMPENDIUM] = { name = "Compendium", finds = "Reagent", first = "reagents:", firstName = "The reagent compendium",
+        tip = "Every reagent the professions use, by kind, profession or zone, and where each comes from" },
+}
+local function TabOf(query) return query:match("^reagents:") and COMPENDIUM or WORKBENCH end
+
 -- Frame --------------------------------------------------------------------
 
 local function Build()
@@ -90,34 +101,30 @@ local function Build()
     home:SetScript("OnClick", function() Browser:GoHome() end)
     home:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_NONE")
-        GameTooltip_AddHighlightLine(GameTooltip, state.compendium and "The reagent compendium" or "The start page")
+        GameTooltip_AddHighlightLine(GameTooltip, TABS[state.tab].firstName)
         GameTooltip:Show()
         PlaceTip(self)
     end)
     home:SetScript("OnLeave", GameTooltip_Hide)
     Browser.home = home
 
-    -- two tabs under the window, as the game's panels have: each returns to where it was left
-    local tabs = {
-        { "Workbench", "Your favorite and tracked recipes, your reagents, and any item or recipe you look up" },
-        { "Compendium", "Every reagent the professions use, by kind, profession or zone, and where each comes from" },
-    }
-    for i, t in ipairs(tabs) do
+    -- tabs under the window, as the game's panels have: each returns to where it was left
+    for i, t in ipairs(TABS) do
         local tab = CreateFrame("Button", nil, state.f, "PanelTabButtonTemplate")
         tab:SetID(i)
-        tab:SetText(t[1])
+        tab:SetText(t.name)
         tab:SetScript("OnClick", function() Browser:SwitchTab(i) end)
         tab:SetScript("OnEnter", function(self)
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-            GameTooltip_AddHighlightLine(GameTooltip, t[1])
-            GameTooltip_AddNormalLine(GameTooltip, t[2])
+            GameTooltip_AddHighlightLine(GameTooltip, t.name)
+            GameTooltip_AddNormalLine(GameTooltip, t.tip)
             GameTooltip:Show()
         end)
         tab:SetScript("OnLeave", GameTooltip_Hide)
     end
     state.f.Tabs[1]:SetPoint("TOPLEFT", state.f, "BOTTOMLEFT", 11, 2)
-    PanelTemplates_SetNumTabs(state.f, #tabs)
-    PanelTemplates_SetTab(state.f, 1)
+    PanelTemplates_SetNumTabs(state.f, #TABS)
+    PanelTemplates_SetTab(state.f, WORKBENCH)
     Browser.tabs = state.f.Tabs
 
     local list = CreateFrame("Frame", nil, state.f)
@@ -177,7 +184,7 @@ local function Build()
         return c
     end
     filterButton:SetupMenu(function(_, root)
-        if state.compendium then
+        if state.tab == COMPENDIUM then
             -- one that can't hold yet is greyed, its tooltip saying why, as the game's own menus do
             local function Toggle(key, text, why)
                 local box = root:CreateCheckbox(text, function() return CompendiumFilter()[key] == true end, function()
@@ -245,7 +252,7 @@ local function Build()
         Submenu(root, "Quality", "quality", CS.QUALITY_FILTERS)
     end)
     filterButton:SetDefaultCallback(function()
-        if state.compendium then
+        if state.tab == COMPENDIUM then
             CS.data.settings.cmpFilters = nil
             Browser:CompendiumChanged()
         else
@@ -254,7 +261,7 @@ local function Build()
         private.Render(true)
     end)
     filterButton:SetIsDefaultCallback(function()
-        if state.compendium then
+        if state.tab == COMPENDIUM then
             local c = CS.data.settings.cmpFilters
             return not (c and (c.mine or c.gather or c.have or c.tracked or c.how))
         end
@@ -276,7 +283,7 @@ local function Build()
     end
     state.searchBox:SetScript("OnEnterPressed", function(self)
         self:ClearFocus()
-        if state.compendium then return NarrowCompendium(self:GetText()) end
+        if state.tab == COMPENDIUM then return NarrowCompendium(self:GetText()) end
         Browser:Show(self:GetText())
     end)
     -- live search; a short delay keeps each keystroke from rebuilding the list. Text we set is never a search, and
@@ -287,7 +294,7 @@ local function Build()
         Browser.typing = C_Timer.NewTimer(0.3, function()
             Browser.typing = nil
             local text = strtrim(self:GetText())
-            if state.compendium then return NarrowCompendium(text) end
+            if state.tab == COMPENDIUM then return NarrowCompendium(text) end
             if text == "" then Browser:Show(text, true) elseif #text >= 2 then Browser:SearchTyped(text) end
         end)
     end)
@@ -850,7 +857,7 @@ TickRows = CS.Profile("Compendium rows", function()
     end
     if RunRows(b) then
         -- the page beside the list never shows the rows
-        if state.f and state.f:IsShown() and state.compendium then private.Render(true, true) end
+        if state.f and state.f:IsShown() and state.tab == COMPENDIUM then private.Render(true, true) end
     elseif cmpBuild then
         cmpTicking = true
         C_Timer.After(0, TickRows)
@@ -998,7 +1005,6 @@ end
 -- The reagent compendium: every reagent the shown recipes use, by kind, everywhere or from one zone ("here" follows
 -- the player). Everywhere lists at once; a zone waits for the index, built a little each frame the first time.
 local function CompendiumView(zone)
-    state.compendium = true
     -- a redraw or Back keeps the picked reagent on the right; a new visit starts without one
     if not (state.renderKeep or state.restoring) then state.cmpItem = nil end
     if state.cmpItem then state.currentItem, state.itemPage = state.cmpItem, true end
@@ -1273,7 +1279,7 @@ local function OnlyItem(found)
 end
 
 local function BuildView(query)
-    state.currentItem, state.madeView, state.picking, homeKeep, state.compendium = nil, false, false, false, false
+    state.currentItem, state.madeView, state.picking, homeKeep, state.tab = nil, false, false, false, TabOf(query)
     CS.indexHurry = false
     -- only the item view shows the item page, and it reads whether the page was up
     state.wasPage, state.itemPage = state.itemPage, false
@@ -1468,10 +1474,10 @@ function private.Render(keepScroll, listOnly)
     if not keepScroll and not state.restoring then wipe(listedAll) end
     local list, message = BuildView(state.currentQuery)
     list = list and Trim(list) or {}
-    PanelTemplates_SetTab(state.f, state.compendium and 2 or 1)
+    PanelTemplates_SetTab(state.f, state.tab)
     -- the reset X follows each tab's filters: the game rechecks it only on menu clicks, as the profession window does
     Browser.filterButton:ValidateResetState()
-    state.searchBox.Instructions:SetText(state.compendium and "Reagent" or "Item or recipe")
+    state.searchBox.Instructions:SetText(TABS[state.tab].finds)
     if not state.currentItem and not state.picking and not ((keepScroll or state.restoring) and homeKeep) then state.selectedRecipe = nil end
     if keepScroll and SameRows(shownList, list) then
         state.scrollBox:ForEachFrame(Refresh)
@@ -1498,9 +1504,9 @@ end
 -- Pages visited, for Back and Forward: { query, recipe, page, typed, cmp }. A search typed letter by letter is one
 -- entry. Each tab keeps its own, so Back and Forward stay inside the tab shown; cmp is a reagent picked in the compendium
 local HISTORY_MAX = 50
-local histories = { { at = 0 }, { at = 0 } }
-local function TabOf(query) return query:match("^reagents:") and 2 or 1 end
-local function History() return histories[state.compendium and 2 or 1] end
+local histories = {}
+for tab in ipairs(TABS) do histories[tab] = { at = 0 } end
+local function History() return histories[state.tab] end
 
 -- the page being left keeps the recipe or item page the reader had up, and its heading: an item's name may not be
 -- cached when Back names it later
@@ -1510,7 +1516,7 @@ local function SaveSpot()
     if e then e.recipe, e.page, e.title, e.scroll = state.selectedRecipe, state.itemPage, state.title:GetText(), state.scrollBox:GetScrollPercentage() end
     -- the tab being left, whatever leaves it, keeps all of it: what is picked, shown in full and scrolled to
     if state.currentQuery then
-        tabSpots[state.compendium and 2 or 1] = { query = state.currentQuery, recipe = state.selectedRecipe, page = state.itemPage, cmpItem = state.cmpItem,
+        tabSpots[state.tab] = { query = state.currentQuery, recipe = state.selectedRecipe, page = state.itemPage, cmpItem = state.cmpItem,
             scroll = state.scrollBox:GetScrollPercentage(), detail = state.detail.scroll:GetVerticalScroll(),
             listedAll = CopyTable(listedAll), expanded = CopyTable(expanded) }
     end
@@ -1706,7 +1712,7 @@ function Browser:Show(query, fromTyping, spot)
     -- set before the one draw, as Back and Forward set theirs
     if spot then
         state.selectedRecipe, state.itemPage = spot.recipe and CS.recipes[spot.recipe] and spot.recipe or nil, spot.page
-        if TabOf(q) == 2 then state.cmpItem = spot.cmp end
+        if TabOf(q) == COMPENDIUM then state.cmpItem = spot.cmp end
         state.restoring = true
     end
     detailNextFrame = first
@@ -1752,7 +1758,7 @@ function Browser:Go(step)
     SaveSpot()
     h.at = h.at + step
     state.currentQuery, state.selectedRecipe, state.itemPage = e.query, e.recipe, e.page
-    if TabOf(e.query) == 2 then state.cmpItem = e.cmp end
+    if TabOf(e.query) == COMPENDIUM then state.cmpItem = e.cmp end
     SearchText(state.currentQuery)
     state.restoring = true
     private.Render(false)
@@ -1771,20 +1777,19 @@ end
 -- Home opens the shown tab's own first page, as the Adventure Guide's does: the start page, or the whole compendium
 -- with no reagent picked and no search
 function Browser:GoHome()
-    if not state.compendium then return self:Show("") end
-    if state.cmpSearch ~= "" then
+    if state.tab == COMPENDIUM and state.cmpSearch ~= "" then
         state.cmpSearch = ""
         self:CompendiumChanged()
     end
-    self:Show("reagents:")
+    self:Show(TABS[state.tab].first)
 end
 
 -- A tab returns to where it was left, adding no step; only Home goes to its first page
 function Browser:SwitchTab(tab)
-    if (state.compendium and 2 or 1) == tab then return end
+    if state.tab == tab then return end
     SaveSpot()
     local spot = tabSpots[tab]
-    if not spot then return self:Show(tab == 2 and "reagents:" or "") end
+    if not spot then return self:Show(TABS[tab].first) end
     state.currentQuery, state.selectedRecipe, state.itemPage, state.cmpItem = spot.query, spot.recipe, spot.page, spot.cmpItem
     wipe(listedAll)
     for k, v in pairs(spot.listedAll) do listedAll[k] = v end
@@ -1806,7 +1811,7 @@ end
 function Browser:SaveLastPage()
     if not state.currentQuery then return end
     CS.data.lastPage = { query = state.currentQuery, recipe = state.selectedRecipe, page = state.itemPage,
-        cmp = TabOf(state.currentQuery) == 2 and state.cmpItem or nil }
+        cmp = TabOf(state.currentQuery) == COMPENDIUM and state.cmpItem or nil }
 end
 
 -- After a reload: the saved page, its recipe only while that recipe still exists
@@ -1848,7 +1853,7 @@ end
 -- right pane draws again, as it holds names inside sentences. The list is never searched again for it.
 local function Relabel(arrived)
     local reordered = RenameCompendium(arrived)
-    if state.compendium then
+    if state.tab == COMPENDIUM then
         -- the picked reagent's page on the right holds names too
         if reordered then private.Render(true) elseif state.cmpItem then private.ShowDetail(true) end
         return
@@ -1912,7 +1917,7 @@ function Browser:ItemsChanged()
     if not (state.f and state.f:IsShown()) then return end
     -- the compendium redraws only for the filters that read bags or tracked recipes
     local cf = CS.data.settings.cmpFilters
-    if not state.compendium then
+    if state.tab == WORKBENCH then
         private.Render(true)
     elseif cf and (cf.have or cf.tracked) then
         Browser:CompendiumChanged()
@@ -1954,7 +1959,7 @@ end
 function Browser:BagsChanged(_, changed)
     if not (state.f and state.f:IsShown()) then return end
     -- the compendium's list reads no bags; its picked reagent's page does
-    if state.compendium then
+    if state.tab == COMPENDIUM then
         if state.itemPage and state.currentItem and (not changed or changed[state.currentItem]) then private.ShowDetail(true) end
         return
     end

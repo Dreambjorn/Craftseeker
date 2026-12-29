@@ -8,6 +8,7 @@ local AddReagents, AddMakers
 local SLOT, REAGENT_COL, REAGENT_STEP, GOLD = private.SLOT, private.REAGENT_COL, private.REAGENT_STEP, private.GOLD
 local GREY, RED, FACTION_NAME, expanded = private.GREY, private.RED, private.FACTION_NAME, private.expanded
 local TABLE_ROWS, PlaceTip, ShowItemTooltip = private.TABLE_ROWS, private.PlaceTip, private.ShowItemTooltip
+local COMPENDIUM = private.COMPENDIUM
 local LinkOrLookup, QualityColor, GoldLine = private.LinkOrLookup, private.QualityColor, private.GoldLine
 
 -- Detail panel ---------------------------------------------------------------
@@ -2491,7 +2492,7 @@ local function DrawItemPage(itemID)
         or not counted and "" or (GREY .. "Not used in any recipe you can learn|r"))
     cursor = -6 - SLOT
     -- the compendium keeps its list, so the recipes that use the reagent are one click away here
-    if state.compendium and uses then
+    if state.tab == COMPENDIUM and uses then
         cursor = cursor - 6
         AddRow({ { "|A:Cursor_trainer_32:18:18|a " .. GOLD .. ("Used in %d recipe%s|r"):format(#uses, #uses == 1 and "" or "s"), DETAIL_W } },
             { "Click to see the recipes that use it" }, nil, function() Browser:Show("item:" .. itemID) end)
@@ -2594,7 +2595,7 @@ function private.DrawDetail(keep)
     if not keep then state.detail.scroll:SetVerticalScroll(0) end
     cursor = 8 -- the first section's gap brings it to the top
     if not rec then
-        if state.compendium then DrawCompendiumHelp() else DrawStartHelp() end
+        if state.tab == COMPENDIUM then DrawCompendiumHelp() else DrawStartHelp() end
         content:SetHeight(-cursor)
         return
     end
