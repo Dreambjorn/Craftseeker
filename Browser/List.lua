@@ -10,7 +10,7 @@ local REAGENT_STEP, REAGENT_COL = 54, 300
 local DEFAULT_ICON = "Interface\\Icons\\INV_Misc_Bag_Hearthstone"
 local GREY, GOLD, RED = "|cff9d9d9d", "|cffffd100", "|cffff4040"
 local FACTION_NAME = { "Alliance", "Horde" }
-local WORKBENCH, COMPENDIUM = 1, 2 -- the window's tabs
+local WORKBENCH, COMPENDIUM, BESTIARY = 1, 2, 3 -- the window's tabs
 
 -- The window's state, which every Browser file changes: always read through state, never kept in a local
 local state = {
@@ -28,6 +28,7 @@ local state = {
     tab = WORKBENCH,  -- the tab the list belongs to
     cmpItem = nil,    -- the reagent picked in the compendium, shown on the right while the list stays
     cmpSearch = "",   -- the compendium's own search: reagent names it narrows its list to, lower case
+    bstSearch = "",   -- the bestiary's: creature names
     picking = nil,    -- search results with recipes in them: one the player picks stays on the right
 }
 -- What the Browser files use of each other's; each binds a name at load, so only one an earlier file set
@@ -35,14 +36,15 @@ local private = { state = state }
 Browser.private = private
 
 local collapsed = {} -- [section title] = true, kept until the window opens again
--- The start page's sections, the professions and the compendium's kinds start folded each time the window opens
+-- The start page's sections, the professions, the compendium's kinds and the bestiary's zones, but the player's own,
+-- start folded each time the window opens
 local START_SECTIONS = { Favorites = true, Tracked = true, ["Shopping list"] = true, ["Reagents in your bags"] = true,
     ["Reagents in your bank"] = true }
 local function IsCollapsed(key)
     local c = collapsed[key]
     if c == nil then
         return key ~= nil and (START_SECTIONS[key] or key:find("^reagents:") or key:find("^mine:")
-            or key:find("^other:")) ~= nil
+            or key:find("^other:") or key:find("^creatures:zone:")) ~= nil
     end
     return c
 end
@@ -101,6 +103,7 @@ end
 
 state.hoverAt, state.refreshing = 0, false -- a fresh hover, apart from the compare refresh below setting it again
 local function ShowItemTooltip(self)
+    if self.npc then return private.CreatureTooltip(self) end
     if not state.refreshing then
         state.hoverAt = state.hoverAt + 1
         self.hoverAt, self.refreshes = state.hoverAt, 0
@@ -276,7 +279,8 @@ local function InitDivider(frame, data)
     frame:EnableMouse(not data.title)
 end
 
--- A recipe row gets its text when a frame shows it, read afresh each time: most of a long list is never scrolled to
+-- A recipe or creature row gets its text when a frame shows it, read afresh each time: most of a long list is never
+-- scrolled to
 local function FillRecipeRow(data)
     local recipeID = data.recipeID
     local rec = CS.recipes[recipeID]
@@ -293,7 +297,9 @@ end
 
 -- Rows are pooled by the ScrollBox, so every field is reset on each init
 local function InitRow(row, data)
-    if data.unbuilt then FillRecipeRow(data) end
+    if data.unbuilt then
+        if data.npc then private.FillCreatureRow(data) else FillRecipeRow(data) end
+    end
     if not row.Label then
         row.Selected = row:CreateTexture(nil, "BACKGROUND")
         row.Selected:SetAtlas("Professions_Recipe_Active")
@@ -321,10 +327,10 @@ local function InitRow(row, data)
     end
     row.itemID, row.lookup, row.recipeID, row.spellID, row.page = data.itemID, data.lookup, data.recipeID, data.spellID,
         data.page == true
-    row.more, row.fewer, row.action = data.more, data.fewer, data.action
-    -- the compendium's zone row is one dropdown showing the zone, the game's own selector look
+    row.more, row.fewer, row.action, row.npc = data.more, data.fewer, data.action, data.npc
+    -- the zone row of the compendium and the bestiary is a dropdown showing the zone, the game's own selector look
     if data.zoneMenu and not row.ZoneButton then
-        -- the zones, then how the list is grouped, each the game's own selector
+        -- the zones, then how the compendium's list is grouped, each the game's own selector
         row.GroupButton = CreateFrame("DropdownButton", nil, row, "WowStyle1DropdownTemplate")
         -- wide enough for "By profession" whole; the zone button gives way, its tooltip naming a long zone
         row.GroupButton:SetWidth(128)
@@ -332,7 +338,6 @@ local function InitRow(row, data)
         row.GroupButton:SetupMenu(private.GroupMenuItems)
         row.ZoneButton = CreateFrame("DropdownButton", nil, row, "WowStyle1DropdownTemplate")
         row.ZoneButton:SetPoint("LEFT", 2, 0)
-        row.ZoneButton:SetPoint("RIGHT", row.GroupButton, "LEFT", -4, 0)
         row.ZoneButton:SetupMenu(private.ZoneMenuItems)
         -- a long zone ends in "...": the tooltip names it whole
         row.ZoneButton:HookScript("OnEnter", function(self)
@@ -346,10 +351,12 @@ local function InitRow(row, data)
     end
     if row.ZoneButton then
         row.ZoneButton:SetShown(data.zoneMenu == true)
-        row.GroupButton:SetShown(data.zoneMenu == true)
+        row.GroupButton:SetShown(data.groupText ~= nil)
         if data.zoneMenu then
+            row.ZoneButton:SetPoint("RIGHT", data.groupText and row.GroupButton or row, data.groupText and "LEFT" or "RIGHT",
+                data.groupText and -4 or -6, 0)
             row.ZoneButton:OverrideText(data.zoneText)
-            row.GroupButton:OverrideText(data.groupText)
+            if data.groupText then row.GroupButton:OverrideText(data.groupText) end
         end
     end
     row.cheapest = data.cheapest or false
@@ -402,7 +409,7 @@ private.LIST_W, private.SLOT, private.REAGENT_COL, private.REAGENT_STEP = LIST_W
 private.DEFAULT_ICON, private.GOLD, private.GREY, private.RED = DEFAULT_ICON, GOLD, GREY, RED
 private.FACTION_NAME, private.collapsed, private.IsCollapsed = FACTION_NAME, collapsed, IsCollapsed
 private.expanded, private.listedAll, private.LIST_ROWS, private.tabSpots = expanded, listedAll, LIST_ROWS, tabSpots
-private.WORKBENCH, private.COMPENDIUM = WORKBENCH, COMPENDIUM
+private.WORKBENCH, private.COMPENDIUM, private.BESTIARY = WORKBENCH, COMPENDIUM, BESTIARY
 private.TABLE_ROWS, private.FILTERS, private.FILTERED, private.SKILL_ORDER = TABLE_ROWS, FILTERS, FILTERED, SKILL_ORDER
 private.FAVORITES, private.PlaceTip, private.ShowItemTooltip = FAVORITES, PlaceTip, ShowItemTooltip
 private.LinkOrLookup, private.QualityColor, private.GoldLine = LinkOrLookup, QualityColor, GoldLine

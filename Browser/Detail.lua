@@ -484,6 +484,12 @@ local SORT_TIP = { "Sort", "Click a column title to sort by it, again to reverse
 local NEAR_LEVELS = 5
 local sourceFilter
 
+private.NEAR_TIP = ("Only creatures within %d levels of yours; those of unknown level stay listed"):format(NEAR_LEVELS)
+function private.NearLevel(level, mine)
+    local lo, hi = CS.LevelRange(level)
+    return not lo or hi >= mine - NEAR_LEVELS and lo <= mine + NEAR_LEVELS
+end
+
 -- zones: a list, or a function that tells whether the zone of a key is among them; level: a text, or a function giving it
 local function Passes(zones, level)
     if not sourceFilter then return true end
@@ -498,12 +504,9 @@ local function Passes(zones, level)
         end
         if not here then return false end
     end
-    if sourceFilter.level and type(level) == "function" then level = level() end
-    local lo, hi = CS.LevelRange(level)
-    if sourceFilter.level and lo then
-        return hi >= sourceFilter.level - NEAR_LEVELS and lo <= sourceFilter.level + NEAR_LEVELS
-    end
-    return true
+    if not sourceFilter.level then return true end
+    if type(level) == "function" then level = level() end
+    return private.NearLevel(level, sourceFilter.level)
 end
 
 local function Keep(list, test)
@@ -2180,9 +2183,7 @@ local function BuildDetail(panel)
     state.detail.ZoneOnly = Switch("zoneOnly", function()
         return "Only sources in " .. (CS.ZoneHereShown() or "this zone") .. ", where you are now"
     end)
-    state.detail.NearLevel = Switch("nearLevel", function()
-        return ("Only creatures within %d levels of yours; those of unknown level stay listed"):format(NEAR_LEVELS)
-    end)
+    state.detail.NearLevel = Switch("nearLevel", function() return private.NEAR_TIP end)
     state.detail.ByItem = Switch("deByItem", function()
         return "Each item's own chance, instead of items of one type added up"
     end)
@@ -2577,6 +2578,18 @@ local function DrawCompendiumHelp()
     AddTip("Click Home to come back here.")
 end
 
+-- Beside the bestiary
+local function DrawBestiaryHelp()
+    AddSection("Bestiary")
+    AddText("Every creature that gives reagents or recipes, by the zones it lives in.")
+    AddSection("How to use")
+    AddTip("The zone you are in comes first. Click another zone to see its creatures.")
+    AddTip("Pick a zone at the top to list only that one. \"This zone\" follows you as you travel.")
+    AddTip("Type a name in the search box to find a creature.")
+    AddTip("Open Filter to list only some ranks, or creatures near your level.")
+    AddTip("Click Home to come back here.")
+end
+
 function private.DrawDetail(keep)
     local key = ShownKey()
     keep = keep and key == shownRecipe
@@ -2595,7 +2608,9 @@ function private.DrawDetail(keep)
     if not keep then state.detail.scroll:SetVerticalScroll(0) end
     cursor = 8 -- the first section's gap brings it to the top
     if not rec then
-        if state.tab == COMPENDIUM then DrawCompendiumHelp() else DrawStartHelp() end
+        local Help = state.tab == COMPENDIUM and DrawCompendiumHelp or state.tab == private.BESTIARY and DrawBestiaryHelp
+            or DrawStartHelp
+        Help()
         content:SetHeight(-cursor)
         return
     end
@@ -2644,3 +2659,4 @@ end
 
 -- for the later Browser files
 private.Text, private.CanCultivate, private.BuildDetail = Text, CanCultivate, BuildDetail
+private.ZoneTip, private.RowTooltip = ZoneTip, RowTooltip

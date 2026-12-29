@@ -11,16 +11,31 @@ local FILTERED, SKILL_ORDER, FAVORITES = private.FILTERED, private.SKILL_ORDER, 
 local PlaceTip, ShowItemTooltip, QualityColor = private.PlaceTip, private.ShowItemTooltip, private.QualityColor
 local InitDivider, InitRow, InitHeader, Text = private.InitDivider, private.InitRow, private.InitHeader, private.Text
 local CanCultivate, BuildDetail = private.CanCultivate, private.BuildDetail
-local WORKBENCH, COMPENDIUM = private.WORKBENCH, private.COMPENDIUM
+local WORKBENCH, COMPENDIUM, BESTIARY = private.WORKBENCH, private.COMPENDIUM, private.BESTIARY
 
--- Each tab's button and its tooltip, what its search box looks for, and its own first page with that page's name
+-- The compendium narrows its own list by reagent name
+local function NarrowCompendium(text)
+    state.cmpSearch = strtrim(text):lower()
+    Browser:CompendiumChanged()
+    -- the page beside the list reads no search, so the list alone
+    private.Render(true, true)
+end
+
+-- Each tab's button and its tooltip, what its search box looks for, and its own first page with that page's name.
+-- search: the state's field of a search that narrows the tab's own list, by Narrow; the Workbench looks items and
+-- recipes up instead
 local TABS = {
     [WORKBENCH] = { name = "Workbench", finds = "Item or recipe", first = "", firstName = "The start page",
         tip = "Your favorite and tracked recipes, your reagents, and any item or recipe you look up" },
     [COMPENDIUM] = { name = "Compendium", finds = "Reagent", first = "reagents:", firstName = "The reagent compendium",
-        tip = "Every reagent the professions use, by kind, profession or zone, and where each comes from" },
+        tip = "Every reagent the professions use, by kind, profession or zone, and where each comes from",
+        search = "cmpSearch", Narrow = NarrowCompendium },
+    [BESTIARY] = { name = "Bestiary", finds = "Creature", first = "creatures:", firstName = "The bestiary",
+        tip = "Every creature that gives reagents or recipes, by zone", search = "bstSearch", Narrow = private.NarrowBestiary },
 }
-local function TabOf(query) return query:match("^reagents:") and COMPENDIUM or WORKBENCH end
+local function TabOf(query)
+    return query:match("^reagents:") and COMPENDIUM or query:match("^creatures:") and BESTIARY or WORKBENCH
+end
 
 -- Frame --------------------------------------------------------------------
 
@@ -144,19 +159,20 @@ local function Build()
     -- the reset button sits on the button's top-right corner, over the list border's top edge
     filterButton.ResetButton:SetFrameLevel(listBorder:GetFrameLevel() + 5)
     -- Sources and Slots work like the profession window's: everything ticked, untick to hide. A title entry heads a
-    -- group; a long list scrolls
-    local function Submenu(root, title, key, entries)
+    -- group; a long list scrolls. Filters gives the table the choice is kept in, the Workbench's when left out
+    local function Submenu(root, title, key, entries, Filters)
+        Filters = Filters or function() return CS.data.settings.filters end
         local sub = root:CreateButton(title)
         if #entries > 24 then sub:SetScrollMode(480) end
         sub:CreateButton("Check all", function()
-            CS.data.settings.filters[key] = nil
+            Filters()[key] = nil
             private.Render(true)
             return MenuResponse.Refresh
         end)
         sub:CreateButton("Uncheck all", function()
             local hidden = {}
             for _, e in ipairs(entries) do if e[1] then hidden[e[1]] = true end end
-            CS.data.settings.filters[key] = hidden
+            Filters()[key] = hidden
             private.Render(true)
             return MenuResponse.Refresh
         end)
@@ -165,12 +181,12 @@ local function Build()
                 sub:CreateTitle(e.title)
             else
                 sub:CreateCheckbox(e[2], function()
-                    local hidden = CS.data.settings.filters[key]
+                    local hidden = Filters()[key]
                     return not (hidden and hidden[e[1]])
                 end, function()
-                    local hidden = CS.data.settings.filters[key] or {}
+                    local hidden = Filters()[key] or {}
                     hidden[e[1]] = not hidden[e[1]] or nil
-                    CS.data.settings.filters[key] = next(hidden) and hidden or nil
+                    Filters()[key] = next(hidden) and hidden or nil
                     private.Render(true)
                 end)
             end
@@ -184,6 +200,7 @@ local function Build()
         return c
     end
     filterButton:SetupMenu(function(_, root)
+        if state.tab == BESTIARY then return private.BestiaryFilterMenu(root, Submenu) end
         if state.tab == COMPENDIUM then
             -- one that can't hold yet is greyed, its tooltip saying why, as the game's own menus do
             local function Toggle(key, text, why)
@@ -255,6 +272,8 @@ local function Build()
         if state.tab == COMPENDIUM then
             CS.data.settings.cmpFilters = nil
             Browser:CompendiumChanged()
+        elseif state.tab == BESTIARY then
+            CS.data.settings.bstFilters = nil
         else
             wipe(CS.data.settings.filters)
         end
@@ -264,6 +283,8 @@ local function Build()
         if state.tab == COMPENDIUM then
             local c = CS.data.settings.cmpFilters
             return not (c and (c.mine or c.gather or c.have or c.tracked or c.how))
+        elseif state.tab == BESTIARY then
+            return not private.AnyBestiaryFilter()
         end
         return not CS:AnyFilter()
     end)
@@ -274,16 +295,10 @@ local function Build()
     state.searchBox:SetPoint("TOPLEFT", 13, -8)
     state.searchBox:SetPoint("RIGHT", filterButton, "LEFT", -4, 0)
     state.searchBox.Instructions:SetText("Item or recipe")
-    -- the compendium narrows its own list by reagent name; the Workbench looks items and recipes up
-    local function NarrowCompendium(text)
-        state.cmpSearch = strtrim(text):lower()
-        Browser:CompendiumChanged()
-        -- the page beside the list reads no search, so the list alone
-        private.Render(true, true)
-    end
     state.searchBox:SetScript("OnEnterPressed", function(self)
         self:ClearFocus()
-        if state.tab == COMPENDIUM then return NarrowCompendium(self:GetText()) end
+        local Narrow = TABS[state.tab].Narrow
+        if Narrow then return Narrow(self:GetText()) end
         Browser:Show(self:GetText())
     end)
     -- live search; a short delay keeps each keystroke from rebuilding the list. Text we set is never a search, and
@@ -293,16 +308,17 @@ local function Build()
         Browser:StopTyping()
         Browser.typing = C_Timer.NewTimer(0.3, function()
             Browser.typing = nil
-            local text = strtrim(self:GetText())
-            if state.tab == COMPENDIUM then return NarrowCompendium(text) end
+            local text, Narrow = strtrim(self:GetText()), TABS[state.tab].Narrow
+            if Narrow then return Narrow(text) end
             if text == "" then Browser:Show(text, true) elseif #text >= 2 then Browser:SearchTyped(text) end
         end)
     end)
-    -- the clear button, once its own click emptied the box: back to the start page, or to the whole compendium
+    -- the clear button, once its own click emptied the box: back to the start page, or to the tab's whole list
     state.searchBox.clearButton:HookScript("OnClick", function()
         Browser:StopTyping()
-        if (state.currentQuery or ""):match("^reagents:") then
-            if state.cmpSearch ~= "" then NarrowCompendium("") end
+        local tab = TABS[TabOf(state.currentQuery or "")]
+        if tab.search then
+            if state[tab.search] ~= "" then tab.Narrow("") end
         elseif state.currentQuery ~= "" then
             Browser:Show("", true)
         end
@@ -378,6 +394,7 @@ local function SetHeading(icon, text, sub, itemID)
     state.summary:SetText(sub or "")
     state.headingItem = itemID
 end
+private.SetHeading = SetHeading
 
 -- The name a link carries: a page opened by one, or saved with one, has it before the client does
 local function LinkName(query)
@@ -653,7 +670,7 @@ local function WelcomeView()
     return list
 end
 
--- The zones the compendium can show: everywhere, where you are, then each zone a reagent comes from
+-- The zones the compendium or the bestiary can show: everywhere, where you are, then each it has something for
 function Browser.IndexReady()
     Browser:CompendiumChanged()
     if state.f and state.f:IsShown() and state.currentQuery:match("^reagents:") then private.Render(true) end
@@ -666,18 +683,23 @@ function private.ZoneMenuItems(button, root)
     -- a redraw of the list refreshes an open menu, whose scroll list would keep its old rows with the new ones piled on
     -- top: the game empties it only on closing (Menu.lua PerformLayout, forever branch)
     if button.menu then button.menu.ScrollBox:RemoveDataProvider() end
-    local index, done = CS:ReagentIndex(Browser.IndexReady)
+    local all, index, done = TABS[state.tab].first, nil, nil
+    if state.tab == BESTIARY then
+        index, done = CS:CreatureIndex(private.BestiaryReady)
+    else
+        index, done = CS:ReagentIndex(Browser.IndexReady)
+    end
     zonesAwaited = index == nil
     root:SetScrollMode(400)
-    root:CreateButton("All zones", function() Browser:Show("reagents:") end)
+    root:CreateButton("All zones", function() Browser:Show(all) end)
     local here = CS.ZoneHereShown()
     if here and here ~= "" then
-        root:CreateButton(("This zone: %s"):format(here), function() Browser:Show("reagents:here") end)
+        root:CreateButton(("This zone: %s"):format(here), function() Browser:Show(all .. "here") end)
     end
     root:CreateDivider()
     if not index then root:CreateTitle(("Finding zones... %d%%"):format(done * 100)) end
     for _, zone in ipairs(index and index.zones or {}) do
-        root:CreateButton(zone, function() Browser:Show("reagents:" .. zone) end)
+        root:CreateButton(zone, function() Browser:Show(all .. zone) end)
     end
 end
 
@@ -1289,6 +1311,8 @@ local function BuildView(query)
     if query == "" then return WelcomeView() end
     local zone = query:match("^reagents:(.*)$")
     if zone then return CompendiumView(zone) end
+    local home = query:match("^creatures:(.*)$")
+    if home then return private.BestiaryView(home) end
     local made = tonumber(query:match("^made:(%d+)$"))
     if made then return MadeView(made) end
     local itemID = CS.ItemIDFromText(query)
@@ -1328,6 +1352,8 @@ local function Trim(list)
             out[#out + 1] = e
         elseif e.page then
             out[#out + 1] = e
+        elseif e.held then -- this many more, which the view left out
+            n, held = n + e.held, held + e.held
         else
             n = n + 1
             if n <= LIST_ROWS or listedAll[key] or (e.recipeID and e.recipeID == state.selectedRecipe) then
@@ -1350,8 +1376,8 @@ local function SameRows(a, b)
     for i = 1, #a do
         local x, y = a[i], b[i]
         if x.unbuilt and y.unbuilt then
-            -- a recipe row's text is read when it is shown, so the recipe is what it is compared by
-            if x.recipeID ~= y.recipeID or x.reagentID ~= y.reagentID then return false end
+            -- such a row's text is read when it is shown, so the recipe or creature is what it is compared by
+            if x.recipeID ~= y.recipeID or x.reagentID ~= y.reagentID or x.npc ~= y.npc then return false end
         elseif x ~= y then
             for k, v in pairs(x) do if y[k] ~= v then return false end end
             for k in pairs(y) do if x[k] == nil then return false end end
@@ -1589,7 +1615,8 @@ end
 local function SearchText(query)
     Browser:StopTyping()
     private.StopReading()
-    if query:match("^reagents:") then return state.searchBox:SetText(state.cmpSearch) end
+    local own = TABS[TabOf(query)].search
+    if own then return state.searchBox:SetText(state[own]) end
     local itemID = CS.ItemIDFromText(query) or tonumber(query:match("^made:(%d+)$"))
     -- gear no recipe uses or makes isn't found by its name, so the box stays empty
     local unlisted = itemID and not CS:IsCountedItem(itemID) and not CS.madeBy[itemID] and CS:MayDisenchant(itemID)
@@ -1742,6 +1769,10 @@ function Browser:PageName(step)
         if e.cmp then return CS:ItemName(e.cmp) or "A reagent" end
         return zone == "" and "The reagent compendium" or zone == "here" and "Reagents from this zone" or ("Reagents from " .. zone)
     end
+    local home = q:match("^creatures:(.*)$")
+    if home then
+        return home == "" and "The bestiary" or home == "here" and "Creatures in this zone" or ("Creatures in " .. home)
+    end
     local name = q == "" and "The start page"
         or made and ("Recipes that make " .. (CS:ItemName(made) or e.title or "an item"))
         or itemID and (CS:ItemName(itemID) or e.title or "An item")
@@ -1776,12 +1807,13 @@ function Browser:PickReagent(itemID)
     UpdateNav()
 end
 
--- Home opens the shown tab's own first page, as the Adventure Guide's does: the start page, or the whole compendium
--- with no reagent picked and no search
+-- Home opens the shown tab's own first page, as the Adventure Guide's does: the start page, or the whole compendium or
+-- bestiary with nothing picked and no search
 function Browser:GoHome()
-    if state.tab == COMPENDIUM and state.cmpSearch ~= "" then
-        state.cmpSearch = ""
-        self:CompendiumChanged()
+    local own = TABS[state.tab].search
+    if own and state[own] ~= "" then
+        state[own] = ""
+        if state.tab == COMPENDIUM then self:CompendiumChanged() end
     end
     self:Show(TABS[state.tab].first)
 end
@@ -1923,7 +1955,7 @@ function Browser:ItemsChanged()
         private.Render(true)
     elseif cf and (cf.have or cf.tracked) then
         Browser:CompendiumChanged()
-        private.Render(true, true)
+        if state.tab == COMPENDIUM then private.Render(true, true) end
     end
 end
 
@@ -1936,6 +1968,7 @@ end
 function Browser:NamesArrived()
     if not (state.f and state.f:IsShown()) then return end
     RenameHeading()
+    if state.tab == BESTIARY then private.Render(true, true) end
     private.Redraw()
 end
 
@@ -1947,11 +1980,14 @@ function Browser:CountsChanged()
     if state.f and state.f:IsShown() then private.Redraw() end
 end
 
--- A new zone: the compendium may show the one we are in, or an item's page only what is here
+-- A new zone: the compendium may show the one we are in, the bestiary lists it first, an item's page may show only
+-- what is here
 function Browser:ZoneChanged()
     if not (state.f and state.f:IsShown()) then return end
     if state.currentQuery == "reagents:here" then
         private.Render(true)
+    elseif state.currentQuery == "creatures:" or state.currentQuery == "creatures:here" then
+        private.Render(true, true)
     elseif CS.data.settings.zoneOnly then
         private.Redraw()
     end
@@ -1961,6 +1997,7 @@ end
 -- sorts craftable recipes first and the materials filter reads the bags; else the pane when its recipe does
 function Browser:BagsChanged(_, changed)
     if not (state.f and state.f:IsShown()) then return end
+    if state.tab == BESTIARY then return end
     -- the compendium's list reads no bags; its picked reagent's page does
     if state.tab == COMPENDIUM then
         if state.itemPage and state.currentItem and (not changed or changed[state.currentItem]) then private.ShowDetail(true) end
