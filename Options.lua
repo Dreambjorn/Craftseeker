@@ -46,6 +46,10 @@ function Options:BuildSettings()
         "Adds how many recipes use a crafting reagent to its item tooltip.",
         function() return data.settings.tooltip end,
         function(value) data.settings.tooltip = value end)
+    AddCheckbox(category, "unitMenu", "Bestiary in right-click menus",
+        "Adds \"Open bestiary\" to the menu you get by right-clicking the frame of a mob: your target, your focus or a boss. In dungeons and raids the game hides which mob it is, so the menu stays as it was.",
+        function() return data.settings.unitMenu end,
+        function(value) data.settings.unitMenu = value end)
     Title("Recipe lists")
     AddCheckbox(category, "others", "Show other professions",
         "Lists the professions this character hasn't learned on the start page, folded, below your own.",

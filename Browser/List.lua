@@ -30,6 +30,7 @@ local state = {
     cmpSearch = "",   -- the compendium's own search: reagent names it narrows its list to, lower case
     bstSearch = "",   -- the bestiary's: creature names
     creature = nil,   -- the creature picked there, shown on the right while the list stays
+    seek = nil,       -- it was opened from elsewhere: the list opens its zone and scrolls to it once it can
     picking = nil,    -- search results with recipes in them: one the player picks stays on the right
 }
 -- What the Browser files use of each other's; each binds a name at load, so only one an earlier file set

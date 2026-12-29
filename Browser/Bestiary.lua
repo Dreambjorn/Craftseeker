@@ -21,10 +21,14 @@ local function Rank(npc)
     return select(2, CS:NpcLevel(npc)) or CS:SeenNpc(npc).rank
 end
 
+local function Name(npc)
+    return CS:CreatureName(npc) or ("NPC " .. npc)
+end
+
 -- Its row's text, read when a frame shows it: the zone in a list of all of them, else the level
 function private.FillCreatureRow(data)
     local rank = Rank(data.npc)
-    data.left = (CS:CreatureName(data.npc) or "?") .. (rank and (GOLD .. " " .. rank .. "|r") or "")
+    data.left = Name(data.npc) .. (rank and (GOLD .. " " .. rank .. "|r") or "")
     if data.flat then
         local zones = CS:HomeZones(data.npc)
         data.right = (zones[1] or "") .. (#zones > 1 and " +" .. (#zones - 1) or "")
@@ -35,7 +39,7 @@ end
 
 function private.CreatureTooltip(row)
     local level, rank = Level(row.npc), Rank(row.npc)
-    local tip = { CS:CreatureName(row.npc) or "?" }
+    local tip = { Name(row.npc) }
     if rank then tip[#tip + 1] = rank end
     if level then tip[#tip + 1] = "Level " .. level end
     private.ZoneTip(tip, CS:HomeZones(row.npc))
@@ -189,11 +193,69 @@ function private.NarrowBestiary(text)
     state.scrollBox:ScrollToBegin(ScrollBoxConstants.NoScrollInterpolation)
 end
 
+local function Holds(npcs, npc)
+    for _, other in ipairs(npcs or {}) do
+        if other == npc then return true end
+    end
+    return false
+end
+
+-- What is listed and the creature picked, which a filter may hide or no loot be known of: the page beside the list
+-- always has its row there
+local function WithPicked(shown)
+    local npc = state.creature
+    if not npc or Holds(shown.list, npc) then return shown end
+    local name, zones = Name(npc), CS:HomeZones(npc)
+    local out = { byZone = setmetatable({}, { __index = shown.byZone }), lookup = setmetatable({}, { __index = shown.lookup }),
+        zones = CopyTable(shown.zones), nowhere = shown.nowhere }
+    local function With(npcs)
+        local new, placed = {}, false
+        for _, other in ipairs(npcs) do
+            if not placed and name < Name(other) then new[#new + 1], placed = npc, true end
+            new[#new + 1] = other
+        end
+        if not placed then new[#new + 1] = npc end
+        return new
+    end
+    for _, zone in ipairs(zones) do
+        local key = CS.ZoneKey(zone)
+        zone = shown.lookup[key] or zone
+        if not out.byZone[zone] then out.lookup[key], out.zones[#out.zones + 1] = zone, zone end
+        out.byZone[zone] = With(shown.byZone[zone] or {})
+    end
+    if #zones == 0 then out.nowhere = With(shown.nowhere) end
+    table.sort(out.zones)
+    return out
+end
+
+-- The section to open for a creature opened from elsewhere: the player's zone where it lives there, else its first
+local function SectionOf(npc, here, shown)
+    local first
+    for _, zone in ipairs(CS:HomeZones(npc)) do
+        zone = shown.lookup[CS.ZoneKey(zone)] or zone
+        if Holds(shown.byZone[zone], npc) then
+            if zone == here then return "creatures:here" end
+            first = first or zone
+        end
+    end
+    return "creatures:zone:" .. (first or "?")
+end
+
+-- Its row comes into view once the list has it
+function private.SeekCreature()
+    if waiting then return end
+    local npc = state.seek
+    state.seek = nil
+    state.scrollBox:ScrollToElementDataByPredicate(function(node) return node:GetData().npc == npc end,
+        ScrollBoxConstants.AlignCenter, 0, ScrollBoxConstants.NoScrollInterpolation)
+end
+
 -- Every zone folded, the one the player is in first and open
 local function ZoneSections(list, shown)
     local here = CS.ZoneHereShown()
     here = here and shown.lookup[CS.ZoneKey(here)]
     if here and not shown.byZone[here] then here = nil end
+    if state.seek then private.collapsed[SectionOf(state.seek, here, shown)] = false end
     local function Section(key, title, npcs)
         list[#list + 1] = { header = true, key = key, text = title .. "  " .. GREY .. #npcs .. "|r" }
         if IsCollapsed(key) then return end
@@ -218,6 +280,7 @@ end
 function private.BestiaryView(zone)
     -- a redraw or Back keeps the picked creature on the right; a new visit starts without one
     if not (state.renderKeep or state.restoring) then state.creature = nil end
+    if state.seek ~= state.creature then state.seek = nil end
     if zone == "here" then zone = CS.ZoneHereShown() end
     if zone == "" then zone = nil end
     local index, share = CS:CreatureIndex(private.BestiaryReady)
@@ -237,13 +300,12 @@ function private.BestiaryView(zone)
         Watch()
         return list
     end
-    local search, pool = state.bstSearch, zone and (shown.byZone[zone] or {})
+    local search = state.bstSearch
     if search ~= "" then
-        AddRows(list, "", Search(shown, search, pool), not zone)
-    elseif zone then
-        AddRows(list, "", pool)
+        AddRows(list, "", Search(shown, search, zone and (shown.byZone[zone] or {})), not zone)
     else
-        ZoneSections(list, shown)
+        shown = WithPicked(shown)
+        if zone then AddRows(list, "", shown.byZone[zone] or {}) else ZoneSections(list, shown) end
     end
     if #list > 2 then return list end
     return list, private.AnyBestiaryFilter() and "No creature matches the filters."
@@ -307,7 +369,7 @@ end
 
 -- A creature's page: who it is, where it lives, and what it gives, each rate as the item's own page has it
 function private.DrawCreature(npc)
-    local name, level, rank = CS:CreatureName(npc) or ("NPC " .. npc), Level(npc), Rank(npc)
+    local name, level, rank = Name(npc), Level(npc), Rank(npc)
     private.AddText(name, "GameFontHighlightMed2")
     private.AddText((rank and (GOLD .. rank .. "|r   ") or "") .. (level and ("Level " .. level) or (GREY .. "Level not recorded|r")))
     AddZones(npc, name)
@@ -328,3 +390,18 @@ function private.DrawCreature(npc)
             or "Nobody has looted it yet.") .. "|r")
     end
 end
+
+-- Right-click menus --------------------------------------------------------
+
+-- Nothing is added where the game hides the mob, as in dungeons: Blizzard's layout then fails on any addon's entry. In
+-- controller mode one can block the menu's buttons. contextData is Blizzard's own: writing to it could block Set Focus
+local function AddMenuEntry(_, root, contextData)
+    local unit = contextData.unit
+    if not CS.data.settings.unitMenu or InputUtil.IsGamepadUIEnabled() or CS.IsSecret(contextData.name) then return end
+    local npc = CS.NpcFromGUID(UnitGUID(unit))
+    -- no vendors, quest givers or totems; a corpse can no longer be attacked
+    if not npc or UnitPlayerControlled(unit) or not (UnitCanAttack("player", unit) or UnitIsDead(unit)) then return end
+    root:CreateDivider()
+    root:CreateButton("Open bestiary", function() Browser:OpenCreature(npc) end)
+end
+for _, tag in ipairs({ "MENU_UNIT_TARGET", "MENU_UNIT_FOCUS", "MENU_UNIT_BOSS" }) do Menu.ModifyMenu(tag, AddMenuEntry) end

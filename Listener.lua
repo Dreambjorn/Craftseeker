@@ -13,6 +13,7 @@ local function NpcFromGUID(guid)
     local kind, _, _, _, _, id = strsplit("-", guid)
     return (kind == "Creature" or kind == "Vehicle") and tonumber(id) or nil
 end
+CS.NpcFromGUID = NpcFromGUID
 
 -- Drop Tables -----------------------------------------------------------------
 -- Its users ask on a hidden channel about the mob they target ("Q|asker|npc|held") and whisper their counts back to

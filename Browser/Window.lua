@@ -1516,6 +1516,7 @@ function private.Render(keepScroll, listOnly)
         shownList = list
         Browser:SetRows(list, keepScroll)
     end
+    if state.seek then private.SeekCreature() end
     -- under the item page row when there is one, clear of it
     state.listEmpty:SetPoint("TOP", 0, #list > 0 and -95 or -60)
     state.listEmpty:SetText(message or "")
@@ -1820,6 +1821,12 @@ function Browser:PickCreature(npc)
     Remember(state.currentQuery, false, nil, npc)
     state.creature = npc
     UpdateNav()
+end
+
+-- A creature's page opened from elsewhere, beside the whole list with no search: its zone opens there, its row in view
+function Browser:OpenCreature(npc)
+    state.bstSearch, state.seek = "", npc
+    self:Show("creatures:", false, { query = "creatures:", npc = npc })
 end
 
 -- Home opens the shown tab's own first page, as the Adventure Guide's does: the start page, or the whole compendium or
