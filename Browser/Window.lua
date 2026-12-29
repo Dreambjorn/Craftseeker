@@ -1948,16 +1948,17 @@ function Browser:TOOLTIP_DATA_UPDATE(_, dataInstanceID)
     end
 end
 
--- Tracked recipes: redraw where the reader is; the compendium shows none
+-- Tracked recipes: redraw where the reader is; the compendium only filters by them, and its kept rows are marked old
+-- while the window is closed or on another tab too
 function Browser:ItemsChanged()
-    if not (state.f and state.f:IsShown()) then return end
-    -- the compendium redraws only for the filters that read bags or tracked recipes
     local cf = CS.data.settings.cmpFilters
+    local filtered = cf and cf.tracked
+    if filtered then Browser:CompendiumChanged() end
+    if not (state.f and state.f:IsShown()) then return end
     if state.tab == WORKBENCH then
         private.Render(true)
-    elseif cf and (cf.have or cf.tracked) then
-        Browser:CompendiumChanged()
-        if state.tab == COMPENDIUM then private.Render(true, true) end
+    elseif filtered and state.tab == COMPENDIUM then
+        private.Render(true, true)
     end
 end
 
