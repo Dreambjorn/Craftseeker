@@ -890,9 +890,11 @@ end)
 
 -- The sections by kind; while they're built, the ones shown before for this zone, or nil and the share done
 local function CompendiumRows(zone, index)
-    -- recipes shown, proofs shared and skill ranks change the rows too; a skill scan replaces the ranks table
+    -- recipes shown, proofs shared, skill ranks and, for "I have some", the bags change the rows too; a skill scan
+    -- replaces the ranks table
     local ranks = CS.data.skills[CS.CharKey()]
-    local sig = table.concat({ zone or "", cmpVersion, CS.visVersion or 0, CS:ShownVersion(), tostring(ranks) }, "|")
+    local sig = table.concat({ zone or "", cmpVersion, CS.visVersion or 0, CS:ShownVersion(), tostring(ranks),
+        CompendiumFilters().have and CS.bagsVersion or "" }, "|")
     local c = cmpCache
     if c and c.sig == sig and c.index == index then return c.sections end
     local b = cmpBuild
@@ -1998,8 +2000,9 @@ end
 function Browser:BagsChanged(_, changed)
     if not (state.f and state.f:IsShown()) then return end
     if state.tab == BESTIARY then return end
-    -- the compendium's list reads no bags; its picked reagent's page does
+    -- the compendium's list reads the bags for "I have some" only; its picked reagent's page always does
     if state.tab == COMPENDIUM then
+        if CompendiumFilters().have then private.Render(true, true) end
         if state.itemPage and state.currentItem and (not changed or changed[state.currentItem]) then private.ShowDetail(true) end
         return
     end
