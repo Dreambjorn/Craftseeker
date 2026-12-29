@@ -1739,13 +1739,16 @@ function Browser:Show(query, fromTyping, spot)
     end
     -- remembered first: the page being left is saved with its own query
     local q = strtrim(query or "")
-    Remember(q, fromTyping == true, nil, spot and TabOf(q) == BESTIARY and spot.npc or nil)
+    local tab = TabOf(q)
+    -- a saved page's reagent or creature belongs to its step, or Back returns to the list without it
+    local cmp, npc = spot and tab == COMPENDIUM and spot.cmp or nil, spot and tab == BESTIARY and spot.npc or nil
+    Remember(q, fromTyping == true, cmp, npc)
     state.currentQuery = q
     if fromTyping then private.StopReading() else SearchText(state.currentQuery) end
     -- set before the one draw, as Back and Forward set theirs
     if spot then
         state.selectedRecipe, state.itemPage = spot.recipe and CS.recipes[spot.recipe] and spot.recipe or nil, spot.page
-        if TabOf(q) == COMPENDIUM then state.cmpItem = spot.cmp elseif TabOf(q) == BESTIARY then state.creature = spot.npc end
+        if tab == COMPENDIUM then state.cmpItem = cmp elseif tab == BESTIARY then state.creature = npc end
         state.restoring = true
     end
     detailNextFrame = first
