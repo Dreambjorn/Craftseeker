@@ -695,7 +695,7 @@ function Browser.IndexReady()
     Browser:CompendiumChanged()
     if state.f and state.f:IsShown() and state.currentQuery:match("^reagents:") then private.Render(true) end
     -- the bestiary's list next, so its tab opens at once
-    CS:CreatureIndex()
+    CS:CreatureIndex(private.BestiaryReady)
 end
 
 local zonesAwaited = false -- the zone menu was last filled before the first index was ready
@@ -1743,7 +1743,7 @@ local function Make()
     -- the compendium's index, started at login, tells the window when it is ready. Ready already, as after a login, it
     -- tells no one: the bestiary's list starts here then
     local ready, building = CS:ReagentIndex(Browser.IndexReady)
-    if ready and not building then CS:CreatureIndex() end
+    if ready and not building then CS:CreatureIndex(private.BestiaryReady) end
 end
 
 -- What the window opens on when no page was shown since the reload: the saved page, with "Reopen where you left off"

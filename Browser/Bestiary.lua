@@ -144,7 +144,7 @@ local waiting, watching = false, false -- the list shown says how far it is; a l
 
 -- The list is ready, or further along
 function private.BestiaryReady()
-    if Browser:IsOpen() and state.tab == BESTIARY then private.Render(true, true) end
+    if Browser:IsOpen() and state.tab == BESTIARY then private.Render(true, true) else private.ReadBestiary() end
     CS.OnIndexProgress()
 end
 
@@ -240,6 +240,13 @@ local function ReadAhead(index)
             pause()
         end
     end)
+end
+
+-- The same before its tab is opened, as after login, if the sort or a filter kept from last time asks for them: the first
+-- opening read them in seven frames of 12 ms
+function private.ReadBestiary()
+    local index = (SortedByLevel() or private.AnyBestiaryFilter()) and CS:CreatureIndex()
+    if index then ReadAhead(index) end
 end
 
 -- Where a level sorts, one not recorded after all others
