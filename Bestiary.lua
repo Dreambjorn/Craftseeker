@@ -187,8 +187,24 @@ function CS:CreatureIndex(done)
             geterrorhandler()(new)
         elseif new then
             index, builtAt = new, GetTime()
+            CS.readyAt.bestiary = CS.readyAt.bestiary or GetTimePreciseSec()
             if job.done then job.done() end
         end
     end))
     return index, 0
+end
+
+-- For the reports: the bestiary's filters that are on, and what is listed
+function CS:BestiaryFilters()
+    local f, on = self.data.settings.bstFilters or {}, {}
+    if f.near then on[1] = "near my level" end
+    for rank in pairs(f.rank or {}) do on[#on + 1] = "no " .. rank end
+    table.sort(on)
+    return on
+end
+
+function CS:BestiaryLine()
+    local on = self:BestiaryFilters()
+    return (index and ("%d creatures in %d zones, %d without a name yet"):format(#index.list, #index.zones, #index.unnamed)
+        or "not listed yet") .. "; filters: " .. (#on > 0 and table.concat(on, ", ") or "none")
 end

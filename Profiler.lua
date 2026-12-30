@@ -33,6 +33,8 @@ SKIP.ReadSeenParts = true
 SKIP.ReadHolders = true
 -- and a page's prices read ahead: wrapped, they showed 42 ms of work in a 19 ms frame
 SKIP.ReadPricesAhead = true
+-- and the bestiary's search for its creatures
+SKIP.CreaturesGiving = true
 
 -- This frame's work and the last one's: { at, ms, kb, self = { [label] = ms }, roots = { [outermost label] = ms },
 -- mem = all addons' KB as it began, done }.
@@ -334,9 +336,9 @@ function Profiler:ReadyLine()
         if ready.loading and t <= ready.loading then return "behind it" end
         return ("+%.1f s"):format(t - base)
     end
-    return ("Ready after the loading screen%s: warm-up %s, compendium index %s, window frames %s"):format(
+    return ("Ready after the loading screen%s: warm-up %s, compendium index %s, bestiary list %s, window frames %s"):format(
         ready.loading and "" or " (its end not seen; from Craftseeker's load)", When(ready.warmUp), When(ready.index),
-        When(ready.window))
+        When(ready.bestiary), When(ready.window))
 end
 
 local function Version()
@@ -372,6 +374,7 @@ local function SettingsLine()
         if settings[switch[1]] then on[#on + 1] = switch[2] end
     end
     for key in pairs(settings.filters) do filters[#filters + 1] = tostring(key) end
+    for _, name in ipairs(CS:BestiaryFilters()) do filters[#filters + 1] = "bestiary " .. name end
     return ("sorted tables: %s; switched on: %s; filters: %s"):format(List(sorts), List(on), List(filters))
 end
 

@@ -404,4 +404,9 @@ local function AddMenuEntry(_, root, contextData)
     root:CreateDivider()
     root:CreateButton("Open bestiary", function() Browser:OpenCreature(npc) end)
 end
-for _, tag in ipairs({ "MENU_UNIT_TARGET", "MENU_UNIT_FOCUS", "MENU_UNIT_BOSS" }) do Menu.ModifyMenu(tag, AddMenuEntry) end
+local ProfiledEntry = CS.Profile("Bestiary menu entry", AddMenuEntry)
+for _, tag in ipairs({ "MENU_UNIT_TARGET", "MENU_UNIT_FOCUS", "MENU_UNIT_BOSS" }) do Menu.ModifyMenu(tag, ProfiledEntry) end
+
+-- Named apart from the other tabs' lists and pages in the profiler
+private.BestiaryView, private.DrawCreature = CS.Profile("Bestiary list", private.BestiaryView),
+    CS.Profile("Bestiary page", private.DrawCreature)

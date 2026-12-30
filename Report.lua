@@ -36,6 +36,8 @@ function Report:Lines()
         ("Version %s, client %s.%s"):format(C_AddOns.GetAddOnMetadata("Craftseeker", "Version") or "?", version, number),
         ("Data: %d recipes seen on Forever, %d players' data"):format(CS:CountRecipes(), peers),
         "Settings: " .. table.concat(settings, ", "),
+        "Window: " .. Plain(CS.Profiler.Page() or "closed"),
+        "Bestiary: " .. CS:BestiaryLine(),
         "Other addons: " .. (#addons > 0 and table.concat(addons, ", ") or "none"),
         "",
         "Sharing",

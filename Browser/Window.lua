@@ -1719,9 +1719,12 @@ function Browser:IsOpen()
     return state.f ~= nil and state.f:IsShown()
 end
 
--- The profiler's slow frames name the page the window was on; a plain field, so the profiler never wraps it
+-- The profiler's slow frames and /cs report name the page the window was on; a plain field, so the profiler never wraps
+-- it. A creature's name alone could be an item's
 CS.Profiler.Page = function()
-    if state.f and state.f:IsShown() then return Browser:PageName(0) end
+    if not (state.f and state.f:IsShown()) then return nil end
+    local name = Browser:PageName(0)
+    return name and state.tab == BESTIARY and state.creature and ("The bestiary, " .. name) or name
 end
 
 -- fromTyping: the search box already holds the text, so don't overwrite it mid-edit; spot: a saved page's picks
