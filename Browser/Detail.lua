@@ -112,6 +112,18 @@ do
         if not itemTip then
             itemTip = CreateFrame("GameTooltip", "CraftseekerItemTooltip", UIParent, "GameTooltipTemplate")
             itemTip:SetFrameStrata("TOOLTIP")
+            -- once what it shows has loaded: the template only marks itself, and GameTooltip alone redraws for that mark
+            -- (GameTooltip_OnUpdate, forever branch), without the lines added here
+            local waiting = false
+            function itemTip:RefreshDataNextUpdate()
+                if waiting then return end
+                waiting = true
+                C_Timer.After(0, function()
+                    waiting = false
+                    local row = itemTip:IsShown() and itemTip:GetOwner()
+                    if row and row.item and row.tip then ItemRowTooltip(row) end
+                end)
+            end
         end
         GameTooltip:Hide()
         itemTip:SetOwner(self, "ANCHOR_NONE")
@@ -348,6 +360,7 @@ local function PaintRows()
                 local was = row.tip
                 PlaceRow(row, y, r.columns, r.tip, nil, r.click or nil, nil, r.item, r.creature)
                 row.painted, row.drawnWith = true, band.widths
+                if r.item then CS:LoadRecipe(r.item) end
                 -- the frame under the mouse now shows another row; IsMouseOver is true for a hidden one too
                 if was ~= r.tip and row:IsVisible() and row:IsMouseOver() then RowTooltip(row) end
             end

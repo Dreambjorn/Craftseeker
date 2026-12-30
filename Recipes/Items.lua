@@ -51,6 +51,18 @@ function CS:LoadItem(itemID, early)
     return true
 end
 
+-- A recipe item's tooltip also shows what the recipe makes and takes, and says "Retrieving item information" until all of
+-- that has loaded: asked for as its row is drawn, once a session
+function CS:LoadRecipe(itemID)
+    for _, id in ipairs(self.recipeItems[itemID] or {}) do
+        local rec = self.recipes[id]
+        if rec then
+            if rec.o then self:LoadItem(rec.o, true) end
+            for _, r in ipairs(rec.r) do self:LoadItem(r[1], true) end
+        end
+    end
+end
+
 -- Asked for and still on its way; one that takes longer than ITEM_WAIT seconds counts as never coming
 CS.ITEM_WAIT = 2
 function CS:ItemPending(itemID)
