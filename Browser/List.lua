@@ -5,6 +5,9 @@ local Browser = CS:NewModule("Browser", "AceEvent-3.0", "AceBucket-3.0")
 local HEADER_H, ROW_H, SPACER_H = 25, 26, 12 -- row pitch and section gap as Forever's profession window shows them
 local DIVIDER_H = 30
 local LIST_W = 274
+local HEADER_TEXT_W = LIST_W - 68 -- a header's room for text: off go the scroll bar, its margins and its fold button
+-- a header's text takes the first of these it fits in, as Blizzard's ShrinkUntilTruncateFontStringMixin does
+local HEADER_FONTS = { "Game15Font_Shadow", "Game13FontShadow", "Game11Font_Shadow" }
 local SLOT = 44 -- one size for output, reagents and recipe item, like the profession window
 local REAGENT_STEP, REAGENT_COL = 54, 300
 local DEFAULT_ICON = "Interface\\Icons\\INV_Misc_Bag_Hearthstone"
@@ -390,9 +393,24 @@ local function InitRow(row, data)
         or data.fewer ~= nil or data.action ~= nil or data.npc ~= nil)
 end
 
+-- One line: a name on two spilled out of its header. The font goes on the button, which sets its text's again on hover
+local function FitHeader(button, text)
+    local label = button:GetTitleRegion()
+    for i, font in ipairs(HEADER_FONTS) do
+        if button.fontAt ~= i then
+            button:SetNormalFontObject(font)
+            button:SetHighlightFontObject(font)
+            button.fontAt = i
+        end
+        label:SetText(text)
+        if label:GetUnboundedStringWidth() <= HEADER_TEXT_W then break end
+    end
+end
+
 local function InitHeader(button, data)
     if not button.rsInit then
         button.rsInit = true
+        button:GetTitleRegion():SetWordWrap(false)
         button:SetTitleColor(false, NORMAL_FONT_COLOR)
         button:SetTitleColor(true, HIGHLIGHT_FONT_COLOR)
         button:SetScript("OnClick", function(self)
@@ -403,6 +421,7 @@ local function InitHeader(button, data)
         button:SetScript("OnLeave", function(self) self:CheckHighlightTitle(false) end)
     end
     button.key = data.key
+    FitHeader(button, data.text)
     button:SetHeaderText(data.text)
     button:GetCollapseButton():UpdateCollapsedState(IsCollapsed(data.key))
 end
