@@ -60,16 +60,11 @@ local function SortedByLevel()
     return CS.data.settings.bstSort == "level"
 end
 
--- Its row's text, read when a frame shows it: the zone in a list of all of them sorted by name, else the level
+-- Its row's text, read when a frame shows it
 function private.FillCreatureRow(data)
     local rank = Rank(data.npc)
     data.left = Name(data.npc) .. (rank and (GOLD .. " " .. rank .. "|r") or "")
-    if data.flat and not SortedByLevel() then
-        local zones = CS:HomeZones(data.npc)
-        data.right = (zones[1] or "") .. (#zones > 1 and " +" .. (#zones - 1) or "")
-    else
-        data.right = Level(data.npc)
-    end
+    data.right = Level(data.npc)
 end
 
 function private.CreatureTooltip(row)
@@ -293,11 +288,11 @@ end
 
 -- The first rows and the creature picked, or all once asked for; the rest is only counted, as a search for one letter
 -- finds 3,000
-local function AddRows(list, key, npcs, flat)
+local function AddRows(list, key, npcs)
     local held = 0
     for i, npc in ipairs(npcs) do
         if i <= LIST_ROWS or listedAll[key] or npc == state.creature then
-            list[#list + 1] = { unbuilt = true, npc = npc, flat = flat, flush = key == "" or nil }
+            list[#list + 1] = { unbuilt = true, npc = npc, flush = key == "" or nil }
         else
             held = held + 1
         end
@@ -317,12 +312,16 @@ local function Search(shown, text, pool)
     return found
 end
 
--- Another search lists other creatures, so it starts at the top
+-- Another search lists other creatures, so it starts at the top, with every zone open and its first rows
 function private.NarrowBestiary(text)
     text = strtrim(text):lower()
     if text == state.bstSearch then return end
     state.bstSearch = text
-    listedAll[""] = nil
+    for _, kept in ipairs({ listedAll, private.collapsed }) do
+        for key in pairs(kept) do
+            if key == "" or key:find("^found:") then kept[key] = nil end
+        end
+    end
     private.Render(true, true)
     state.scrollBox:ScrollToBegin(ScrollBoxConstants.NoScrollInterpolation)
 end
@@ -393,33 +392,42 @@ function private.SeekCreature()
         ScrollBoxConstants.AlignCenter, 0, ScrollBoxConstants.NoScrollInterpolation)
 end
 
--- Every zone folded, the one the player is in first and open
-local function ZoneSections(list, shown)
+-- Every zone folded, the one the player is in first and open. Of a search, the zones where found, [npc] = true, has one,
+-- all open: their folds are kept apart from the whole list's
+local function ZoneSections(list, shown, found)
     local here = CS.ZoneHereShown()
     here = here and shown.lookup[CS.ZoneKey(here)]
     if here and not shown.byZone[here] then here = nil end
     if state.seek then private.collapsed[SectionOf(state.seek, here, shown)] = false end
     local function Section(key, title, npcs)
+        if found then
+            local all = npcs
+            npcs = {}
+            for _, npc in ipairs(all) do
+                if found[npc] then npcs[#npcs + 1] = npc end
+            end
+        end
+        if #npcs == 0 then return false end
+        key = (found and "found:" or "creatures:") .. key
         list[#list + 1] = { header = true, key = key, text = title .. "  " .. GREY .. #npcs .. "|r" }
-        if IsCollapsed(key) then return end
+        if IsCollapsed(key) then return true end
         AddRows(list, key, npcs)
         list[#list + 1] = { spacer = true }
-    end
-    if here then
-        local at = #list + 1
-        Section("creatures:here", here, shown.byZone[here])
-        private.Title(list, at, "This zone")
+        return true
     end
     local at = #list + 1
+    local titled = here and Section("here", here, shown.byZone[here])
+    if titled then private.Title(list, at, "This zone") end
+    at = #list + 1
     for _, zone in ipairs(shown.zones) do
-        if zone ~= here then Section("creatures:zone:" .. zone, zone, shown.byZone[zone]) end
+        if zone ~= here then Section("zone:" .. zone, zone, shown.byZone[zone]) end
     end
-    if #shown.nowhere > 0 then Section("creatures:zone:?", "Unknown place", shown.nowhere) end
-    if here and #list >= at then private.Title(list, at, "Other zones") end
+    Section("zone:?", "Unknown place", shown.nowhere)
+    if titled and #list >= at then private.Title(list, at, "Other zones") end
 end
 
--- The creatures that give something recipes use: by zone, those of one zone ("here" follows the player), or those a
--- search finds, each once
+-- The creatures that give something recipes use, or those of them a search finds: by zone, or of one ("here" follows the
+-- player)
 function private.BestiaryView(zone)
     -- a redraw or Back keeps the picked creature on the right; a new visit starts without one
     if not (state.renderKeep or state.restoring) then state.creature = nil end
@@ -436,7 +444,7 @@ function private.BestiaryView(zone)
     private.SetHeading(ICON, "Bestiary", (n and ("%d creature%s "):format(n, n == 1 and "" or "s") or "Creatures ")
         .. (zone and "in " .. zone or "that give reagents or recipes"))
     -- headers follow in the list of all zones alone: the gap under the zones and the rows' indent set those apart
-    local headed = index and not zone and state.bstSearch == ""
+    local headed = index and not zone
     local list = { { zoneMenu = true, zoneText = zone or "All zones", groupText = SORTS[SortedByLevel() and 2 or 1][2],
         groupWidth = SORT_W }, { spacer = headed or GAP } }
     local shown = index
@@ -448,11 +456,17 @@ function private.BestiaryView(zone)
         return list
     end
     local search = state.bstSearch
-    if search ~= "" then
-        AddRows(list, "", Search(shown, search, zone and (shown.byZone[zone] or {})), not zone)
+    if search == "" then shown = WithPicked(shown) end
+    if zone then
+        local npcs = shown.byZone[zone] or {}
+        AddRows(list, "", search == "" and npcs or Search(shown, search, npcs))
     else
-        shown = WithPicked(shown)
-        if zone then AddRows(list, "", shown.byZone[zone] or {}) else ZoneSections(list, shown) end
+        local found
+        if search ~= "" then
+            found = {}
+            for _, npc in ipairs(Search(shown, search)) do found[npc] = true end
+        end
+        ZoneSections(list, shown, found)
     end
     if #list > 2 then return list end
     return list, private.AnyBestiaryFilter() and "No creature matches the filters."
