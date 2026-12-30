@@ -15,6 +15,7 @@ local GAP = 4 -- under the zones, where no header follows
 local SORTS = { { nil, "By name" }, { "level", "By level" } }
 local SORT_W = 92
 local PICTURE = 120 -- the side of the 3D model
+local TURN = 0.61 -- it stands turned this far to its left, in radians, as the game's character window turns yours
 -- seconds between looks whether the model came, before the game is asked again anyway, and until none is expected
 local MODEL_LOOK, MODEL_AGAIN, MODEL_WAIT = 0.1, 1, 5
 
@@ -450,6 +451,12 @@ local function StopLoading()
     looking = nil
 end
 
+-- All of it, turned. A model that loads brings its own camera
+local function Look()
+    picture:SetPortraitZoom(0)
+    picture:SetRotation(TURN, false)
+end
+
 local Came -- the model asked for is there
 
 -- The game asks its server about a creature it never met and shows nothing once told, so it is asked again as soon as it
@@ -461,7 +468,7 @@ local LoadModel = CS.Profile("Creature model", function()
     local function Ask()
         asked = GetTime()
         picture:SetCreature(npc)
-        picture:SetPortraitZoom(0)
+        Look()
     end
     picture.Missing:Hide()
     picture:ClearModel()
@@ -497,9 +504,8 @@ local function Picture()
     picture.Missing = picture:CreateFontString(nil, "OVERLAY", "GameFontDisable")
     picture.Missing:SetPoint("CENTER")
     picture.Missing:SetText("No model")
-    -- a model that loads brings its own camera
     picture:SetScript("OnModelLoaded", function()
-        picture:SetPortraitZoom(0)
+        Look()
         if HasModel() then Came() end
     end)
     picture:SetScript("OnShow", LoadModel)
