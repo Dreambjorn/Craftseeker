@@ -440,6 +440,14 @@ end
 -- Views return the list elements, or nil plus a message for the empty list
 local homeKeep -- the start page lists the selected recipe, so it stays on the right
 
+-- In a folded section too: every section starts folded after a reload, when the page left open comes back
+local function KeepIfListed(ids)
+    if homeKeep or not state.selectedRecipe then return end
+    for _, id in ipairs(ids) do
+        if id == state.selectedRecipe then homeKeep = true return end
+    end
+end
+
 -- A start-page section of recipes, by name, that pass the filters
 local function RecipeSection(list, title, ids)
     local kept, passes = {}, CS:FilterTest()
@@ -449,9 +457,9 @@ local function RecipeSection(list, title, ids)
     if #kept == 0 then return end
     table.sort(kept, function(a, b) return (CS.recipes[a].n or "") < (CS.recipes[b].n or "") end)
     list[#list + 1] = { header = true, key = title, text = title .. "  " .. GREY .. #kept .. "|r" }
+    KeepIfListed(kept)
     if IsCollapsed(title) then return end
     for _, id in ipairs(kept) do
-        if id == state.selectedRecipe then homeKeep = true end
         list[#list + 1] = { unbuilt = true, recipeID = id }
     end
     list[#list + 1] = { spacer = true }
@@ -552,6 +560,8 @@ do
         for _, p in ipairs(names) do
             local known, learn = byProf[p].known, byProf[p].learn
             if filtered then known, learn = Passing(known, stamp), Passing(learn, stamp) end
+            KeepIfListed(known)
+            KeepIfListed(learn)
             local key = "mine:" .. p
             if #known + #learn > 0 then
                 list[#list + 1] = { header = true, key = key, text = ("Your %s  %s%d|r"):format(p, GREY, #known + #learn) }
@@ -561,7 +571,6 @@ do
                             local sub = key .. ":" .. part[1]
                             list[#list + 1] = { divider = true, key = sub, text = part[1] .. "  " .. GREY .. #part[2] .. "|r" }
                             for _, id in ipairs(collapsed[sub] and {} or part[2]) do
-                                if id == state.selectedRecipe then homeKeep = true end
                                 list[#list + 1] = { unbuilt = true, recipeID = id }
                             end
                         end
@@ -579,6 +588,7 @@ do
         for _, p in ipairs(none and {} or others) do
             local t = lists[p]
             local ids, key = filtered and Passing(t, stamp) or t, "other:" .. p
+            KeepIfListed(ids)
             if #ids > 0 then
                 list[#list + 1] = { header = true, key = key, text = ("%s  %s%d|r"):format(p, GREY, #ids) }
                 if not IsCollapsed(key) then
@@ -589,7 +599,6 @@ do
                         if filtered then ids = Passing(t) end
                     end
                     for _, id in ipairs(ids) do
-                        if id == state.selectedRecipe then homeKeep = true end
                         list[#list + 1] = { unbuilt = true, recipeID = id }
                     end
                     list[#list + 1] = { spacer = true }
