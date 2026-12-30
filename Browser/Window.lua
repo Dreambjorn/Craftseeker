@@ -291,9 +291,28 @@ local function Build()
     end)
     Browser.filterButton = filterButton
 
+    -- folds every section of the list, or opens them all, drawn as the game's own expand bars are
+    local foldAll = CreateFrame("Button", nil, list)
+    foldAll:SetSize(22, 22)
+    foldAll:SetPoint("TOPLEFT", 8, -7)
+    foldAll:SetHighlightAtlas("common-button-collapseExpand-hover")
+    local function FoldAllTip(self)
+        GameTooltip:SetOwner(self, "ANCHOR_NONE")
+        GameTooltip_AddHighlightLine(GameTooltip, self.folds and "Collapse all" or "Expand all")
+        GameTooltip:Show()
+        PlaceTip(self)
+    end
+    foldAll:SetScript("OnClick", function(self)
+        private.FoldAll(self.folds)
+        if self:IsMouseOver() then FoldAllTip(self) end
+    end)
+    foldAll:SetScript("OnEnter", FoldAllTip)
+    foldAll:SetScript("OnLeave", GameTooltip_Hide)
+    Browser.foldAll = foldAll
+
     state.searchBox = CreateFrame("EditBox", nil, list, "SearchBoxTemplate")
     state.searchBox:SetHeight(20)
-    state.searchBox:SetPoint("TOPLEFT", 13, -8)
+    state.searchBox:SetPoint("TOPLEFT", 37, -8)
     state.searchBox:SetPoint("RIGHT", filterButton, "LEFT", -4, 0)
     state.searchBox.Instructions:SetText("Item or recipe")
     state.searchBox:SetScript("OnEnterPressed", function(self)
@@ -1402,6 +1421,51 @@ local function Refresh(frame)
     end
 end
 
+-- What folds in the list shown: its headers, or its categories when it has no header
+local function FoldKeys()
+    local headers, categories = {}, {}
+    for _, e in ipairs(shownList or {}) do
+        if e.header then
+            headers[#headers + 1] = e.key
+        elseif e.divider then
+            categories[#categories + 1] = e.key
+        end
+    end
+    return headers[1] and headers or categories
+end
+
+-- The button over the list collapses while any section is open, else expands; grey with nothing to fold
+local function UpdateFoldAll()
+    local b, keys, folds = Browser.foldAll, FoldKeys(), false
+    for _, key in ipairs(keys) do
+        if not IsCollapsed(key) then
+            folds = true
+            break
+        end
+    end
+    b:SetEnabled(keys[1] ~= nil)
+    if b.folds == folds then return end
+    b.folds = folds
+    local atlas = "common-button-collapseExpand-" .. (folds and "up" or "down")
+    b:SetNormalAtlas(atlas)
+    b:SetPushedAtlas(atlas .. "-pressed")
+    b:SetDisabledAtlas(atlas .. "-disabled")
+end
+
+function private.FoldAll(folds)
+    local keys = FoldKeys()
+    if not folds then
+        -- a header opened shows its categories open too; their keys start with its own
+        for _, key in ipairs(keys) do
+            for k in pairs(collapsed) do
+                if k:sub(1, #key + 1) == key .. ":" then collapsed[k] = nil end
+            end
+        end
+    end
+    for _, key in ipairs(keys) do collapsed[key] = folds end
+    private.Render(true, true)
+end
+
 local renders, detailNextFrame = 0, false -- Render's calls; whether the next one leaves the page beside the list a frame
 
 -- The list's rows go into the one tree, under their header or divider. Blizzard reuses a frame whose node stays
@@ -1495,6 +1559,7 @@ do
         if node:GetSize() == 0 then return private.Render(true) end
         node:SetCollapsed(folded)
         Refresh(frame)
+        UpdateFoldAll()
     end
 end
 
@@ -1518,6 +1583,7 @@ function private.Render(keepScroll, listOnly)
         shownList = list
         Browser:SetRows(list, keepScroll)
     end
+    UpdateFoldAll()
     if state.seek then private.SeekCreature() end
     -- under the item page row when there is one, clear of it
     state.listEmpty:SetPoint("TOP", 0, #list > 0 and -95 or -60)
