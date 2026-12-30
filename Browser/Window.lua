@@ -1866,6 +1866,11 @@ function Browser:SwitchTab(tab)
     end
     state.scrollBox:SetScrollPercentage(spot.scroll)
     state.detail.scroll:SetVerticalScroll(spot.detail)
+    -- drawn hidden after login and left for another tab's page, it had no step (ForgetPredrawn): now it is seen
+    local h = History()
+    if h.at == 0 then
+        Push(h, { query = spot.query, cmp = tab == COMPENDIUM and spot.cmpItem or nil, npc = tab == BESTIARY and state.creature or nil })
+    end
     UpdateNav()
 end
 
