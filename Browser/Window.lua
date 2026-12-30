@@ -58,6 +58,7 @@ local function Build()
         state.f:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", at[1], at[2])
     end
     state.f:SetFrameStrata("HIGH")
+    state.f:SetToplevel(true) -- a click brings the whole window over others of its strata, whose parts showed between ours
     state.f:SetClampedToScreen(true)
     state.f:SetTitle("Craftseeker")
     state.f:SetPortraitToAsset(DEFAULT_ICON)
@@ -1669,6 +1670,7 @@ local function Make()
     -- again unless it reopens the window as it was left
     state.f:HookScript("OnShow", function()
         CS:RecheckNoNames()
+        state.f:Raise() -- opened over what is up already
         if not Browser.reopening then wipe(collapsed) end
     end)
     -- the compendium's index, started at login, tells the window when it is ready
