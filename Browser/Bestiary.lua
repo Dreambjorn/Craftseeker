@@ -16,8 +16,32 @@ local SORTS = { { nil, "By name" }, { "level", "By level" } }
 local SORT_W = 92
 local PICTURE = 120 -- the side of the 3D model
 local TURN = 0.61 -- it stands turned this far to its left, in radians, as the game's character window turns yours
+-- the angle a scene of ours sees from corner to corner, in radians, how much of that a model may fill, and the seconds until
+-- none is expected there
+local SCENE_VIEW, SCENE_FILL, SCENE_WAIT = 0.8, 0.95, 1
 -- seconds between looks whether the model came, before the game is asked again anyway, and until none is expected
 local MODEL_LOOK, MODEL_AGAIN, MODEL_WAIT = 0.1, 1, 5
+
+-- Model files, turned as above, that the game's own view cuts off: their camera stands too near, or they bring none. Any
+-- other keeps the game's view
+local TOO_LARGE = [[
+122877 122886 122895 122953 122957 122968 123001 123004 123014 123020 123101 123105 123124 123129 123137 123170 123171
+123182 123205 123235 123284 123285 123324 123344 123371 123372 123441 123443 123459 123460 123465 123496 123498 123553
+123554 123577 123636 123661 123664 123673 123698 123705 123715 123766 123799 123814 123816 123818 123821 123839 123949
+123977 124077 124160 124166 124186 124203 124209 124210 124225 124234 124247 124248 124272 124297 124324 124329 124366
+124367 124368 124369 124387 124393 124421 124424 124437 124440 124442 124463 124467 124468 124482 124506 124521 124533
+124552 124565 124569 124571 124572 124576 124670 124691 124695 124697 124753 124802 124857 124865 124903 124904 124928
+124956 124957 124987 125009 125017 125021 125254 125259 125358 125374 125378 125427 125432 125435 125452 125454 125497
+125498 125499 125504 125519 125522 125581 125795 125859 125869 125891 125892 125913 125957 125965 125991 125992 125993
+125994 126009 126012 126013 126018 126020 126024 126032 126033 126036 126041 126045 126072 126075 126077 126124 126133
+126136 126150 126169 126194 126215 126245 126246 126247 126248 126249 126267 126320 126369 126565 197134 199096 199097
+200374 201271 204112 219507 234884 251866 306229 314949 314950 328197 328198 328199 328200 328323 328324 328325 328326
+329291 329292 329293 329294 338494 353152 357810 357812 368596 404121 523669 586057 612480 660332 838728 915392 965217
+977055 977059 1062688 1102558 1135153 1252028 1266661 1302532 1342090 1410363 1418496 1513627 1570137 1570694 1611389
+1630218 1712371 2029316 2205594 3308649 3939973 4035893 4225490 4236958 4423740 4687804 4892090 5154480 5305977 5486691
+5789476 6218499 6225205 6427292 7581788 7581790 7581805 7581807 7581809 7581813 7581815 7704360 7704362 7749917 7749922
+7749924 7780531 7780533 7780534 7780535
+]]
 
 -- A creature's level and rank, as item pages show them. Each read alone, as a filter asks 4,000: all that players saw of
 -- them takes the game a second
@@ -441,6 +465,7 @@ end
 -- The game's own model of a creature, an option. The game draws one anew every frame, so there is one frame for all, and it
 -- holds a model only while it is seen
 local picture, looking, waitingFrom -- the frame; the timer that looks whether its model came; since when, until it does
+local scene, sceneFrom -- shows a model of TOO_LARGE in the frame's place; since when it waits for one
 
 local function HasModel()
     return (picture:GetModelFileID() or 0) ~= 0
@@ -449,12 +474,75 @@ end
 local function StopLoading()
     if looking then looking:Cancel() end
     looking = nil
+    if scene then
+        scene:Hide()
+        scene.actor:ClearModel()
+    end
 end
 
 -- All of it, turned. A model that loads brings its own camera
 local function Look()
     picture:SetPortraitZoom(0)
     picture:SetRotation(TURN, false)
+end
+
+-- The scene's camera as far off as the box around its model asks, once it has one
+local FitScene = CS.Profile("Creature model", function()
+    local actor = scene.actor
+    local x, y, z, toX, toY, toZ
+    if actor:IsLoaded() then x, y, z, toX, toY, toZ = actor:GetActiveBoundingBox() end
+    if not toZ or toZ <= z then
+        if GetTime() - sceneFrom < SCENE_WAIT then return end
+        -- cut off is better than none
+        scene:Hide()
+        return picture:SetModelAlpha(1)
+    end
+    scene:SetScript("OnUpdate", nil)
+    local deep, wide, tall = (toX - x) / 2, (toY - y) / 2, (toZ - z) / 2
+    local cos, sin, far = math.cos(TURN), math.sin(TURN), 0
+    -- what it sees up and to a side of its middle, a yard off
+    local sees = math.tan(SCENE_VIEW / math.sqrt(2) / 2) * SCENE_FILL
+    for _, w in ipairs({ wide, -wide }) do
+        far = math.max(far, math.abs(deep * cos - w * sin) + math.max(math.abs(deep * sin + w * cos), tall) / sees)
+    end
+    scene:SetCameraPosition(far, 0, 0)
+    actor:SetAlpha(1)
+    picture:ClearModel()
+    CS.Profiler:Note("3D models fitted", ("%d, %.1f yards off"):format(scene.file, far))
+end)
+
+local function Scene()
+    if scene then return scene end
+    scene = CreateFrame("ModelScene", nil, picture:GetParent())
+    scene:Hide()
+    scene:SetAllPoints(picture)
+    scene:EnableMouse(false)
+    scene:SetCameraFieldOfView(SCENE_VIEW)
+    scene:SetCameraNearClip(0.1)
+    scene:SetCameraFarClip(500)
+    scene:SetCameraOrientationByYawPitchRoll(math.pi, 0, 0) -- at yaw 0 a model faces the camera's side
+    -- a scene starts without light; from over the camera's shoulder
+    scene:SetLightVisible(true)
+    scene:SetLightType(Enum.ModelLightType.Directional)
+    scene:SetLightDirection(-0.7, 0.4, -0.6)
+    scene:SetLightAmbientColor(0.7, 0.7, 0.7)
+    scene:SetLightDiffuseColor(0.8, 0.8, 0.8)
+    scene.actor = scene:CreateActor()
+    scene.actor:SetUseCenterForOrigin(true, true, true)
+    scene.actor:SetYaw(TURN)
+    return scene
+end
+
+-- A model the game's view cuts off moves to the scene, unseen until it fits there
+local function FitTooLarge()
+    local file, display = picture:GetModelFileID(), picture:GetDisplayInfo()
+    if not TOO_LARGE:find("%f[%d]" .. file .. "%f[%D]") or (display or 0) == 0 then return end
+    picture:SetModelAlpha(0)
+    Scene().file, sceneFrom = file, GetTime()
+    scene.actor:SetAlpha(0)
+    scene:Show() -- a hidden one may not load
+    scene.actor:SetModelByCreatureDisplayID(display)
+    scene:SetScript("OnUpdate", FitScene)
 end
 
 local Came -- the model asked for is there
@@ -472,6 +560,7 @@ local LoadModel = CS.Profile("Creature model", function()
     end
     picture.Missing:Hide()
     picture:ClearModel()
+    picture:SetModelAlpha(1)
     looking = C_Timer.NewTicker(MODEL_LOOK, CS.Profile("Creature model", function()
         if HasModel() then return Came() end
         local now = GetTime()
@@ -490,10 +579,12 @@ local LoadModel = CS.Profile("Creature model", function()
 end)
 
 function Came()
-    if waitingFrom then CS.Profiler:Note("3D models shown", ("after a wait of %.2f s"):format(GetTime() - waitingFrom)) end
+    if not waitingFrom then return end
+    CS.Profiler:Note("3D models shown", ("after a wait of %.2f s"):format(GetTime() - waitingFrom))
     waitingFrom = nil
     StopLoading()
     picture.Missing:Hide()
+    FitTooLarge()
 end
 
 local function Picture()
