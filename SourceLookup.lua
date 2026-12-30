@@ -133,6 +133,11 @@ function CS:GameNpcName(npcID)
     return nil
 end
 
+-- Whether the client has a creature's data; one it lacks it then asks its server for
+function CS:GameHasNpc(npcID)
+    return gameNames[npcID] ~= nil or C_TooltipInfo ~= nil and AskGame(npcID) ~= nil
+end
+
 -- Creatures rows can show that no data names, asked of the game after login, five a second: the first ask makes the
 -- game fetch a name, the second reads it, so pages open named. The game keeps them between sessions. The list is made
 -- over frames, pausing only between tables nothing changes in place: in one go it took 30 ms of a frame

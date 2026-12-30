@@ -15,9 +15,8 @@ local GAP = 4 -- under the zones, where no header follows
 local SORTS = { { nil, "By name" }, { "level", "By level" } }
 local SORT_W = 92
 local PICTURE = 120 -- the side of the 3D model
--- the game asks its server about a creature it never met and shows nothing once told, so it is asked again this often,
--- this many seconds apart
-local MODEL_TRIES, MODEL_AGAIN = 6, 0.5
+-- seconds between looks whether the model came, before the game is asked again anyway, and until none is expected
+local MODEL_LOOK, MODEL_AGAIN, MODEL_WAIT = 0.1, 1, 5
 
 -- A creature's level and rank, as item pages show them. Each read alone, as a filter asks 4,000: all that players saw of
 -- them takes the game a second
@@ -49,6 +48,8 @@ function private.FillCreatureRow(data)
 end
 
 function private.CreatureTooltip(row)
+    -- the server's answer is then on its way before a click asks for the model
+    if CS.data.settings.models then CS:GameHasNpc(row.npc) end
     local level, rank = Level(row.npc), Rank(row.npc)
     local tip = { Name(row.npc) }
     if rank then tip[#tip + 1] = rank end
@@ -438,32 +439,55 @@ end
 
 -- The game's own model of a creature, an option. The game draws one anew every frame, so there is one frame for all, and it
 -- holds a model only while it is seen
-local picture, again -- the frame; the timer that looks whether its model came
+local picture, looking, waitingFrom -- the frame; the timer that looks whether its model came; since when, until it does
 
 local function HasModel()
     return (picture:GetModelFileID() or 0) ~= 0
 end
 
 local function StopLoading()
-    if again then again:Cancel() end
-    again = nil
+    if looking then looking:Cancel() end
+    looking = nil
 end
 
-local LoadModel
-LoadModel = CS.Profile("Creature model", function(tries)
+local Came -- the model asked for is there
+
+-- The game asks its server about a creature it never met and shows nothing once told, so it is asked again as soon as it
+-- knows the creature. A model loads in the background and is left to: a second ask too soon could start it over
+local LoadModel = CS.Profile("Creature model", function()
     StopLoading()
+    local npc, start = picture.npc, GetTime()
+    local known, asked = CS:GameHasNpc(npc), start
+    local function Ask()
+        asked = GetTime()
+        picture:SetCreature(npc)
+        picture:SetPortraitZoom(0)
+    end
     picture.Missing:Hide()
     picture:ClearModel()
-    picture:SetCreature(picture.npc)
-    picture:SetPortraitZoom(0)
-    -- it loads in the background, so even one the game knows has no file yet
-    again = C_Timer.NewTimer(MODEL_AGAIN, function()
-        again = nil
-        if HasModel() then return end
-        if tries > 1 then return LoadModel(tries - 1) end
-        picture.Missing:Show()
-    end)
+    looking = C_Timer.NewTicker(MODEL_LOOK, CS.Profile("Creature model", function()
+        if HasModel() then return Came() end
+        local now = GetTime()
+        if now - start > MODEL_WAIT then
+            StopLoading()
+            picture.Missing:Show()
+        elseif not known and CS:GameHasNpc(npc) then
+            known = true
+            Ask()
+        elseif now - asked > MODEL_AGAIN then
+            Ask()
+        end
+    end))
+    waitingFrom = start
+    Ask()
 end)
+
+function Came()
+    if waitingFrom then CS.Profiler:Note("3D models shown", ("after a wait of %.2f s"):format(GetTime() - waitingFrom)) end
+    waitingFrom = nil
+    StopLoading()
+    picture.Missing:Hide()
+end
 
 local function Picture()
     if picture then return picture end
@@ -474,8 +498,11 @@ local function Picture()
     picture.Missing:SetPoint("CENTER")
     picture.Missing:SetText("No model")
     -- a model that loads brings its own camera
-    picture:SetScript("OnModelLoaded", function() picture:SetPortraitZoom(0) end)
-    picture:SetScript("OnShow", function() LoadModel(MODEL_TRIES) end)
+    picture:SetScript("OnModelLoaded", function()
+        picture:SetPortraitZoom(0)
+        if HasModel() then Came() end
+    end)
+    picture:SetScript("OnShow", LoadModel)
     picture:SetScript("OnHide", function()
         StopLoading()
         picture:ClearModel()
@@ -490,7 +517,7 @@ local function ShowModel(npc)
     if not picture:IsShown() then
         picture:Show()
     elseif other and picture:IsVisible() then
-        LoadModel(MODEL_TRIES)
+        LoadModel()
     end
 end
 
