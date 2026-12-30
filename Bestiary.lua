@@ -206,5 +206,6 @@ end
 function CS:BestiaryLine()
     local on = self:BestiaryFilters()
     return (index and ("%d creatures in %d zones, %d without a name yet"):format(#index.list, #index.zones, #index.unnamed)
-        or "not listed yet") .. "; filters: " .. (#on > 0 and table.concat(on, ", ") or "none")
+        or "not listed yet") .. "; sorted by " .. (self.data.settings.bstSort or "name") .. "; filters: "
+        .. (#on > 0 and table.concat(on, ", ") or "none")
 end

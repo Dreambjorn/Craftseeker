@@ -1019,8 +1019,9 @@ local function RenameCompendium(arrived)
     return open
 end
 
--- The Group by menu beside the zones
+-- The menu beside the zones: what groups the compendium's list, or sorts the bestiary's
 function private.GroupMenuItems(_, root)
+    if state.tab == BESTIARY then return private.BestiarySortMenu(root) end
     for _, choice in ipairs({ { nil, "By kind" }, { "profession", "By profession" } }) do
         root:CreateRadio(choice[2], function() return CS.data.settings.cmpGroup == choice[1] end, function()
             CS.data.settings.cmpGroup = choice[1]
@@ -1045,7 +1046,7 @@ local function CompendiumView(zone)
     SetHeading("Interface\\Icons\\INV_Misc_Book_09", "Reagent compendium",
         zone and ("Reagents from %s"):format(zone) or "Reagents across every profession")
     local list = { { zoneMenu = true, zoneText = zone or "All zones",
-        groupText = ByProfession() and "By profession" or "By kind" }, { spacer = true } }
+        groupText = ByProfession() and "By profession" or "By kind", groupWidth = 128 }, { spacer = true } }
     -- the filters on how to get a reagent need the index too: without it they'd let everything through; so does
     -- which professions get each
     local cf = CompendiumFilters()

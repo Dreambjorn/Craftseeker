@@ -11,6 +11,8 @@ local ICON = "Interface\\Icons\\INV_Misc_MonsterClaw_04"
 local NORMAL = "Normal" -- the filter's word for a creature without a rank
 local RANKS = { NORMAL, "Elite", "Rare", "Rare Elite", "Boss" }
 local PROGRESS_EVERY = 0.25 -- seconds between redraws while the player waits on the list
+local SORTS = { { nil, "By name" }, { "level", "By level" } }
+local SORT_W = 92
 
 -- A creature's level and rank, as item pages show them. Apart, as a filter asks 4,000: all players saw of each took
 -- 100 ms, their levels alone 10
@@ -25,11 +27,15 @@ local function Name(npc)
     return CS:CreatureName(npc) or ("NPC " .. npc)
 end
 
--- Its row's text, read when a frame shows it: the zone in a list of all of them, else the level
+local function SortedByLevel()
+    return CS.data.settings.bstSort == "level"
+end
+
+-- Its row's text, read when a frame shows it: the zone in a list of all of them sorted by name, else the level
 function private.FillCreatureRow(data)
     local rank = Rank(data.npc)
     data.left = Name(data.npc) .. (rank and (GOLD .. " " .. rank .. "|r") or "")
-    if data.flat then
+    if data.flat and not SortedByLevel() then
         local zones = CS:HomeZones(data.npc)
         data.right = (zones[1] or "") .. (#zones > 1 and " +" .. (#zones - 1) or "")
     else
@@ -90,25 +96,100 @@ function private.BestiaryFilterMenu(root, Submenu)
     Submenu(root, "Rank", "rank", ranks, Filters)
 end
 
--- The creatures of an index that pass, in the same shape. level: the player's, to list those near it; hidden: the
--- ranks unticked
+-- The menu beside the zones
+function private.BestiarySortMenu(root)
+    for _, choice in ipairs(SORTS) do
+        root:CreateRadio(choice[2], function() return CS.data.settings.bstSort == choice[1] end, function()
+            CS.data.settings.bstSort = choice[1]
+            private.Render(true)
+        end)
+    end
+end
+
+-- What the filters and the sort ask of each creature, read once for an index: every tick of a filter read 4,000 again,
+-- 13 ms a frame. A level is its range's ends, lo false when nobody recorded one
+local traits = setmetatable({}, { __mode = "k" }) -- [index] = { lo =, hi =, rank = }, each by creature
+local function Traits(index)
+    local t = traits[index]
+    if not t then
+        t = { lo = {}, hi = {}, rank = {} }
+        traits[index] = t
+    end
+    return t
+end
+
+local function LevelOf(t, npc)
+    local lo = t.lo[npc]
+    if lo == nil then
+        lo, t.hi[npc] = CS.LevelRange(Level(npc))
+        lo = lo or false
+        t.lo[npc] = lo
+    end
+    return lo, t.hi[npc]
+end
+
+local function RankOf(t, npc)
+    local rank = t.rank[npc]
+    if not rank then
+        rank = Rank(npc) or NORMAL
+        t.rank[npc] = rank
+    end
+    return rank
+end
+
+-- Where a level sorts, one not recorded after all others
+local function LevelKey(lo, hi)
+    return lo and lo * 1000 + hi or math.huge
+end
+
+-- Low levels first; those of one level stay by name
+local function ByLevel(npcs, t)
+    local at, keys, out = {}, {}, {}
+    for _, npc in ipairs(npcs) do
+        local key = LevelKey(LevelOf(t, npc))
+        if not at[key] then
+            at[key] = {}
+            keys[#keys + 1] = key
+        end
+        table.insert(at[key], npc)
+    end
+    table.sort(keys)
+    for _, key in ipairs(keys) do
+        for _, npc in ipairs(at[key]) do out[#out + 1] = npc end
+    end
+    return out
+end
+
+-- The creatures of an index that pass, in the same shape and sorted as picked. level: the player's, to list those near
+-- it; hidden: the ranks unticked
 local function Sift(index, level, hidden, Pause)
+    local t, byLevel = Traits(index), SortedByLevel()
     local out = { list = {}, names = {}, byZone = {}, zones = {}, lookup = index.lookup }
-    local passes = {}
+    local passes = {} -- [creature] = its name
     for i, npc in ipairs(index.list) do
-        if (not level or private.NearLevel(Level(npc), level)) and not (hidden and hidden[Rank(npc) or NORMAL]) then
-            passes[npc] = true
-            out.list[#out.list + 1], out.names[#out.names + 1] = npc, index.names[i]
+        local passing = true
+        if level or byLevel then
+            local lo, hi = LevelOf(t, npc)
+            passing = not level or private.NearRange(lo, hi, level)
+        end
+        if passing and not (hidden and hidden[RankOf(t, npc)]) then
+            passes[npc] = index.names[i]
+            out.list[#out.list + 1] = npc
         end
         Pause(i / #index.list)
+    end
+    local function Sorted(npcs)
+        return byLevel and ByLevel(npcs, t) or npcs
     end
     local function Passing(npcs)
         local kept = {}
         for _, npc in ipairs(npcs) do
             if passes[npc] then kept[#kept + 1] = npc end
         end
-        return kept
+        return Sorted(kept)
     end
+    out.list = Sorted(out.list)
+    for i, npc in ipairs(out.list) do out.names[i] = passes[npc] end
     for _, zone in ipairs(index.zones) do
         local npcs = Passing(index.byZone[zone])
         if #npcs > 0 then out.byZone[zone], out.zones[#out.zones + 1] = npcs, zone end
@@ -117,19 +198,20 @@ local function Sift(index, level, hidden, Pause)
     return out
 end
 
--- What passes the filters, kept until they, the level or the index change. Reading 4,000 ranks for the first time takes
--- 50 ms and more, so it is done over a few frames: until then what was listed before, and the share done
+-- What passes the filters, sorted, kept until they, the sort, the level or the index change. Reading 4,000 ranks for the
+-- first time takes 50 ms and more, so it is done over a few frames: until then what was listed before, and the share done
 local kept, sifting, before = nil, nil, nil
 local function Filtered(index)
     local f = private.AnyBestiaryFilter() and CS.data.settings.bstFilters
     local level = f and f.near and UnitLevel("player") or nil
-    local sig = f and tostring(level) or ""
+    local byLevel = SortedByLevel()
+    local sig = (byLevel and "level " or "") .. (f and tostring(level) or "")
     for _, rank in ipairs(RANKS) do sig = sig .. (f and f.rank and f.rank[rank] and "-" or "+") end
     if sifting and (sifting.sig ~= sig or sifting.index ~= index) then
         sifting.stop()
         sifting = nil
     end
-    if not f then
+    if not (f or byLevel) then
         kept, before = nil, index
         return index
     end
@@ -138,7 +220,7 @@ local function Filtered(index)
             local job, drawing = { sig = sig, index = index, share = 0 }, true
             sifting = job
             job.stop = CS:InFrames("Bestiary filters", function(pause)
-                local new = Sift(index, level, f.rank, function(share)
+                local new = Sift(index, level, f and f.rank, function(share)
                     job.share = share
                     pause()
                 end)
@@ -208,10 +290,19 @@ local function WithPicked(shown)
     local name, zones = Name(npc), CS:HomeZones(npc)
     local out = { byZone = setmetatable({}, { __index = shown.byZone }), lookup = setmetatable({}, { __index = shown.lookup }),
         zones = CopyTable(shown.zones), nowhere = shown.nowhere }
+    local function Key(other)
+        return SortedByLevel() and LevelKey(CS.LevelRange(Level(other))) or 0
+    end
+    local mine = Key(npc)
+    local function Before(other)
+        local theirs = Key(other)
+        if mine ~= theirs then return mine < theirs end
+        return name < Name(other)
+    end
     local function With(npcs)
         local new, placed = {}, false
         for _, other in ipairs(npcs) do
-            if not placed and name < Name(other) then new[#new + 1], placed = npc, true end
+            if not placed and Before(other) then new[#new + 1], placed = npc, true end
             new[#new + 1] = other
         end
         if not placed then new[#new + 1] = npc end
@@ -291,7 +382,9 @@ function private.BestiaryView(zone)
     local n = index and #(zone and index.byZone[zone] or not zone and index.list or {})
     private.SetHeading(ICON, "Bestiary", (n and ("%d creature%s "):format(n, n == 1 and "" or "s") or "Creatures ")
         .. (zone and "in " .. zone or "that give reagents or recipes"))
-    local list = { { zoneMenu = true, zoneText = zone or "All zones" }, { spacer = true } }
+    local headed = index and not zone and state.bstSearch == ""
+    local list = { { zoneMenu = true, zoneText = zone or "All zones", groupText = SORTS[SortedByLevel() and 2 or 1][2],
+        groupWidth = SORT_W }, { spacer = true } }
     local shown = index
     if index then shown, share = Filtered(index) end
     waiting = shown == nil

@@ -342,10 +342,8 @@ local function InitRow(row, data)
     row.more, row.fewer, row.action, row.npc = data.more, data.fewer, data.action, data.npc
     -- the zone row of the compendium and the bestiary is a dropdown showing the zone, the game's own selector look
     if data.zoneMenu and not row.ZoneButton then
-        -- the zones, then how the compendium's list is grouped, each the game's own selector
+        -- the zones, then how the compendium's list is grouped or the bestiary's sorted, each the game's own selector
         row.GroupButton = CreateFrame("DropdownButton", nil, row, "WowStyle1DropdownTemplate")
-        -- wide enough for "By profession" whole; the zone button gives way, its tooltip naming a long zone
-        row.GroupButton:SetWidth(128)
         row.GroupButton:SetPoint("RIGHT", -6, 0)
         row.GroupButton:SetupMenu(private.GroupMenuItems)
         row.ZoneButton = CreateFrame("DropdownButton", nil, row, "WowStyle1DropdownTemplate")
@@ -368,7 +366,11 @@ local function InitRow(row, data)
             row.ZoneButton:SetPoint("RIGHT", data.groupText and row.GroupButton or row, data.groupText and "LEFT" or "RIGHT",
                 data.groupText and -4 or -6, 0)
             row.ZoneButton:OverrideText(data.zoneText)
-            if data.groupText then row.GroupButton:OverrideText(data.groupText) end
+            if data.groupText then
+                -- wide enough for its longest choice whole; the zone button gives way, its tooltip naming a long zone
+                row.GroupButton:SetWidth(data.groupWidth)
+                row.GroupButton:OverrideText(data.groupText)
+            end
         end
     end
     row.cheapest = data.cheapest or false

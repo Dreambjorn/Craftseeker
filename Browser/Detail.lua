@@ -506,9 +506,12 @@ local NEAR_LEVELS = 5
 local sourceFilter
 
 private.NEAR_TIP = ("Only creatures within %d levels of yours; those of unknown level stay listed"):format(NEAR_LEVELS)
+function private.NearRange(lo, hi, mine)
+    return not lo or hi >= mine - NEAR_LEVELS and lo <= mine + NEAR_LEVELS
+end
 function private.NearLevel(level, mine)
     local lo, hi = CS.LevelRange(level)
-    return not lo or hi >= mine - NEAR_LEVELS and lo <= mine + NEAR_LEVELS
+    return private.NearRange(lo, hi, mine)
 end
 
 -- zones: a list, or a function that tells whether the zone of a key is among them; level: a text, or a function giving it

@@ -370,6 +370,7 @@ local function SettingsLine()
     for key, pick in pairs(settings.sorts) do
         sorts[#sorts + 1] = ("%s by column %d%s"):format(key, pick[1], pick[2] and " reversed" or "")
     end
+    if settings.bstSort then sorts[#sorts + 1] = "bestiary by " .. settings.bstSort end
     for _, switch in ipairs(SWITCHES) do
         if settings[switch[1]] then on[#on + 1] = switch[2] end
     end
