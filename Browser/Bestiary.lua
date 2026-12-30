@@ -224,31 +224,6 @@ local function RankOf(t, npc)
     return rank
 end
 
--- Both of every creature, read in spare frames once the list is up, so the first filter or sort picked lists at once:
--- levels not kept from the last session take the game a second
-local ahead, stopAhead -- the index last read for, and what stops that
-local function ReadAhead(index)
-    if ahead == index then return end
-    if stopAhead then stopAhead() end
-    ahead = index
-    stopAhead = CS:InFrames("Bestiary ahead", function(pause)
-        local t = Traits(index)
-        for _, npc in ipairs(index.list) do
-            while UnitAffectingCombat("player") do coroutine.yield() end
-            LevelOf(t, npc)
-            RankOf(t, npc)
-            pause()
-        end
-    end)
-end
-
--- The same before its tab is opened, as after login, if the sort or a filter kept from last time asks for them: the first
--- opening read them in seven frames of 12 ms
-function private.ReadBestiary()
-    local index = (SortedByLevel() or private.AnyBestiaryFilter()) and CS:CreatureIndex()
-    if index then ReadAhead(index) end
-end
-
 -- Where a level sorts, one not recorded after all others
 local function LevelKey(lo, hi)
     return lo and lo * 1000 + hi or math.huge
@@ -321,7 +296,9 @@ local function Filtered(index)
     local byLevel = SortedByLevel()
     local sig = (byLevel and "level " or "") .. (f and tostring(level) or "")
     for _, rank in ipairs(RANKS) do sig = sig .. (f and f.rank and f.rank[rank] and "-" or "+") end
-    if sifting and (sifting.sig ~= sig or sifting.index ~= index) then
+    -- nobody waits on it with the tab closed, or while the same is listed from the index before
+    local quiet = not (Browser:IsOpen() and state.tab == BESTIARY) or before ~= nil and before.sig == sig
+    if sifting and (sifting.sig ~= sig or sifting.index ~= index or sifting.quiet and not quiet) then
         sifting.stop()
         sifting = nil
     end
@@ -331,10 +308,11 @@ local function Filtered(index)
     end
     if not (kept and kept.sig == sig and kept.index == index) then
         if not sifting then
-            local job, drawing = { sig = sig, index = index, share = 0 }, true
+            local job, drawing = { sig = sig, index = index, share = 0, quiet = quiet }, true
             sifting = job
             job.stop = CS:InFrames("Bestiary filters", function(pause)
                 local new = Sift(index, level, f and f.rank, function(share)
+                    while quiet and UnitAffectingCombat("player") do coroutine.yield() end
                     job.share = share
                     pause()
                 end)
@@ -343,13 +321,39 @@ local function Filtered(index)
                 kept, sifting = new, nil
                 -- done in its first step, the drawing that asked goes on with it
                 if not drawing then private.BestiaryReady() end
-            end, true, true)
+            end, not quiet, not quiet)
             drawing = false
         end
         if sifting then return before, sifting.share end
     end
     before = kept
     return kept
+end
+
+-- Both of every creature, read in spare frames once the list is up, so the first filter or sort picked lists at once:
+-- levels not kept from the last session take the game a second
+local ahead, stopAhead -- the index last read for, and what stops that
+local function ReadAhead(index)
+    if ahead == index then return end
+    if stopAhead then stopAhead() end
+    ahead = index
+    stopAhead = CS:InFrames("Bestiary ahead", function(pause)
+        local t = Traits(index)
+        for _, npc in ipairs(index.list) do
+            while UnitAffectingCombat("player") do coroutine.yield() end
+            LevelOf(t, npc)
+            RankOf(t, npc)
+            pause()
+        end
+        Filtered(index) -- sorted too, so that opening the tab only draws
+    end)
+end
+
+-- The same before its tab is opened, as after login, if the sort or a filter kept from last time asks for them: the first
+-- opening read them in seven frames of 12 ms
+function private.ReadBestiary()
+    local index = (SortedByLevel() or private.AnyBestiaryFilter()) and CS:CreatureIndex(private.BestiaryReady)
+    if index then ReadAhead(index) end
 end
 
 -- List ---------------------------------------------------------------------
