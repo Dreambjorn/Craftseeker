@@ -1674,8 +1674,10 @@ local function Make()
         state.f:Raise() -- opened over what is up already
         if not Browser.reopening then wipe(collapsed) end
     end)
-    -- the compendium's index, started at login, tells the window when it is ready
-    CS:ReagentIndex(Browser.IndexReady)
+    -- the compendium's index, started at login, tells the window when it is ready. Ready already, as after a login, it
+    -- tells no one: the bestiary's list starts here then
+    local ready, building = CS:ReagentIndex(Browser.IndexReady)
+    if ready and not building then CS:CreatureIndex() end
 end
 
 -- What the window opens on when no page was shown since the reload: the saved page, with "Reopen where you left off"
