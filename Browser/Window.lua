@@ -917,7 +917,7 @@ TickRows = CS.Profile("Compendium rows", function()
     end
 end)
 
--- The sections by kind; while they're built, the ones shown before for this zone, or nil and the share done
+-- The sections by kind; while they're built, the ones shown before for this zone, or nil
 local function CompendiumRows(zone, index)
     -- recipes shown, proofs shared, skill ranks and, for "I have some", the bags change the rows too; a skill scan
     -- replaces the ranks table
@@ -928,12 +928,9 @@ local function CompendiumRows(zone, index)
     if c and c.sig == sig and c.index == index then return c.sections end
     local b = cmpBuild
     if not (b and b.sig == sig and b.index == index) then
-        local total = 0
-        for _ in pairs(zone and index.byZone[zone] or CS.usedIn) do total = total + 1 end
-        b = { sig = sig, index = index, zone = zone, done = 0 }
+        b = { sig = sig, index = index, zone = zone }
         b.co = coroutine.create(function()
             return BuildRows(zone, index, ranks, function()
-                b.done = math.min(b.done + CMP_BATCH / math.max(total, 1), 1)
                 if debugprofilestop() > b.untilMs then coroutine.yield() end
             end)
         end)
@@ -945,7 +942,7 @@ local function CompendiumRows(zone, index)
         C_Timer.After(0, TickRows)
     end
     if c and c.zone == zone and c.index == index then return c.sections end
-    return nil, b.done
+    return nil
 end
 
 -- The compendium grouped by profession instead of by kind: a reagent under each profession that gets it, gathering
@@ -1066,7 +1063,7 @@ local function CompendiumView(zone)
     if state.cmpItem then state.currentItem, state.itemPage = state.cmpItem, true end
     if zone == "here" then zone = CS.ZoneHereShown() end
     if zone == "" then zone = nil end
-    local index, done = CS:ReagentIndex(Browser.IndexReady)
+    local index = CS:ReagentIndex(Browser.IndexReady)
     -- the player waits for the first index, which may take a bigger share of each frame; a later one isn't waited for
     CS.indexHurry = index == nil
     -- one zone under several spellings ("Atal'Hakkar", "Atal'hakkar") is shown under the one the index keeps
@@ -1079,12 +1076,12 @@ local function CompendiumView(zone)
     -- which professions get each
     local cf = CompendiumFilters()
     if not index and (zone or cf.gather or next(HiddenWays(cf)) or ByProfession()) then
-        list[3] = { left = GREY .. ("Finding where each reagent comes from... %d%%|r"):format(done * 100) }
+        list[3] = { left = GREY .. "Finding sources...|r" }
         return list
     end
-    local sections, built = CompendiumRows(zone, index)
+    local sections = CompendiumRows(zone, index)
     if not sections then
-        list[3] = { left = GREY .. ("Listing reagents... %d%%|r"):format((built or 0) * 100) }
+        list[3] = { left = GREY .. "Listing reagents...|r" }
         return list
     end
     local function Section(key, title, rows)
@@ -1110,7 +1107,7 @@ local function CompendiumView(zone)
     end
     if #list == 2 then
         list[3] = { left = GREY .. (AnyCompendiumFilter() and "No reagent matches the filters."
-            or "No reagent the professions use comes from this zone.") .. "|r" }
+            or "No reagent comes from this zone.") .. "|r" }
     end
     return list
 end

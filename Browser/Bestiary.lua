@@ -143,7 +143,7 @@ function private.CreatureTooltip(row)
     private.RowTooltip(row)
 end
 
-local waiting, watching = false, false -- the list shown says how far it is; a look at it is due
+local waiting, watching = false, false -- the list is still being made; a look at it is due
 
 -- The list is ready, or further along
 function private.BestiaryReady()
@@ -266,7 +266,7 @@ local function Sift(index, level, hidden, Pause)
             passes[npc] = index.names[i]
             out.list[#out.list + 1] = npc
         end
-        Pause(i / #index.list)
+        Pause()
     end
     local function Sorted(npcs)
         return byLevel and ByLevel(npcs, t) or npcs
@@ -278,11 +278,11 @@ local function Sift(index, level, hidden, Pause)
         end
         return Sorted(kept)
     end
-    Pause(1)
+    Pause()
     out.list = Sorted(out.list)
     for i, npc in ipairs(out.list) do out.names[i] = passes[npc] end
     for _, zone in ipairs(index.zones) do
-        Pause(1)
+        Pause()
         local npcs = Passing(index.byZone[zone])
         if #npcs > 0 then out.byZone[zone], out.zones[#out.zones + 1] = npcs, zone end
     end
@@ -291,7 +291,7 @@ local function Sift(index, level, hidden, Pause)
 end
 
 -- What passes the filters, sorted, kept until they, the sort, the level or the index change. What ReadAhead has not read
--- yet takes a few frames: until then what was listed before, and the share done
+-- yet takes a few frames: until then what was listed before
 local kept, sifting, before = nil, nil, nil
 local function Filtered(index)
     local f = private.AnyBestiaryFilter() and CS.data.settings.bstFilters
@@ -311,12 +311,11 @@ local function Filtered(index)
     end
     if not (kept and kept.sig == sig and kept.index == index) then
         if not sifting then
-            local job, drawing = { sig = sig, index = index, share = 0, quiet = quiet }, true
+            local job, drawing = { sig = sig, index = index, quiet = quiet }, true
             sifting = job
             job.stop = CS:InFrames("Bestiary filters", function(pause)
-                local new = Sift(index, level, f and f.rank, function(share)
+                local new = Sift(index, level, f and f.rank, function()
                     while quiet and UnitAffectingCombat("player") do coroutine.yield() end
-                    job.share = share
                     pause()
                 end)
                 pause() -- drawn in a frame of its own when this one's work is used up
@@ -327,7 +326,7 @@ local function Filtered(index)
             end, not quiet, not quiet)
             drawing = false
         end
-        if sifting then return before, sifting.share end
+        if sifting then return before end
     end
     before = kept
     return kept
@@ -509,7 +508,7 @@ function private.BestiaryView(zone)
     if state.seek ~= state.creature then state.seek = nil end
     if zone == "here" then zone = CS.ZoneHereShown() end
     if zone == "" then zone = nil end
-    local index, share = CS:CreatureIndex(private.BestiaryReady)
+    local index = CS:CreatureIndex(private.BestiaryReady)
     -- drawn hidden after login, nobody waits on it yet
     if not index and Browser:IsOpen() then CS.indexHurry = "bestiary" end
     if index and Browser:IsOpen() then ReadAhead(index) end
@@ -522,11 +521,10 @@ function private.BestiaryView(zone)
     local headed = index and not zone
     local list = { { zoneMenu = true, zoneText = zone or "All zones", groupText = SORTS[SortedByLevel() and 2 or 1][2],
         groupWidth = SORT_W }, { spacer = headed or GAP } }
-    local shown = index
-    if index then shown, share = Filtered(index) end
+    local shown = index and Filtered(index)
     waiting = shown == nil
     if waiting then
-        list[3] = { left = GREY .. ("Listing creatures... %d%%|r"):format(share * 100), flush = true }
+        list[3] = { left = GREY .. "Finding creatures...|r", flush = true }
         Watch()
         return list
     end
