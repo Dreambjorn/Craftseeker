@@ -50,6 +50,13 @@ function Options:BuildSettings()
         "Adds \"Open bestiary\" to the menu you get by right-clicking the frame of a mob: your target, your focus or a boss. In dungeons and raids the game hides which mob it is, so the menu stays as it was.",
         function() return data.settings.unitMenu end,
         function(value) data.settings.unitMenu = value end)
+    AddCheckbox(category, "models", "3D models in the bestiary",
+        "Shows each creature in 3D on its bestiary page. The models are the game's own. Your frame rate may drop a little while one is on screen.",
+        function() return data.settings.models end,
+        function(value)
+            data.settings.models = value
+            self:SendMessage("CRAFTSEEKER_FILTER")
+        end, false)
     Title("Recipe lists")
     AddCheckbox(category, "others", "Show other professions",
         "Lists the professions this character hasn't learned on the start page, folded, below your own.",

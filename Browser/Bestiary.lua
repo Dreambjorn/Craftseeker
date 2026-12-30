@@ -14,6 +14,10 @@ local PROGRESS_EVERY = 0.25 -- seconds between redraws while the player waits on
 local GAP = 4 -- under the zones, where no header follows
 local SORTS = { { nil, "By name" }, { "level", "By level" } }
 local SORT_W = 92
+local PICTURE = 120 -- the side of the 3D model
+-- the game asks its server about a creature it never met and shows nothing once told, so it is asked again this often,
+-- this many seconds apart
+local MODEL_TRIES, MODEL_AGAIN = 6, 0.5
 
 -- A creature's level and rank, as item pages show them. Apart, as a filter asks 4,000: all players saw of each took
 -- 100 ms, their levels alone 10
@@ -408,6 +412,69 @@ function private.BestiaryView(zone)
         or zone and ("No creature in %s gives reagents or recipes."):format(zone) or "No creature is known yet."
 end
 
+-- 3D model -----------------------------------------------------------------
+
+-- The game's own model of a creature, an option. The game draws one anew every frame, so there is one frame for all, and it
+-- holds a model only while it is seen
+local picture, again -- the frame; the timer that looks whether its model came
+
+local function HasModel()
+    return (picture:GetModelFileID() or 0) ~= 0
+end
+
+local function StopLoading()
+    if again then again:Cancel() end
+    again = nil
+end
+
+local LoadModel
+LoadModel = CS.Profile("Creature model", function(tries)
+    StopLoading()
+    picture.Missing:Hide()
+    picture:ClearModel()
+    picture:SetCreature(picture.npc)
+    picture:SetPortraitZoom(0)
+    -- it loads in the background, so even one the game knows has no file yet
+    again = C_Timer.NewTimer(MODEL_AGAIN, function()
+        again = nil
+        if HasModel() then return end
+        if tries > 1 then return LoadModel(tries - 1) end
+        picture.Missing:Show()
+    end)
+end)
+
+local function Picture()
+    if picture then return picture end
+    picture = CreateFrame("PlayerModel", nil, state.detail.scroll:GetScrollChild())
+    picture:Hide()
+    picture:SetSize(PICTURE, PICTURE)
+    local back = picture:CreateTexture(nil, "BACKGROUND")
+    back:SetAllPoints()
+    back:SetColorTexture(0, 0, 0, 0.3)
+    picture.Missing = picture:CreateFontString(nil, "OVERLAY", "GameFontDisable")
+    picture.Missing:SetPoint("CENTER")
+    picture.Missing:SetText("No model")
+    -- a model that loads brings its own camera
+    picture:SetScript("OnModelLoaded", function() picture:SetPortraitZoom(0) end)
+    picture:SetScript("OnShow", function() LoadModel(MODEL_TRIES) end)
+    picture:SetScript("OnHide", function()
+        StopLoading()
+        picture:ClearModel()
+    end)
+    state.detail.Picture = picture
+    return picture
+end
+
+local function ShowModel(npc)
+    local other = picture.npc ~= npc
+    picture.npc, state.detail.pictured = npc, true
+    if not picture:IsShown() then
+        picture:Show()
+    elseif other and picture:IsVisible() then
+        LoadModel(MODEL_TRIES)
+    end
+end
+
 -- Page ---------------------------------------------------------------------
 
 -- Where it lives, a zone a row; a click pins the known spot there that is nearest the player
@@ -465,8 +532,16 @@ end
 -- A creature's page: who it is, where it lives, and what it gives, each rate as the item's own page has it
 function private.DrawCreature(npc)
     local name, level, rank = Name(npc), Level(npc), Rank(npc)
-    private.AddText(name, "GameFontHighlightMed2")
-    private.AddText((rank and (GOLD .. rank .. "|r   ") or "") .. (level and ("Level " .. level) or (GREY .. "Level not recorded|r")))
+    local function Who()
+        private.AddText(name, "GameFontHighlightMed2")
+        private.AddText((rank and (GOLD .. rank .. "|r   ") or "") .. (level and ("Level " .. level) or (GREY .. "Level not recorded|r")))
+    end
+    if CS.data.settings.models then
+        private.AddPicture(Picture(), PICTURE, Who)
+        ShowModel(npc)
+    else
+        Who()
+    end
     AddZones(npc, name)
     private.AddSection("What it gives")
     if private.SumsPending() then return end

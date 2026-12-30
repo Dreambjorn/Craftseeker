@@ -55,11 +55,11 @@ local defaults = {
         -- zoneOnly, nearLevel: the reagent source switches; deByItem: disenchant chances per item, not per item type;
         -- reopen: /cs and the minimap button bring the window back as it was closed; others: the start page lists the
         -- professions you don't have; exportReminder: a chat line at inns points to /cs export;
-        -- unitMenu: "Open bestiary" in the right-click menu of a mob's frame; bstSort: "level" lists creatures by level,
-        -- nil by name
+        -- unitMenu: "Open bestiary" in the right-click menu of a mob's frame; models: 3D models on creature pages;
+        -- bstSort: "level" lists creatures by level, nil by name
         settings = { share = true, hidden = {}, dt = true, fd = true, opposite = false, unconfirmed = false, filters = {},
             tooltip = true, debug = false, sorts = {}, zoneOnly = false, nearLevel = false, reopen = false,
-            others = true, exportReminder = true, unitMenu = true },
+            others = true, exportReminder = true, unitMenu = true, models = false },
         minimap = { hide = false },  -- LibDBIcon's button position and visibility
         unreachable = {},            -- [name] = time(): a whisper found them offline or on the other faction
         solo = {},                   -- [relay key] = sender: a source we took that no second player offered yet

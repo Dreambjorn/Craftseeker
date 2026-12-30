@@ -359,7 +359,8 @@ end
 -- What the player set that changes how much work a page is
 local SWITCHES = { { "zoneOnly", "this zone only" }, { "nearLevel", "creatures near your level" },
     { "opposite", "opposite faction" }, { "unconfirmed", "unconfirmed recipes" }, { "others", "other professions" },
-    { "tooltip", "tooltip line" }, { "share", "sharing" }, { "reopen", "reopen where left" }, { "debug", "debug messages" } }
+    { "tooltip", "tooltip line" }, { "share", "sharing" }, { "reopen", "reopen where left" }, { "debug", "debug messages" },
+    { "models", "3D models" } }
 local function SettingsLine()
     local settings = CS.data.settings
     local function List(parts)

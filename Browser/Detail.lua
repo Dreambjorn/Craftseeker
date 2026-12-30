@@ -18,6 +18,7 @@ local PAD, DETAIL_W, ROW = 28, 614, 21
 local pool = { text = {}, rows = {}, slots = {}, lines = {} } -- widgets reused across selections
 local used = { text = 0, rows = 0, slots = 0, lines = 0 }
 local content, cursor
+local indent = 0 -- of texts, which stand beside a picture
 
 local function ItemSlot(parent)
     local b = CreateFrame("ItemButton", nil, parent)
@@ -66,7 +67,7 @@ local function NextText(font)
     end
     fs:SetFontObject(font)
     fs:ClearAllPoints()
-    fs:SetWidth(DETAIL_W)
+    fs:SetWidth(DETAIL_W - indent)
     fs:SetWordWrap(true)
     fs:Show()
     return fs
@@ -74,10 +75,20 @@ end
 
 local function AddText(text, font, gap)
     local fs = NextText(font or "GameFontHighlight")
-    fs:SetPoint("TOPLEFT", 0, Px(cursor))
+    fs:SetPoint("TOPLEFT", indent, Px(cursor))
     fs:SetText(text)
     cursor = cursor - fs:GetStringHeight() - (gap or 7)
     return fs
+end
+
+-- A square picture at the left edge, with the texts Draw adds beside it; what comes next goes under both
+function private.AddPicture(frame, size, Draw)
+    local top = cursor
+    frame:ClearAllPoints()
+    frame:SetPoint("TOPLEFT", content, 0, Px(top))
+    indent = size + 14
+    Draw()
+    indent, cursor = 0, math.min(cursor, top - size)
 end
 
 -- A source table's heading, led by the game cursor that goes with it (buy, attack, mine...) so kinds tell apart
@@ -2243,6 +2254,7 @@ local function ResetDetail()
     state.detail.ZoneOnly:Hide()
     state.detail.NearLevel:Hide()
     state.detail.ByItem:Hide()
+    state.detail.pictured = false
 end
 
 -- keep: a redraw of the same recipe (show-more, new bag counts, a list refresh) stays where the reader is
@@ -2258,6 +2270,8 @@ function private.ShowDetail(keep)
     wipe(groupDrawn)
     wipe(readAhead)
     private.DrawDetail(keep)
+    -- not hidden before: a redraw of the same page would load the model anew
+    if state.detail.Picture and not state.detail.pictured then state.detail.Picture:Hide() end
     ReadAhead()
     for kind, list in pairs(pool) do
         for i = used[kind] + 1, drawnBefore[kind] or 0 do
