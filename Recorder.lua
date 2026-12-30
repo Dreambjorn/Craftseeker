@@ -83,7 +83,8 @@ CS.PlayerPin = PlayerPin
 local RANK_CODE = { elite = 1, rareelite = 2, worldboss = 3, rare = 4 }
 local FACTION_CODE = { Alliance = 1, Horde = 2 }
 
-local function Learn(npc, name, level, near, unit)
+-- corpseRank: a rank code read from its corpse; a look at the unit itself knows better
+local function Learn(npc, name, level, near, unit, corpseRank)
     local e, news = CS.data.npcs[npc], false
     if not e then
         e, news = { z = {} }, true
@@ -115,6 +116,7 @@ local function Learn(npc, name, level, near, unit)
             if e.f ~= code then e.f, news = code, true end
         end
     end
+    if corpseRank and not e.r then e.r, news = corpseRank, true end
     if news then CS:News() end
     CS:ForgetSeenNpc(npc)
 end
@@ -451,25 +453,33 @@ function Recorder:UNIT_SPELLCAST_SUCCEEDED(_, unit, _, spellID)
     if prof then lastGather = { prof = prof, at = GetTime() } end
 end
 
--- The level of the corpse being looted. Instances hide who a unit is but not its level, so the corpse is told by being
--- under the mouse or the interact key's pick. Never the target: the interact key leaves the last kill targeted
+-- The level and rank code of the corpse being looted. Instances hide who a unit is but not these, so the corpse is told by
+-- being under the mouse or the interact key's pick. Never the target: the interact key leaves the last kill targeted
 local LOOTED_UNITS = { "mouseover", "softinteract" }
-local function CorpseLevel(npc)
-    local found
+local function CorpseLooks(npc)
+    local level, rank
+    -- false once the two units differ
+    local function Agreed(was, new)
+        if was == nil then return new end
+        return was == new and was
+    end
     for _, unit in ipairs(LOOTED_UNITS) do
-        local dead, player, guid, level = UnitIsDead(unit), UnitIsPlayer(unit), UnitGUID(unit), UnitLevel(unit)
-        if not CS.IsSecret(dead, player, level) and dead and not player and level and level > 0
-            and (CS.IsSecret(guid) or NpcOf(guid) == npc) then
-            if found and found ~= level then return nil end
-            found = level
+        local dead, player, guid = UnitIsDead(unit), UnitIsPlayer(unit), UnitGUID(unit)
+        if not CS.IsSecret(dead, player) and dead and not player and (CS.IsSecret(guid) or NpcOf(guid) == npc) then
+            local lv, class = UnitLevel(unit), UnitClassification(unit)
+            if not CS.IsSecret(lv) and lv and lv > 0 then level = Agreed(level, lv) end -- a boss shows a skull: -1
+            if not CS.IsSecret(class) and class then rank = Agreed(rank, RANK_CODE[class] or 0) end
         end
     end
-    return found
+    return level or nil, rank and rank > 0 and rank or nil
 end
 
 -- A corpse we stood at, when its creature's details are kept. lone: the one kind of creature the loot came from, if one
 local function Met(npc, guid, lone)
-    if CS:IsSourceNpc(npc) then Learn(npc, guidNames[guid], lone == npc and CorpseLevel(npc) or nil, true) end
+    if not CS:IsSourceNpc(npc) then return end
+    local level, rank
+    if lone == npc then level, rank = CorpseLooks(npc) end
+    Learn(npc, guidNames[guid], level, true, nil, rank)
 end
 
 -- Own drop counts feed CS:GetDropRates: each corpse counts once as opened, and reagents and recipe items count per
