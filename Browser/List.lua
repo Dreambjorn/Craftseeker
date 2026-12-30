@@ -8,6 +8,7 @@ local LIST_W = 274
 local HEADER_TEXT_W = LIST_W - 68 -- a header's room for text: off go the scroll bar, its margins and its fold button
 -- a header's text takes the first of these it fits in, as Blizzard's ShrinkUntilTruncateFontStringMixin does
 local HEADER_FONTS = { "Game15Font_Shadow", "Game13FontShadow", "Game11Font_Shadow" }
+local ROW_X, FLUSH_X = 21, 10 -- where a row's text starts: under a header, and in a list without any
 local SLOT = 44 -- one size for output, reagents and recipe item, like the profession window
 local REAGENT_STEP, REAGENT_COL = 54, 300
 local DEFAULT_ICON = "Interface\\Icons\\INV_Misc_Bag_Hearthstone"
@@ -377,9 +378,9 @@ local function InitRow(row, data)
     row.Label:SetText(data.left or "")
     row.Right:SetText(data.right or "")
     row.Label:ClearPoint("LEFT")
-    -- every row keeps the skill-up arrow's column, so icons and names line up across sections
+    -- every row under a header keeps the skill-up arrow's column, so icons and names line up across sections
     row.Icon:ClearAllPoints()
-    row.Icon:SetPoint("LEFT", 21, 0)
+    row.Icon:SetPoint("LEFT", ROW_X, 0)
     if data.skillUp then row.SkillUp:SetAtlas(data.skillUp) end
     row.SkillUp:SetShown(data.skillUp ~= nil)
     if data.icon then
@@ -388,7 +389,7 @@ local function InitRow(row, data)
         row.Label:SetPoint("LEFT", row.Icon, "RIGHT", 6, 0)
     else
         row.Icon:Hide()
-        row.Label:SetPoint("LEFT", 21, 0)
+        row.Label:SetPoint("LEFT", data.flush and FLUSH_X or ROW_X, 0)
     end
     row.Selected:SetShown(IsSelected(row))
     row.Highlight:SetShown(data.recipeID ~= nil or data.lookup ~= nil or data.page ~= nil or data.more ~= nil

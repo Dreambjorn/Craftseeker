@@ -366,7 +366,7 @@ local function Build()
     view:SetElementExtentCalculator(function(_, node)
         local data = node:GetData()
         if data.header then return HEADER_H end
-        return data.spacer and SPACER_H or data.divider and DIVIDER_H or ROW_H
+        return data.spacer and (tonumber(data.spacer) or SPACER_H) or data.divider and DIVIDER_H or ROW_H
     end)
     ScrollUtil.InitScrollBoxListWithScrollBar(state.scrollBox, scrollBar, view)
     state.tree = CreateTreeDataProvider()
@@ -1340,12 +1340,12 @@ end
 -- Each section or category lists LIST_ROWS rows, then a "Show all" row, and in full a "Show fewer" row at its end; the
 -- selected recipe or creature stays listed
 local function Trim(list)
-    local out, key, n, held = {}, "", 0, 0 -- "": rows before any header, as a search of one kind has
+    local out, key, n, held, flush = {}, "", 0, 0, nil -- "": rows before any header, as a search of one kind has
     local function Close()
         if held > 0 then
-            out[#out + 1] = { more = key, left = GOLD .. ("Show all %d|r"):format(n) }
+            out[#out + 1] = { more = key, left = GOLD .. ("Show all %d|r"):format(n), flush = flush }
         elseif n > LIST_ROWS and listedAll[key] then
-            out[#out + 1] = { fewer = key, left = GOLD .. "Show fewer|r" }
+            out[#out + 1] = { fewer = key, left = GOLD .. "Show fewer|r", flush = flush }
         end
         n, held = 0, 0
     end
@@ -1359,7 +1359,7 @@ local function Trim(list)
         elseif e.held then -- this many more, which the view left out
             n, held = n + e.held, held + e.held
         else
-            n = n + 1
+            n, flush = n + 1, e.flush
             if n <= LIST_ROWS or listedAll[key] or (e.recipeID and e.recipeID == state.selectedRecipe)
                 or (e.npc and e.npc == state.creature) then
                 out[#out + 1] = e
@@ -1409,7 +1409,7 @@ local renders, detailNextFrame = 0, false -- Render's calls; whether the next on
 do
     -- the frame a row is drawn on, as the element factory picks it: a node keeps its frame for any row of its kind
     local function Kind(e)
-        return e.header and "h" or e.spacer and "s" or e.divider and "d" or "b"
+        return e.header and "h" or e.spacer and "s" .. tostring(e.spacer) or e.divider and "d" or "b"
     end
 
     -- { e = row, kids = rows under it }: a spacer closes a section's last category, as it belongs to the section; a

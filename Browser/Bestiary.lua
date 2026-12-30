@@ -11,6 +11,7 @@ local ICON = "Interface\\Icons\\INV_Misc_MonsterClaw_04"
 local NORMAL = "Normal" -- the filter's word for a creature without a rank
 local RANKS = { NORMAL, "Elite", "Rare", "Rare Elite", "Boss" }
 local PROGRESS_EVERY = 0.25 -- seconds between redraws while the player waits on the list
+local GAP = 4 -- under the zones, where no header follows
 local SORTS = { { nil, "By name" }, { "level", "By level" } }
 local SORT_W = 92
 
@@ -245,7 +246,7 @@ local function AddRows(list, key, npcs, flat)
     local held = 0
     for i, npc in ipairs(npcs) do
         if i <= LIST_ROWS or listedAll[key] or npc == state.creature then
-            list[#list + 1] = { unbuilt = true, npc = npc, flat = flat }
+            list[#list + 1] = { unbuilt = true, npc = npc, flat = flat, flush = key == "" or nil }
         else
             held = held + 1
         end
@@ -382,14 +383,15 @@ function private.BestiaryView(zone)
     local n = index and #(zone and index.byZone[zone] or not zone and index.list or {})
     private.SetHeading(ICON, "Bestiary", (n and ("%d creature%s "):format(n, n == 1 and "" or "s") or "Creatures ")
         .. (zone and "in " .. zone or "that give reagents or recipes"))
+    -- headers follow in the list of all zones alone: the gap under the zones and the rows' indent set those apart
     local headed = index and not zone and state.bstSearch == ""
     local list = { { zoneMenu = true, zoneText = zone or "All zones", groupText = SORTS[SortedByLevel() and 2 or 1][2],
-        groupWidth = SORT_W }, { spacer = true } }
+        groupWidth = SORT_W }, { spacer = headed or GAP } }
     local shown = index
     if index then shown, share = Filtered(index) end
     waiting = shown == nil
     if waiting then
-        list[3] = { left = GREY .. ("Listing creatures... %d%%|r"):format(share * 100) }
+        list[3] = { left = GREY .. ("Listing creatures... %d%%|r"):format(share * 100), flush = true }
         Watch()
         return list
     end
