@@ -19,13 +19,13 @@ local PICTURE = 120 -- the side of the 3D model
 -- this many seconds apart
 local MODEL_TRIES, MODEL_AGAIN = 6, 0.5
 
--- A creature's level and rank, as item pages show them. Apart, as a filter asks 4,000: all players saw of each took
--- 100 ms, their levels alone 10
+-- A creature's level and rank, as item pages show them. Each read alone, as a filter asks 4,000: all that players saw of
+-- them takes the game a second
 local function Level(npc)
     return CS.SeenLevel((CS:NpcLevel(npc)), CS:SeenNpcLevels(npc))
 end
 local function Rank(npc)
-    return select(2, CS:NpcLevel(npc)) or CS:SeenNpc(npc).rank
+    return select(2, CS:NpcLevel(npc)) or CS:SeenNpcRank(npc)
 end
 
 local function Name(npc)
@@ -142,6 +142,24 @@ local function RankOf(t, npc)
     return rank
 end
 
+-- Both of every creature, read in spare frames once the list is up, so the first filter or sort picked lists at once:
+-- levels not kept from the last session take the game a second
+local ahead, stopAhead -- the index last read for, and what stops that
+local function ReadAhead(index)
+    if ahead == index then return end
+    if stopAhead then stopAhead() end
+    ahead = index
+    stopAhead = CS:InFrames("Bestiary ahead", function(pause)
+        local t = Traits(index)
+        for _, npc in ipairs(index.list) do
+            while UnitAffectingCombat("player") do coroutine.yield() end
+            LevelOf(t, npc)
+            RankOf(t, npc)
+            pause()
+        end
+    end)
+end
+
 -- Where a level sorts, one not recorded after all others
 local function LevelKey(lo, hi)
     return lo and lo * 1000 + hi or math.huge
@@ -193,9 +211,11 @@ local function Sift(index, level, hidden, Pause)
         end
         return Sorted(kept)
     end
+    Pause(1)
     out.list = Sorted(out.list)
     for i, npc in ipairs(out.list) do out.names[i] = passes[npc] end
     for _, zone in ipairs(index.zones) do
+        Pause(1)
         local npcs = Passing(index.byZone[zone])
         if #npcs > 0 then out.byZone[zone], out.zones[#out.zones + 1] = npcs, zone end
     end
@@ -203,8 +223,8 @@ local function Sift(index, level, hidden, Pause)
     return out
 end
 
--- What passes the filters, sorted, kept until they, the sort, the level or the index change. Reading 4,000 ranks for the
--- first time takes 50 ms and more, so it is done over a few frames: until then what was listed before, and the share done
+-- What passes the filters, sorted, kept until they, the sort, the level or the index change. What ReadAhead has not read
+-- yet takes a few frames: until then what was listed before, and the share done
 local kept, sifting, before = nil, nil, nil
 local function Filtered(index)
     local f = private.AnyBestiaryFilter() and CS.data.settings.bstFilters
@@ -229,6 +249,7 @@ local function Filtered(index)
                     job.share = share
                     pause()
                 end)
+                pause() -- drawn in a frame of its own when this one's work is used up
                 new.sig, new.index = sig, index
                 kept, sifting = new, nil
                 -- done in its first step, the drawing that asked goes on with it
@@ -382,6 +403,7 @@ function private.BestiaryView(zone)
     local index, share = CS:CreatureIndex(private.BestiaryReady)
     -- drawn hidden after login, nobody waits on it yet
     if not index and Browser:IsOpen() then CS.indexHurry = "bestiary" end
+    if index and Browser:IsOpen() then ReadAhead(index) end
     -- one zone under several spellings is shown under the one the index keeps
     if zone and index then zone = index.lookup[CS.ZoneKey(zone)] or zone end
     local n = index and #(zone and index.byZone[zone] or not zone and index.list or {})

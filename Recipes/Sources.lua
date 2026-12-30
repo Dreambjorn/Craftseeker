@@ -460,7 +460,7 @@ end
 -- has one per map), and the lowest (sureLo) and highest (sureHi) level that we or two players saw.
 -- Kept until players' data changes or we learn the creature again: a table can ask for hundreds of creatures per redraw.
 -- An arrival forgets only the creatures whose texts it changed, by what was last read of each install
-local seenCache, seenZones, seenFaction, seenLevels, seenVersion = {}, {}, {}, {}, nil
+local seenCache, seenZones, seenFaction, seenLevels, seenRanks, seenVersion = {}, {}, {}, {}, {}, nil
 local seenGeneration = 0 -- grows whenever an answer may have been forgotten
 local seenNpcsOf, seenWho, seenLean = {}, {}, nil
 
@@ -474,7 +474,7 @@ function CS:ForgetSeenNpc(npc)
     if kept then
         if npc then kept[npc] = nil else kept = nil end
     end
-    for _, answers in ipairs({ seenCache, seenZones, seenFaction, seenLevels }) do
+    for _, answers in ipairs({ seenCache, seenZones, seenFaction, seenLevels, seenRanks }) do
         if npc then answers[npc] = nil else wipe(answers) end
     end
 end
@@ -482,9 +482,9 @@ end
 local NONE = {}
 local function Forget(old, new, all)
     local late = keptOn and kept
-    if not (late or next(seenCache) or next(seenZones) or next(seenFaction) or next(seenLevels)) then return end
+    if not (late or next(seenCache) or next(seenZones) or next(seenFaction) or next(seenLevels) or next(seenRanks)) then return end
     local function Drop(npc)
-        seenCache[npc], seenZones[npc], seenFaction[npc], seenLevels[npc] = nil, nil, nil, nil
+        seenCache[npc], seenZones[npc], seenFaction[npc], seenLevels[npc], seenRanks[npc] = nil, nil, nil, nil, nil
         if late then late[npc] = nil end
     end
     old, new = old or NONE, new or NONE
@@ -906,6 +906,42 @@ function CS:SeenNpcLevels(npc)
     hit.level, hit.sureLo, hit.sureHi = EndLevels(own)
     seenLevels[npc] = hit
     return hit
+end
+
+-- SeenNpc's rank alone: the bestiary's filter asks it of 4,000 creatures, and reading all players saw of each took the game
+-- a second. Few of the compact copies' texts have one, so they are first searched for any. Kept and forgotten with
+-- SeenNpc's answers
+local RANK_MARKS = {}
+for code in ipairs(SEEN_RANK) do RANK_MARKS[code] = ";" .. code end
+function CS:SeenNpcRank(npc)
+    if seenVersion ~= (self.sourceVersion and self.sourceVersion.shared or 0) then SeenCurrent(self) end
+    local hit = seenCache[npc]
+    if hit then return hit.rank end
+    local known = seenRanks[npc]
+    if known ~= nil then return known or nil end
+    local own = self.data.npcs[npc]
+    local rank = own and own.r
+    if not rank then
+        for _, peer in pairs(self.data.peers) do
+            local text = peer.npcs and peer.npcs[npc]
+            rank = text and Known(text:match("^[^,]*,[^,]*,[^,]*,[^;]*;([^,]*)"))
+            if rank then break end
+        end
+    end
+    local lean = not rank and self:GetModule("Share").LeanNpcs()[npc]
+    if lean then
+        local any = false
+        for _, mark in ipairs(RANK_MARKS) do any = any or lean:find(mark, 1, true) ~= nil end
+        if any then
+            for r in lean:gmatch("\t[^,\n]*,[^,\n]*,[^,\n]*,[^;\n]*;([^,\n]*)") do
+                rank = Known(r)
+                if rank then break end
+            end
+        end
+    end
+    rank = SEEN_RANK[rank or 0]
+    seenRanks[npc] = rank or false
+    return rank
 end
 
 -- What a table's row shows of a creature, one column at a time: a sort or a switch asks it of every row, and reading
