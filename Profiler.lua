@@ -35,6 +35,8 @@ SKIP.ReadHolders = true
 SKIP.ReadPricesAhead = true
 -- and the bestiary's search for its creatures
 SKIP.CreaturesGiving = true
+-- Two tiny ones login calls half a million times: measured, its creature lists took twice as long
+SKIP.LootedCorpses, SKIP.IsCountedItem = true, true
 
 -- This frame's work and the last one's: { at, ms, kb, self = { [label] = ms }, roots = { [outermost label] = ms },
 -- mem = all addons' KB as it began, done }.
