@@ -1753,6 +1753,22 @@ local function FirstPage()
     return ""
 end
 
+-- The page a tab was left on before the reload, the same way; up to 1.13.7 only the window's own was saved
+local function SavedPage(tab)
+    local pages = CS.data.tabPages
+    local page = type(pages) == "table" and pages[tab] or CS.data.lastPage
+    if CS.data.settings.reopen and type(page) == "table" and type(page.query) == "string" and TabOf(page.query) == tab then return page end
+end
+
+local function ReadSaved(query, spot, pause)
+    local itemID = spot and spot.cmp or CS.ItemIDFromText(query)
+    if spot and spot.recipe then
+        private.ReadRecipe(spot.recipe, itemID, pause)
+    elseif itemID then
+        private.ReadPage(itemID, pause)
+    end
+end
+
 -- A page drawn hidden that no one saw leaves no step for Back
 local function ForgetPredrawn()
     local q = state.predrawn
@@ -1763,26 +1779,28 @@ local function ForgetPredrawn()
 end
 
 -- After login's background work, so the first opening only draws: made then, it took 3 ms of a 40 ms frame. Then the
--- page it opens on, read in spare frames and drawn hidden, so that opening redraws it in place as a reopening does
+-- page it opens on, read in spare frames and drawn hidden, so that opening redraws it in place as a reopening does. The
+-- other tabs' saved pages are read too, for the click on their tab
 function Browser:Prebuild()
     if not state.f then Make() end
     CS:InFrames("Page ahead", function(pause)
         local query, spot = FirstPage()
-        local itemID = spot and spot.cmp or CS.ItemIDFromText(query)
-        if spot and spot.recipe then
-            private.ReadRecipe(spot.recipe, itemID, pause)
-        elseif itemID then
-            private.ReadPage(itemID, pause)
-        end
+        ReadSaved(query, spot, pause)
         coroutine.yield()
-        if state.currentQuery or UnitAffectingCombat("player") then return end
-        query, spot = FirstPage()
-        self.predrawing = true
-        local ok, err = pcall(function()
-            if spot then self:RestoreLastPage(spot) else self:Show(query) end
-        end)
-        self.predrawing = false
-        if not ok then geterrorhandler()(err) end
+        if not (state.currentQuery or UnitAffectingCombat("player")) then
+            query, spot = FirstPage()
+            self.predrawing = true
+            local ok, err = pcall(function()
+                if spot then self:RestoreLastPage(spot) else self:Show(query) end
+            end)
+            self.predrawing = false
+            if not ok then geterrorhandler()(err) end
+            coroutine.yield()
+        end
+        for tab in ipairs(TABS) do
+            local saved = not tabSpots[tab] and tab ~= state.tab and SavedPage(tab)
+            if saved then ReadSaved(saved.query, saved, pause) end
+        end
     end)
 end
 
@@ -1914,12 +1932,18 @@ function Browser:GoHome()
     self:Show(TABS[state.tab].first)
 end
 
--- A tab returns to where it was left, adding no step; only Home goes to its first page
+-- A tab returns to where it was left, before a reload too, adding no step; only Home goes to its first page
 function Browser:SwitchTab(tab)
     if state.tab == tab then return end
     SaveSpot()
     local spot = tabSpots[tab]
-    if not spot then return self:Show(TABS[tab].first) end
+    if not spot then
+        local saved = SavedPage(tab)
+        if saved then
+            return private.ReadThen(function(pause) ReadSaved(saved.query, saved, pause) end, function() self:RestoreLastPage(saved) end)
+        end
+        return self:Show(TABS[tab].first)
+    end
     state.currentQuery, state.selectedRecipe, state.itemPage, state.cmpItem = spot.query, spot.recipe, spot.page, spot.cmpItem
     wipe(listedAll)
     for k, v in pairs(spot.listedAll) do listedAll[k] = v end
@@ -1942,12 +1966,18 @@ function Browser:SwitchTab(tab)
     UpdateNav()
 end
 
--- The page the window closed on, kept over a reload or logout; Back and Forward stay with the session
+-- The page the window closed on and each tab's last one, kept over a reload or logout; Back and Forward stay with the
+-- session. A tab not opened since the login keeps the page it had
 function Browser:SaveLastPage()
     if not state.currentQuery then return end
-    CS.data.lastPage = { query = state.currentQuery, recipe = state.selectedRecipe, page = state.itemPage,
-        cmp = TabOf(state.currentQuery) == COMPENDIUM and state.cmpItem or nil,
-        npc = TabOf(state.currentQuery) == BESTIARY and state.creature or nil }
+    local function Page(tab, query, recipe, page, cmp)
+        return { query = query, recipe = recipe, page = page, cmp = tab == COMPENDIUM and cmp or nil, npc = tab == BESTIARY and state.creature or nil }
+    end
+    local pages = type(CS.data.tabPages) == "table" and CS.data.tabPages or {}
+    for tab, spot in pairs(tabSpots) do pages[tab] = Page(tab, spot.query, spot.recipe, spot.page, spot.cmpItem) end
+    local tab = TabOf(state.currentQuery)
+    pages[tab] = Page(tab, state.currentQuery, state.selectedRecipe, state.itemPage, state.cmpItem)
+    CS.data.lastPage, CS.data.tabPages = pages[tab], pages
 end
 
 -- After a reload: the saved page, its recipe only while that recipe still exists
