@@ -903,6 +903,7 @@ do
         local rank = (CS.data.skills[CS.CharKey()] or {})[p]
         how = how .. " " .. Need(rank, learn, yellow, green, grey)
         local hiLearn = learn
+        if hi and CS.CorpseSkill(hi) == learn then hi = nil end -- low levels all ask the same skill
         if hi then
             hiLearn = CS.CorpseSkill(hi)
             how = how .. "-" .. Need(rank, CS.CorpseSkill(hi))
