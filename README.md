@@ -13,6 +13,7 @@ What it shows:
 - Reagent Sources and Drop Rates
 - Prices by Reputation
 - Reagent Compendium
+- Bestiary of Creatures and Their Drops
 - What Gear Disenchants Into
 - Disenchanting for Enchanters
 - Your Professions, Known and to Learn
@@ -29,7 +30,7 @@ What it shows:
 
 ---
 
-Workbench holds your favorites, tracked recipes, reagents and professions, while Compendium lists every reagent by kind, profession or zone. You can search, filter, sort source tables, and hide any profession or class in the settings. Tick "Reopen where you left off" to have `/cs` bring back the page you closed.
+Workbench holds your favorites, tracked recipes, reagents and professions, Compendium lists every reagent by kind, profession or zone, and Bestiary lists the creatures of each zone that give reagents or recipes. You can search, filter, sort source tables, and hide any profession or class in the settings. Tick "Reopen where you left off" to have `/cs` bring back the page you closed, and each tab its last page after a reload.
 
 <img alt="Reagent compendium grouped by profession" src="https://raw.githubusercontent.com/Dreambjorn/Craftseeker/main/.github/images/compendium.webp" />
 
@@ -38,6 +39,12 @@ Workbench holds your favorites, tracked recipes, reagents and professions, while
 <img alt="Filter menu with source, slot, tool, currency and quality filters" src="https://raw.githubusercontent.com/Dreambjorn/Craftseeker/main/.github/images/filter-menu.webp" />
 
 <img alt="A pattern's page with what it teaches and who sells it" src="https://raw.githubusercontent.com/Dreambjorn/Craftseeker/main/.github/images/recipe-item-page.webp" />
+
+---
+
+A creature's page in the Bestiary shows where it lives and the reagents and recipes it gives, by loot, skinning or gathering, with the chance of each. The list can be sorted by name or level, and filtered by rank or to creatures near your level.
+
+Right-click a creature in a drop list to open its page, or right-click the frame of a mob you target and pick "Open bestiary". In dungeons and raids the game hides which mob it is, so the menu stays as it was. Tick "3D models in the bestiary" in the settings to see each creature in 3D.
 
 ---
 
