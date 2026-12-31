@@ -137,3 +137,28 @@ c10a39b List cave and gear names in the data notices
 5f65813 Fix wrong or missing names of some creatures and quests
 475fe0c Show known names first under Learned in the world
 0ce7868 Show the channel's current number in /cs status
+bb43c36 Prepare the window for a third tab
+a23689b Add up what each creature drops and gives by skinning
+b81eee9 Gather which creatures drop reagents and where they live
+336a458 Show the Barrens and Zephras Isle once in German
+d4fe374 Update "For tracked recipes" with the window closed
+ae866a4 Show a creature's zones, drops and skinning on its page
+4e56e2d Keep a reopened reagent when you press Back
+a2685d5 Open a creature's bestiary page by right-clicking its row
+f796b15 Name bestiary pages in the report and profiler
+eb78f6c Sort the bestiary by name or level
+96f25ce Tighten the bestiary list of a single zone
+a491149 Show the first rank you filter by at once
+6931606 Remove the box behind 3D models
+223cf45 Show 3D models sooner
+6f2a501 Turn 3D models a little to the side
+a4ec241 Fit 3D models that are too large
+7f3989c Load the bestiary list right after login
+0c60f5e Move the collapse button beside Filter
+f043c2d List bestiary searches under their zones
+996117d Draw small 3D models larger
+d671aaa Open the bestiary without a stutter when sorted by level
+562233b Sort the bestiary before you open it
+c2b3f0d Center 3D models that stood to a side
+6e51eeb Keep the Workbench's open recipe after a reload
+a5a5c1a Shorten list texts that were cut off
