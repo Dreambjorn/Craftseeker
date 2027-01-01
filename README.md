@@ -34,7 +34,7 @@ Workbench holds your favorites, tracked recipes, reagents and professions, Compe
 
 <img alt="Reagent compendium grouped by profession" src="https://raw.githubusercontent.com/Dreambjorn/Craftseeker/main/.github/images/compendium.webp" />
 
-<img alt="Shopping list with the cheapest vendor" src="https://raw.githubusercontent.com/Dreambjorn/Craftseeker/main/.github/images/shopping-list.webp" />
+<img alt="Shopping list for a tracked recipe" src="https://raw.githubusercontent.com/Dreambjorn/Craftseeker/main/.github/images/shopping-list.webp" />
 
 <img alt="Filter menu with source, slot, tool, currency and quality filters" src="https://raw.githubusercontent.com/Dreambjorn/Craftseeker/main/.github/images/filter-menu.webp" />
 
@@ -44,7 +44,13 @@ Workbench holds your favorites, tracked recipes, reagents and professions, Compe
 
 A creature's page in the Bestiary shows where it lives and the reagents and recipes it gives, by loot, skinning or gathering, with the chance of each. The list can be sorted by name or level, and filtered by rank or to creatures near your level.
 
+<img alt="A creature's page with its 3D model, where it lives and what it gives" src="https://raw.githubusercontent.com/Dreambjorn/Craftseeker/main/.github/images/bestiary.webp" />
+
+<img alt="Creatures found by a search, listed by zone" src="https://raw.githubusercontent.com/Dreambjorn/Craftseeker/main/.github/images/bestiary-search.webp" />
+
 Right-click a creature in a drop list to open its page, or right-click the frame of a mob you target and pick "Open bestiary". In dungeons and raids the game hides which mob it is, so the menu stays as it was. Tick "3D models in the bestiary" in the settings to see each creature in 3D.
+
+<img alt="Open bestiary in a mob's right-click menu" src="https://raw.githubusercontent.com/Dreambjorn/Craftseeker/main/.github/images/bestiary-menu.webp" />
 
 ---
 
