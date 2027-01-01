@@ -11,6 +11,15 @@ local MAX_SEEN = 300       -- the most times one install may have seen something
 local MAX_PROVEN = 1000    -- proven recipes one install sends or we keep
 local MAX_MISSES = 1000    -- sources one install tried and found nothing counted in, sent or kept
 local Deflate = LibStub("LibDeflate")
+-- No real id goes past these: creatures, items, quests and maps stay far under a million, recipes pass one and objects
+-- come near it. Damaged text joins two ids into one, and the game's functions raise an error past 32 bits
+local MAX_ID, MAX_WIDE_ID = 1000000, 10000000
+local CLAM_CORPSES = CS.CLAM_CORPSES -- travels among a creature's items
+
+-- Whether a number is an id a real record may have (a creature's 0 is); wide: a recipe's or an object's
+function CS.IsRealId(id, wide)
+    return type(id) == "number" and id >= 0 and id < (wide and MAX_WIDE_ID or MAX_ID) and id % 1 == 0
+end
 
 local GATHER_PROFS = { Skinning = true, Mining = true, Herbalism = true, Cultivation = true, Chest = true, Container = true,
     Disenchanting = true }
@@ -486,6 +495,18 @@ function Share.Parse(text, pause)
     local proven, nProven, fish, locale, trainers = {}, 0, {}, nil, {}
     local standings, taught, trainerPrices = {}, {}, {}
     local misses, nMisses, areas, costs, limits, learned = {}, 0, {}, {}, {}, {}
+    -- an id as sent, or nil: with one no real record has the copy is damaged, and only that entry is left out. Past 14
+    -- digits versions to 1.13.9 wrote one as "1.0225104702253e+54"
+    local damaged = text:find("e+", 1, true) and text:find("%de%+%d") and true or nil
+    local function Id(digits, wide)
+        local id = tonumber(digits)
+        if not id or id < (wide and MAX_WIDE_ID or MAX_ID) then return id end
+        damaged = true
+    end
+    local function Pin(field)
+        local pin = ParsePin(field)
+        return pin and Id(pin[1]) and pin or nil
+    end
     for entry in text:gmatch("[^;]+") do
         local fields = { strsplit(",", entry) }
         locale = locale or fields[1]:match("^l(%a%a%a%a)$")
@@ -496,21 +517,21 @@ function Share.Parse(text, pause)
         end
         if fields[1] == "pr" then
             for i = 2, #fields do
-                local id = tonumber(fields[i])
-                if id and id > 0 and id < 2 ^ 31 and id == math.floor(id) and nProven < MAX_PROVEN and not proven[id] then
+                local id = Id(fields[i]:match("^%d+$"), true)
+                if id and id > 0 and nProven < MAX_PROVEN and not proven[id] then
                     proven[id], nProven = true, nProven + 1
                 end
             end
         end
         local gkind, gid = fields[1]:match("^([kgce])(%d+)$")
         local times = tonumber(fields[3])
-        gid = tonumber(gid)
+        gid = Id(gid, gkind == "g")
         if gkind and gid and GATHER_PROFS[fields[2]] and times and times > 0 and times <= MAX_TIMES
             and times == math.floor(times) then
             local e = { p = fields[2], k = times, n = fields[4] and Unescape(fields[4]), i = {} }
             for i = 5, #fields do
                 local item, n = fields[i]:match("^(%d+):(%d+)$")
-                item, n = tonumber(item), tonumber(n)
+                item, n = Id(item), tonumber(n)
                 if item and n and n <= times then e.i[item] = n end
             end
             gather[gkind][gid] = e
@@ -519,113 +540,117 @@ function Share.Parse(text, pause)
         if missed and (missed ~= "k" or GATHER_PROFS[fields[2]]) then
             for i = 3, #fields do
                 local id, n = fields[i]:match("^(%d+):(%d+)$")
-                id, n = tonumber(id), tonumber(n)
-                if id and id > 0 and id < 2 ^ 31 and n > 0 and n <= MAX_TIMES and nMisses < MAX_MISSES then
+                id, n = Id(id, missed == "g"), tonumber(n)
+                if id and id > 0 and n > 0 and n <= MAX_TIMES and nMisses < MAX_MISSES then
                     local key = missed .. id .. (missed == "k" and ":" .. fields[2] or "")
                     if not misses[key] then misses[key], nMisses = n, nMisses + 1 end
                 end
             end
         end
-        local object = tonumber(fields[1]:match("^o(%d+)$"))
+        local object = Id(fields[1]:match("^o(%d+)$"), true)
         if object then
-            objectPins[object] = ParsePin(fields[2])
+            objectPins[object] = Pin(fields[2])
             objects[object] = ParseZones(fields, 3, MAX_SEEN)
         end
-        local fished = tonumber(fields[1]:match("^h(%d+)$"))
+        local fished = Id(fields[1]:match("^h(%d+)$"))
         if fished then fish[fished] = ParseZones(fields, 2, MAX_SEEN) end
-        local npc = tonumber(fields[1]:match("^n(%d+)$"))
+        local npc = Id(fields[1]:match("^n(%d+)$"))
         if npc and #fields >= 5 then
             local lo, hi = tonumber(fields[3]), tonumber(fields[4])
             local e = npcs[npc] or {}
             npcs[npc] = e
             e.n, e.lo = Unescape(fields[2]), lo and lo > 0 and lo <= 100 and lo % 1 == 0 and lo or nil
-            e.hi, e.p, e.z = hi and hi > 0 and hi <= 100 and hi % 1 == 0 and hi or nil, ParsePin(fields[5]), ParseZones(fields, 6, MAX_SEEN)
+            e.hi, e.p, e.z = hi and hi > 0 and hi <= 100 and hi % 1 == 0 and hi or nil, Pin(fields[5]), ParseZones(fields, 6, MAX_SEEN)
         end
-        local quest = tonumber(fields[1]:match("^q(%d+)$"))
+        local quest = Id(fields[1]:match("^q(%d+)$"))
         if quest and #fields >= 4 then
-            local giver, sides = tonumber(fields[3]:match("^o(%d+)$")), tonumber(fields[4])
+            local giver, sides = Id(fields[3]:match("^o(%d+)$"), true), tonumber(fields[4])
             local q = { n = Unescape(fields[2]), o = giver and giver > 0 and giver or nil,
                 s = sides and sides >= 1 and sides <= 3 and sides or nil, i = {} }
             for i = 5, math.min(#fields, 20) do
-                local item = tonumber(fields[i])
+                local item = Id(fields[i]:match("^%d+$"))
                 if item and item > 0 then q.i[item] = true end
             end
             -- one whose name another language dropped still names its giver and rewards
             if q.s and (next(q.i) or CS:IsRecipeQuest(quest)) then quests[quest] = q end
         end
-        local recipe = tonumber(fields[1]:match("^r(%d+)$"))
-        if recipe and #fields >= 4 and recipe < 2 ^ 31 then
-            local giver, name = tonumber(fields[2]), Unescape(fields[3])
-            learned[recipe] = { g = giver and giver > 0 and giver < 2 ^ 31 and giver or nil, n = name,
-                p = ParsePin(fields[4]), z = ParseZones(fields, 5, MAX_SEEN) }
+        local recipe = Id(fields[1]:match("^r(%d+)$"), true)
+        if recipe and #fields >= 4 then
+            local giver, name = Id(fields[2]:match("^%d+$")), Unescape(fields[3])
+            learned[recipe] = { g = giver and giver > 0 and giver or nil, n = name,
+                p = Pin(fields[4]), z = ParseZones(fields, 5, MAX_SEEN) }
         end
-        local trainer = tonumber(fields[1]:match("^t(%d+)$"))
+        local trainer = Id(fields[1]:match("^t(%d+)$"))
         for i = 2, trainer and math.min(#fields, 400) or 0 do
             local id, copper = fields[i]:match("^(%d+):(%d+)$")
-            id, copper = tonumber(id), tonumber(copper)
-            if id and id < 2 ^ 31 and copper and copper < 1e8 then
+            id, copper = Id(id, true), tonumber(copper)
+            if id and copper and copper < 1e8 then
                 trainers[trainer] = trainers[trainer] or {}
                 trainers[trainer][id] = copper
             end
         end
-        local teacher = tonumber(fields[1]:match("^p(%d+)$"))
+        local teacher = Id(fields[1]:match("^p(%d+)$"))
         for i = 2, teacher and math.min(#fields, 1200) or 0 do
             local id, standing, copper = fields[i]:match("^(%d+):([1-8]):(%d+)$")
-            id, standing, copper = tonumber(id), tonumber(standing), tonumber(copper)
+            id, standing, copper = Id(id, true), tonumber(standing), tonumber(copper)
             if id and copper > 0 and copper < 1e8 then taught[#taught + 1] = { teacher, id, standing, copper } end
         end
-        local ranked = tonumber(fields[1]:match("^f(%d+)$"))
+        local ranked = Id(fields[1]:match("^f(%d+)$"))
         if ranked then
             local rank, faction = tonumber(fields[2]), tonumber(fields[3])
             npcs[ranked] = npcs[ranked] or { z = {} }
             npcs[ranked].r = rank and rank >= 1 and rank <= 4 and rank or nil
             npcs[ranked].f = faction and faction >= 1 and faction <= 3 and faction or nil
         end
-        local vendor = tonumber(fields[1]:match("^v(%d+)$"))
+        local vendor = Id(fields[1]:match("^v(%d+)$"))
         for i = 2, vendor and #fields or 0 do
             local item, copper, stack = fields[i]:match("^(%d+):(%d+):(%d+)$")
-            item, copper, stack = tonumber(item), tonumber(copper), tonumber(stack)
+            item, copper, stack = Id(item), tonumber(copper), tonumber(stack)
             if item and copper and copper > 0 and copper < 1e8 and stack and stack >= 1 and stack <= 1000 then
                 prices[item] = prices[item] or {}
                 prices[item][vendor] = { copper, stack }
             end
         end
-        local asker = tonumber(fields[1]:match("^x(%d+)$"))
+        local asker = Id(fields[1]:match("^x(%d+)$"))
         for i = 2, asker and #fields or 0 do
             local item, stack, rest = fields[i]:match("^(%d+):(%d+)(.*)$")
-            item, stack = tonumber(item), tonumber(stack)
+            item, stack = Id(item), tonumber(stack)
             local c, parts = { stack = stack }, 0
             rest = (rest or "x"):gsub(":([ic])(%d+):(%d+)", function(kind, id, count)
-                id, count, parts = tonumber(id), tonumber(count), parts + 1
-                if id > 0 and id < 2 ^ 31 and count > 0 and count < 1e7 then
+                id, count, parts = Id(id), tonumber(count), parts + 1
+                if id and id > 0 and count > 0 and count < 1e7 then
                     c[#c + 1], c[#c + 2], c[#c + 3] = kind, id, count
                 end
                 return ""
             end)
-            if item and item < 2 ^ 31 and stack >= 1 and stack <= 1000 and rest == "" and parts >= 1 and parts <= 3
+            if item and stack >= 1 and stack <= 1000 and rest == "" and parts >= 1 and parts <= 3
                 and #c == parts * 3 then
                 costs[item] = costs[item] or {}
                 costs[item][asker] = c
             end
         end
-        local seller = tonumber(fields[1]:match("^s(%d+)$"))
+        local seller = Id(fields[1]:match("^s(%d+)$"))
         for i = 2, seller and #fields or 0 do
             local item, at, copper = fields[i]:match("^(%d+):([1-8][0-2]):(%d+)$")
-            item, at, copper = tonumber(item), tonumber(at), tonumber(copper)
+            item, at, copper = Id(item), tonumber(at), tonumber(copper)
             if item and copper > 0 and copper < 1e8 then standings[#standings + 1] = { item, seller, at, copper } end
         end
-        local stocked = tonumber(fields[1]:match("^u(%d+)$"))
+        local stocked = Id(fields[1]:match("^u(%d+)$"))
         for i = 2, stocked and #fields or 0 do
-            local item = tonumber(fields[i])
+            local item = Id(fields[i]:match("^%d+$"))
             if item then limits[#limits + 1] = { item, stocked } end
         end
-        local npc, opened = tonumber(fields[1]), tonumber(fields[2])
+        local npc, opened = Id(fields[1]:match("^%d+$")), tonumber(fields[2])
         if npc and opened and opened > 0 and opened <= MAX_TIMES and opened == math.floor(opened) then
             local c = { opened = opened, items = {} }
             for i = 3, #fields do
                 local item, n = fields[i]:match("^(%d+):(%d+)$")
                 item, n = tonumber(item), tonumber(n)
-                if item and n and n <= opened then c.items[item] = n end
+                if item and item >= MAX_ID and item ~= CLAM_CORPSES then
+                    damaged = true
+                elseif item and n and n <= opened then
+                    c.items[item] = n
+                end
             end
             counts[npc] = c
         end
@@ -652,7 +677,7 @@ function Share.Parse(text, pause)
     end
     return counts, prices, objects, objectPins, npcs, gather, quests, proven, fish, locale, trainers, trainerPrices,
         next(misses) and misses or nil, next(areas) and areas or nil, next(costs) and costs or nil,
-        next(learned) and learned or nil
+        next(learned) and learned or nil, damaged
 end
 
 -- A list of zones, { [name] = times }, with each name our client's (ZoneName; areas = { [name] = area id }, if sent): the
@@ -900,12 +925,12 @@ do
 
     -- With the install, an arriving copy: names known to be wrong are left out (see Share.DropWrongNames)
     function ReadPeer(text, peer, pause, install)
-        local areas
+        local areas, falseIds
         peer.counts, peer.prices, peer.objects, peer.objectPins, peer.npcs, peer.gather, peer.quests, peer.proven,
-            peer.fish, peer.locale, peer.trainers, peer.trainerPrices, peer.misses, areas, peer.costs, peer.learned =
+            peer.fish, peer.locale, peer.trainers, peer.trainerPrices, peer.misses, areas, peer.costs, peer.learned, falseIds =
             (pause and Parse or Share.Parse)(text, pause)
         -- one that arrived in pieces was checked then
-        peer.damaged = not peer.sound and Damaged(text) or nil
+        peer.damaged = falseIds or not peer.sound and Damaged(text) or nil
         peer.sound = nil
         KeepNames(peer, nil, areas, pause)
         if install and install ~= CS.data.install then Fill(peer, install, pause) end
@@ -915,6 +940,60 @@ do
         if install then CS:DropSpellNamed(peer) end
         return (pause and PackPeer or Share.PackPeer)(peer, pause)
     end
+end
+
+-- Takes the ids no real record has out of a whole copy saved while any number was taken: such a copy is damaged, and the
+-- rest of it stays until another one of that player comes
+function Share.DropFalseIds(peer)
+    local found = false
+    local function Clean(book, wide, items)
+        for id in pairs(book or {}) do
+            if not CS.IsRealId(id, wide) and not (items and id == CLAM_CORPSES) then book[id], found = nil, true end
+        end
+        return book or {}
+    end
+    local function Pins(book)
+        for _, e in pairs(book) do
+            if e.p and not CS.IsRealId(e.p[1]) then e.p, found = nil, true end
+        end
+    end
+    for _, c in pairs(Clean(peer.counts)) do Clean(c.items, false, true) end
+    for kind, book in pairs(peer.gather or {}) do
+        for _, e in pairs(Clean(book, kind == "g")) do Clean(e.i) end
+    end
+    for item, text in pairs(Clean(peer.prices)) do
+        local vendors, before = CS.ReadPrices(text), found
+        found = false
+        Clean(vendors)
+        if found then peer.prices[item] = next(vendors) and PriceListText(vendors) or nil end
+        found = found or before
+    end
+    for _, vendors in pairs(Clean(peer.costs)) do
+        for npc, cost in pairs(Clean(vendors)) do
+            for i = 2, #cost, 3 do
+                if not CS.IsRealId(cost[i]) then vendors[npc], found = nil, true end
+            end
+        end
+    end
+    for _, kind in ipairs({ "trainers", "trainerPrices" }) do
+        for _, book in pairs(Clean(peer[kind])) do Clean(book, true) end
+    end
+    for _, q in pairs(Clean(peer.quests)) do
+        Clean(q.i)
+        if q.o and not CS.IsRealId(q.o, true) then q.o, found = nil, true end
+    end
+    for id, pin in pairs(Clean(peer.objectPins, true)) do
+        if not CS.IsRealId(pin[1]) then peer.objectPins[id], found = nil, true end
+    end
+    Clean(peer.objects, true)
+    Clean(peer.proven, true)
+    Clean(peer.fish)
+    for npc, e in pairs(Clean(peer.npcs)) do
+        local map = type(e) == "string" and e:match("^[^,]*,[^,]*,[^,]*,@(%d+):")
+        if map and not CS.IsRealId(tonumber(map)) then peer.npcs[npc], found = e:gsub("@[%d:]*", "@", 1), true end
+    end
+    Pins(Clean(peer.learned, true))
+    if found then peer.damaged = true end
 end
 
 -- A whole copy we hold, saved before its names were checked: zones in our language, a creature's or node's name left in

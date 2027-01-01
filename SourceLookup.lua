@@ -106,6 +106,8 @@ local gameNames, nameTries, nameFrame, nameBudget, nameRedraw = {}, {}, nil, 0, 
 local NAME_TRIES, NAMES_PER_FRAME = 3, 20
 
 local function AskGame(npcID)
+    -- the format raises an error past 32 bits
+    if not CS.IsRealId(npcID) then return nil end
     local data = C_TooltipInfo.GetHyperlink(("unit:Creature-0-0-0-0-%d-0000000000"):format(npcID))
     local line = data and not CS.IsSecret(data) and data.lines and data.lines[1]
     local name = line and CS.RealName(line.leftText)
@@ -423,10 +425,12 @@ end
 -- language, and names saved in another one gone, as the game gives them again; then the same for the whole copies we
 -- hold. Compact ones are read again anyway (Share\Copies.lua)
 function CS:ReadNamesAgain()
-    local data, locale, FORMAT = self.data, GetLocale(), ":4"
-    -- no zone named yet: next login then
-    if data.namesRead == locale .. FORMAT or not CS.ZONE_NAMES or not C_Map.GetAreaInfo(1) then return end
+    local data, locale, FORMAT = self.data, GetLocale(), ":5"
+    if data.namesRead == locale .. FORMAT then return end
     local Share = self:GetModule("Share")
+    for _, peer in pairs(data.peers) do Share.DropFalseIds(peer) end
+    -- no zone named yet: next login then
+    if not CS.ZONE_NAMES or not C_Map.GetAreaInfo(1) then return end
     local was = data.namesRead and data.namesRead:match("^%a+")
     local switched, changed = was ~= nil and not (was == locale or ENGLISH[was] and ENGLISH[locale]), false
     local function Zones(t)

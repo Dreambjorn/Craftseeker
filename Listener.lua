@@ -377,7 +377,7 @@ function Listener.ParseFD(text)
     local gather = (corpse and "k") or (node and "g") or nil
     local id = npc or tonumber(corpse or "") or node
     local rev, k = tonumber(f[2]), tonumber(f[6])
-    if not id or not rev or rev > CS.FD_REV_MAX or not k or k < 0 or k > 1000000 or k ~= math.floor(k) then return nil end
+    if not CS.IsRealId(id, node ~= nil) or not rev or rev > CS.FD_REV_MAX or not k or k < 0 or k > 1000000 or k ~= math.floor(k) then return nil end
     if gather and not prof then
         for _, v in ipairs(f) do
             if v == "Mining" or v == "Herbalism" or v == "Cultivation" or v == "Chest" then prof = v end
@@ -387,7 +387,7 @@ function Listener.ParseFD(text)
     for entry in f[10]:gmatch("[^,]+") do
         local id, drops = entry:match("^(%d+):(%d+):%d+$")
         id, drops = tonumber(id), tonumber(drops)
-        if not id or not drops or drops > k then return nil end
+        if not CS.IsRealId(id) or not drops or drops > k then return nil end
         items[id] = drops
     end
     if gather then
@@ -822,18 +822,43 @@ function Listener.FullFD(origin)
     return full
 end
 
--- False for a list that isn't whole records: walking it would never end, or stop every lookup with an error
+local function IsRealRecord(list, kind, i)
+    return CS.IsRealId(list[kind == "creatures" and i or i + 1], list[i] == "g")
+end
+
+-- False for a list that isn't whole records: walking it would never end, or stop every lookup with an error. Also
+-- whether one has a false id
 local function Whole(list, kind)
     if type(list) ~= "table" then return false end
-    local head, i, last = HEAD[kind], 1, #list
+    local head, i, last, odd = HEAD[kind], 1, #list, false
     while i <= last do
         local n = list[i + head - 1]
         if type(n) ~= "number" or n < 0 or n ~= math.floor(n) or type(list[i + head - 2]) ~= "number"
             or type(list[i + REV[kind]]) ~= "number" then return false end
         if kind == "gathered" and list[i] ~= "k" and list[i] ~= "g" then return false end
+        odd = odd or not IsRealRecord(list, kind, i)
+        for j = i + head, i + head + 2 * n - 1, 2 do odd = odd or not CS.IsRealId(list[j]) end
         i = i + head + 2 * n
     end
-    return i == last + 1
+    return i == last + 1, odd
+end
+
+-- The list without the records and items that have one: versions to 1.13.9 took them from copies joined out of two
+local function WithoutFalseIds(list, kind)
+    local head, out, i = HEAD[kind], {}, 1
+    while list[i] do
+        local items, last = i + head, i + head + 2 * list[i + head - 1] - 1
+        if IsRealRecord(list, kind, i) then
+            for j = i, items - 1 do out[#out + 1] = list[j] end
+            local count, n = #out, 0
+            for j = items, last, 2 do
+                if CS.IsRealId(list[j]) then out[#out + 1], out[#out + 2], n = list[j], list[j + 1], n + 1 end
+            end
+            out[count] = n
+        end
+        i = last + 1
+    end
+    return out
 end
 
 -- A player we hold, compared with a new release's built-in copy: the built-in record arrives over ours (Newer), and
@@ -919,11 +944,20 @@ end
 -- going back to those versions finds nothing to misread
 function Listener.Compact()
     local b = CS.data.bridges
-    local function Valid(peer)
-        if type(peer) == "table" and Whole(peer.creatures, "creatures") and Whole(peer.gathered, "gathered") then
-            peer.rev, peer.at = tonumber(peer.rev) or 0, tonumber(peer.at)
-            return true
+    for _, book in ipairs({ b.dt, b.dtSkins }) do
+        for npc in pairs(book) do
+            if not CS.IsRealId(npc) then book[npc] = nil end
         end
+    end
+    local function Valid(peer)
+        if type(peer) ~= "table" then return false end
+        for kind in pairs(HEAD) do
+            local whole, odd = Whole(peer[kind], kind)
+            if not whole then return false end
+            if odd then peer[kind] = WithoutFalseIds(peer[kind], kind) end
+        end
+        peer.rev, peer.at = tonumber(peer.rev) or 0, tonumber(peer.at)
+        return true
     end
     for origin, peer in pairs(b.fdSaved) do
         if not Valid(peer) then b.fdSaved[origin] = nil end
@@ -960,7 +994,7 @@ function Listener.Compact()
                     if Good(id, e) then Add(whole.gathered, Record(e.i or {}, kind, id, e.p or "Chest", e.r or 0, e.k)) end
                 end
             end
-            Merge(origin, whole)
+            if Valid(whole) then Merge(origin, whole) end
         end
     end
     wipe(b.fd)

@@ -523,6 +523,7 @@ function Share.ParseDT(text)
         local fields = { strsplit(",", entry) }
         local kind, npc = fields[1]:match("^([mis])(%d+)$")
         npc = tonumber(npc)
+        if not CS.IsRealId(npc) then npc = nil end
         if kind == "m" and npc then
             local e = { b = {}, i = {} }
             for i = 2, #fields do
@@ -540,7 +541,7 @@ function Share.ParseDT(text)
             for i = 2, #fields do
                 local b, item, drops = fields[i]:match("^(%d):(%d+):(%d+)$")
                 b, item, drops = tonumber(b), tonumber(item), tonumber(drops)
-                if b and e.b[b] and item and drops and drops >= 1 and drops <= e.b[b][3] * 100 then
+                if b and e.b[b] and CS.IsRealId(item) and drops and drops >= 1 and drops <= e.b[b][3] * 100 then
                     e.i[b] = e.i[b] or {}
                     e.i[b][item] = drops
                 end
@@ -550,7 +551,7 @@ function Share.ParseDT(text)
             for i = 3, #fields do
                 local item, drops = fields[i]:match("^(%d+):(%d+)$")
                 item, drops = tonumber(item), tonumber(drops)
-                if item and drops and k and drops <= k then items[item] = drops end
+                if CS.IsRealId(item) and drops and k and drops <= k then items[item] = drops end
             end
             if k and k >= 1 and k <= 1000000 and next(items) then
                 n = n + 1
@@ -573,7 +574,11 @@ local function RelayText(key, pause)
     if kind == "l" then
         if id == CS.data.install then return Share:Serialize(RELAY_MAX_TEXT, pause) end
         if CS.data.peers[id] then return SerializeSource(CS.data.peers[id], false, RELAY_MAX_TEXT, pause) end
-        return CS.data.lean[id] and Unpack(CS.data.lean[id].packed)
+        local l = CS.data.lean[id]
+        local text = l and Unpack(l.packed)
+        -- one this version has yet to read, in the first seconds after an update, may be damaged without its mark
+        if text and not private.HasRead(id, l) and select(17, Share.Parse(text, pause)) then l.damaged, text = true, nil end
+        return text
     end
     if kind == "t" then return SerializeDT(id) end
     -- whole: the built-in records too, which a receiver on another release may lack
@@ -774,7 +779,7 @@ do
             if kind == "c" then
                 StorePeer(id, read, solo)
             elseif kind == "l" then
-                local copy = { stamp = stamp, at = time(), relayed = sender }
+                local copy = { stamp = stamp, at = time(), relayed = sender, damaged = read.damaged }
                 Share.PreRead(copy, read)
                 -- a damaged whole copy makes way for it
                 local whole = CS.data.peers[id]

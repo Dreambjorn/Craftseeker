@@ -75,7 +75,7 @@ local leanFull, leanFullFor, leanReading, leanShort, leanLight, leanNpcs, leanLi
 -- c: npc, opened, n, then n item and drops pairs; g: kind, id, profession, tries, name, n, then n pairs
 local Lists, Kept, Enough, Slim
 do
-    local LOOT_FORMAT, NAMES_FORMAT = 1, 0
+    local LOOT_FORMAT, NAMES_FORMAT = 3, 2
     function Lists(read)
         local c, g, nc, ng = {}, {}, 0, 0
         for npc, r in pairs(read.counts or {}) do
@@ -141,11 +141,9 @@ local Saved, Save
 do
     local READ_FORMAT = 5
     -- of the reading code: the data repository's tools/read_rules.py writes it, its tests check it
-    local READ_RULES = "a7aebaa173"
-    -- reading code that gives every copy as an earlier one did goes by that one's: no client reads them all again
-    local SAME_AS = { ["a7aebaa173"] = "ff833fee00" }
+    local READ_RULES = "d5a6ebfbcd"
     local function Key()
-        return table.concat({ READ_FORMAT, SAME_AS[READ_RULES] or READ_RULES, CS.READ_DATA or "?", GetLocale(),
+        return table.concat({ READ_FORMAT, READ_RULES, CS.READ_DATA or "?", GetLocale(),
             (select(2, GetBuildInfo())) }, ":")
     end
     local function Decode(data)
@@ -697,5 +695,6 @@ function private.GetNumCompactCopies() return leanCount end
 function private.InvalidateRoomUsage() usedAt = nil end
 private.PEER_ROOM, private.LEAN_ROOM, private.LEAN_EVERY, private.LEAN_PER_COPY = PEER_ROOM, LEAN_ROOM, LEAN_EVERY,
     LEAN_PER_COPY
+private.HasRead = Enough
 private.Baked, private.Fits, private.LeanFits, private.StorePeer, private.StoreLean = Baked, Fits, LeanFits, StorePeer,
     StoreLean
