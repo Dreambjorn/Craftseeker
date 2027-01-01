@@ -162,3 +162,4 @@ d671aaa Open the bestiary without a stutter when sorted by level
 c2b3f0d Center 3D models that stood to a side
 6e51eeb Keep the Workbench's open recipe after a reload
 a5a5c1a Shorten list texts that were cut off
+5424601 Hide the open creature's row when a filter hides it
