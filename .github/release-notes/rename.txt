@@ -51,5 +51,6 @@ c8092af Improve the frame rate after login and reload, and finish the compendium
 563ea23 Update the "I have some" and "For tracked recipes" filters as you play
 fedc5d1 Add "Open bestiary" to the right-click menu of mobs
 2cca369 Fit long zone names and texts in the lists
+2081a0c Add 3D models to creature pages, off by default
 96d16bc Fix pages the Back button lost after a reload
 48b7732 Make "Reopen where you left off" work for every tab
