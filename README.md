@@ -26,19 +26,15 @@ What it shows:
 
 <img alt="A reagent with the recipes that use it and what drops it" src="https://raw.githubusercontent.com/Dreambjorn/Craftseeker/main/.github/images/item-page.webp" />
 
-<img alt="Reagent counts on this character and its alts" src="https://raw.githubusercontent.com/Dreambjorn/Craftseeker/main/.github/images/alt-counts.webp" />
-
 ---
 
-Workbench holds your favorites, tracked recipes, reagents and professions, Compendium lists every reagent by kind, profession or zone, and Bestiary lists the creatures of each zone that give reagents or recipes. You can search, filter, sort source tables, and hide any profession or class in the settings. Tick "Reopen where you left off" to have `/cs` bring back the page you closed, and each tab its last page after a reload.
+Workbench holds your favorites, tracked recipes, reagents and professions, Compendium lists every reagent by kind, profession or zone, and Bestiary lists the creatures of each zone that give reagents or recipes. You can search, filter, sort source tables, and hide any profession or class in the settings. The button after the search box collapses or expands every section at once. Tick "Reopen where you left off" to have `/cs` bring back the page you closed, and each tab its last page after a reload.
 
 <img alt="Reagent compendium grouped by profession" src="https://raw.githubusercontent.com/Dreambjorn/Craftseeker/main/.github/images/compendium.webp" />
 
 <img alt="Shopping list for a tracked recipe" src="https://raw.githubusercontent.com/Dreambjorn/Craftseeker/main/.github/images/shopping-list.webp" />
 
 <img alt="Filter menu with source, slot, tool, currency and quality filters" src="https://raw.githubusercontent.com/Dreambjorn/Craftseeker/main/.github/images/filter-menu.webp" />
-
-<img alt="A pattern's page with what it teaches and who sells it" src="https://raw.githubusercontent.com/Dreambjorn/Craftseeker/main/.github/images/recipe-item-page.webp" />
 
 ---
 
@@ -60,8 +56,6 @@ Type `/cs export` to send what you recorded to the next release, so every player
 
 <img alt="Drop rates by creature and the herbs a reagent is gathered from" src="https://raw.githubusercontent.com/Dreambjorn/Craftseeker/main/.github/images/source-tables.webp" />
 
-<img alt="Zones a fish is caught in and the skill each needs" src="https://raw.githubusercontent.com/Dreambjorn/Craftseeker/main/.github/images/fishing-zones.webp" />
-
 <img alt="What a piece of gear disenchants into, with each material's chance" src="https://raw.githubusercontent.com/Dreambjorn/Craftseeker/main/.github/images/disenchants-into.webp" />
 
 ---
@@ -73,8 +67,6 @@ Vendor and trainer prices say which reputation they need, where that's known. Ho
 ---
 
 Reagents in your bags and bank get one tooltip line saying how many recipes use them.
-
-<img alt="The one line Craftseeker adds to a reagent's tooltip" src="https://raw.githubusercontent.com/Dreambjorn/Craftseeker/main/.github/images/tooltip.webp" />
 
 ---
 
