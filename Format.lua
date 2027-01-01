@@ -55,6 +55,12 @@ function CS.RateFloor(rate, n)
     return math.max(0, (p + Z2 / (2 * n) - math.sqrt(Z2 * (p * (1 - p) / n + Z2 / (4 * n * n)))) / (1 + Z2 / n))
 end
 
+-- A chance as tables and tooltips show it; one too small for two decimals would read as never
+function CS.ChanceText(chance)
+    local text = ("%.2f%%"):format(chance)
+    return chance > 0 and text == "0.00%" and "<0.01%" or text
+end
+
 -- A level text ("12" or "10-12") as lowest and highest level
 function CS.LevelRange(level)
     local lo, hi = tostring(level or ""):match("^(%d+)%-?(%d*)$")

@@ -781,11 +781,11 @@ local function AddItems(key, heading, icon, list, lo, hi)
         elseif e.k then
             how = private.HowCell(tip, e.p)
         end
-        tip[#tip + 1] = ("%.2f%% over %d %s"):format(e.chance, times, e.k and "times gathered" or "corpses looted")
+        tip[#tip + 1] = ("%s over %d %s"):format(CS.ChanceText(e.chance), times, e.k and "times gathered" or "corpses looted")
         tip[#tip + 1] = (e.own or 0) > 0 and ("%d of those are your own"):format(e.own) or "All counted by other players"
         tip[#tip + 1] = GOLD .. "Click to see where else it comes from|r"
         rows[i] = { cells = { ("|T%s:16:16|t "):format(C_Item.GetItemIconByID(e.item) or 134400) .. (color and (color.hex .. name .. "|r") or name),
-            how, "", ("%s%.2f%%|r"):format(GOLD, e.chance), ("%s(%d)|r"):format(GREY, times) }, tip = tip, item = e.item, lookup = e.item }
+            how, "", GOLD .. CS.ChanceText(e.chance) .. "|r", ("%s(%d)|r"):format(GREY, times) }, tip = tip, item = e.item, lookup = e.item }
     end
     private.AddHeading(heading:format(#list, #list == 1 and "" or "s"), icon)
     private.AddTable({ "Item", list[1].k and "How" or "", "", "Chance", "" }, rows, private.SOURCE_COLUMNS, key, "sources", nil, columns)

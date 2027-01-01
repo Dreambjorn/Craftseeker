@@ -880,7 +880,7 @@ local function AddObjects(itemID, qs, heading, key, rates)
             ZoneTip(tip, zones)
         end
         tip[#tip + 1] = e.unopened and "Nobody has opened it yet" or not e.chance and "No measured rate yet"
-            or e.chance > 0 and ("%.2f%% over %d times opened"):format(e.chance, e.k)
+            or e.chance > 0 and ("%s over %d times opened"):format(CS.ChanceText(e.chance), e.k)
             or ("None in %d time%s opened"):format(e.k, e.k < 2 and "" or "s")
         if e.own and e.own > 0 then
             tip[#tip + 1] = ("%d of those are your own"):format(e.own)
@@ -891,7 +891,7 @@ local function AddObjects(itemID, qs, heading, key, rates)
         if e.kind == "c" then tip[#tip + 1] = GOLD .. "Click to see where to get it|r" end
         return { cells = { e.name, "",
             zones and ZoneCell(zones) or CS.JUNKBOXES[e.id] and GREY .. "Pickpocketed|r" or "",
-            e.chance and ("%s%.2f%%|r"):format(e.chance > 0 and GOLD or GREY, e.chance)
+            e.chance and (e.chance > 0 and GOLD or GREY) .. CS.ChanceText(e.chance) .. "|r"
                 or GREY .. (e.unopened and "unopened|r" or "no data|r"),
             e.chance and ("%s(%d)|r"):format(GREY, e.k) or "" }, tip = tip, pin = e.pin, at = e,
             lookup = e.kind == "c" and e.id or nil }
@@ -1044,14 +1044,14 @@ local function AddGathering(itemID, rates, qs)
         local how = private.HowCell(tip, g.p, CS.LevelRange(g.level), Levels(g))
         ZoneTip(tip, zones)
         tip[#tip + 1] = not g.chance and "Nobody gathered it yet"
-            or g.chance > 0 and ("%.2f%% over %d times gathered"):format(g.chance, g.k)
+            or g.chance > 0 and ("%s over %d times gathered"):format(CS.ChanceText(g.chance), g.k)
             or ("None in %d time%s gathered"):format(g.k, g.k < 2 and "" or "s")
         if g.chance then
             tip[#tip + 1] = g.own > 0 and ("%d of those are your own"):format(g.own) or "All counted by other players"
         end
         -- the profession sits in the level column, so names keep their room
         return { cells = { label, how, ZoneCell(zones),
-            g.chance and ("%s%.2f%%|r"):format(g.chance > 0 and GOLD or GREY, g.chance) or (GREY .. "no data|r"),
+            g.chance and (g.chance > 0 and GOLD or GREY) .. CS.ChanceText(g.chance) .. "|r" or (GREY .. "no data|r"),
             g.chance and ("%s(%d)|r"):format(GREY, g.k) or "" }, tip = tip, pin = pin,
             at = { zones = zones, npc = g.kind == "k" and g.id or nil, objects = g.kind == "g" and { g.id } or nil },
             creature = g.kind == "k" and g.id or nil }
@@ -1241,8 +1241,8 @@ do
             end
             -- a kept item's row stays until its name or color arrives
             if not e.row or e.row.cells[1] ~= name then
-                e.row = { cells = { name, "", "", ("%s%.2f%%|r"):format(GOLD, e.chance), ("%s(%d)|r"):format(GREY, e.k) },
-                    tip = { e.name, ("%.2f%% over %d disenchanted"):format(e.chance, e.k),
+                e.row = { cells = { name, "", "", GOLD .. CS.ChanceText(e.chance) .. "|r", ("%s(%d)|r"):format(GREY, e.k) },
+                    tip = { e.name, ("%s over %d disenchanted"):format(CS.ChanceText(e.chance), e.k),
                         e.own > 0 and ("%d of those are your own"):format(e.own) or "All counted by other players" },
                     item = e.id }
             end
@@ -1308,7 +1308,7 @@ do
         local rows = {}
         for i, e in ipairs(list) do
             local color = QualityColor(e.id)
-            local tip = { e.name, e.chance and ("%.2f%% over %d disenchanted"):format(e.chance, e.k) or "Nobody has counted it yet" }
+            local tip = { e.name, e.chance and ("%s over %d disenchanted"):format(CS.ChanceText(e.chance), e.k) or "Nobody has counted it yet" }
             if e.chance then
                 tip[#tip + 1] = tierPool.own > 0 and ("%d of those are your own"):format(tierPool.own)
                     or "All counted by other players"
@@ -1316,7 +1316,7 @@ do
             if e.rare then tip[#tip + 1] = "Only now and then" end
             tip[#tip + 1] = GOLD .. "Click to see where else it comes from|r"
             rows[i] = { cells = { color and (color.hex .. e.name .. "|r") or e.name, "", "",
-                e.chance and ("%s%.2f%%|r"):format(GOLD, e.chance) or (GREY .. "no data|r"),
+                e.chance and GOLD .. CS.ChanceText(e.chance) .. "|r" or (GREY .. "no data|r"),
                 e.chance and ("%s(%d)|r"):format(GREY, e.k) or "" }, tip = tip, item = e.id, lookup = e.id }
         end
         AddTable({ "Material", "", "", "Chance", "" }, rows, SOURCE_COLUMNS, "disenchantsInto", "sources", nil, columns)
@@ -1500,7 +1500,7 @@ end
 local function DropRow(e)
     local name = e.rank and (e.name .. GOLD .. " " .. e.rank .. "|r") or e.name
     -- rate and corpse count in their own right-aligned columns, so digits and % signs line up
-    local chance = e.chance and ("%s%.2f%%|r"):format(e.chance > 0 and GOLD or GREY, e.chance)
+    local chance = e.chance and (e.chance > 0 and GOLD or GREY) .. CS.ChanceText(e.chance) .. "|r"
         or GREY .. (e.unlooted and "not looted yet|r" or "no data|r")
     local corpses = e.chance and ("%s(%d)|r"):format(GREY, e.kills) or ""
     local tip = { e.name }
@@ -1508,7 +1508,7 @@ local function DropRow(e)
     if e.level then tip[#tip + 1] = "Level " .. e.level end
     ZoneTip(tip, e.zones)
     tip[#tip + 1] = e.unlooted and "Nobody has looted it yet" or not e.chance and "No measured drop rate yet"
-        or e.chance > 0 and ("%.2f%% over %d corpses looted"):format(e.chance, e.kills)
+        or e.chance > 0 and ("%s over %d corpses looted"):format(CS.ChanceText(e.chance), e.kills)
         or ("None in %d corpse%s looted"):format(e.kills, e.kills < 2 and "" or "s")
     if e.own and e.own > 0 then tip[#tip + 1] = ("%d of those corpses are your own"):format(e.own) end
     e.row = { cells = { name, e.level and tostring(e.level) or "", ZoneCell(e.zones), chance, corpses }, tip = tip,
