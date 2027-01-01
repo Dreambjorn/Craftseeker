@@ -53,8 +53,9 @@ Forever Drop Tables contributors, https://github.com/valcheffnet/DropTables, lic
   other containers, as ids only).
 - Changed by Craftseeker: loot counts reduced to recipe items and clams, skinning counts to reagents, every creature with
   a count kept, chances worked out per looted corpse and rounded to hundredths of a percent. In the
-  `BUILTIN_DT` tables, loot counts reduced to recipe items, install ids numbered, and the installs Craftseeker users
-  heard in game kept where they hold more kills than the database.
+  `BUILTIN_DT` tables, loot counts reduced to recipe items, and in `BUILTIN_DT_HEARD` to recipe items and reagents,
+  install ids numbered, and the installs Craftseeker users heard in game kept where they hold more kills than the
+  database.
 
 Drop Tables' shared database carries data from three other sources, whose notices stay with it:
 
@@ -245,6 +246,9 @@ skill colours (`BUILTIN_SKILL`), zone maps (`BUILTIN_AREAMAPS`), zone names in e
 and crafting station each recipe needs (`BUILTIN_REQUIRES`, `BUILTIN_STATIONS`), the items those are or are placed by (`BUILTIN_TOOL_ITEMS`), the tokens
 vendors ask for (`BUILTIN_COST_ITEMS`), poison levels (`BUILTIN_POISON_LEVELS`), and class spells with reagents (`BUILTIN_CLASS`),
 with those only one faction learns (`BUILTIN_CLASS_SIDE`), come from the game client's data tables. Game data © Blizzard Entertainment, used as facts.
+
+The 3D models in the bestiary are the game's own, drawn by the game; none is shipped. `TOO_LARGE` and `TOO_SMALL` in `Browser/Bestiary.lua` name the
+model files that need more room or a larger picture, by file number, with the size and place measured from the model. Facts only.
 
 Disenchanting (`DISENCHANT_RULES` and `DISENCHANT_TIERS` in `Compendium.lua`): the item-level tiers by quality are the client's ItemDisenchantLoot
 table. Which dust, essence or shard each tier gives is the classic game's rule, checked against the cmangos
