@@ -250,19 +250,23 @@ local function ByLevel(npcs, t)
     return out
 end
 
--- The creatures of an index that pass, in the same shape and sorted as picked. level: the player's, to list those near
--- it; hidden: the ranks unticked
+-- level: the player's, to list those near it; hidden: the ranks unticked
+local function Passes(t, npc, level, hidden)
+    if level then
+        local lo, hi = LevelOf(t, npc)
+        if not private.NearRange(lo, hi, level) then return false end
+    end
+    return not (hidden and hidden[RankOf(t, npc)])
+end
+
+-- The creatures of an index that pass, in the same shape and sorted as picked
 local function Sift(index, level, hidden, Pause)
     local t, byLevel = Traits(index), SortedByLevel()
     local out = { list = {}, names = {}, byZone = {}, zones = {}, lookup = index.lookup }
     local passes = {} -- [creature] = its name
     for i, npc in ipairs(index.list) do
-        local passing = true
-        if level or byLevel then
-            local lo, hi = LevelOf(t, npc)
-            passing = not level or private.NearRange(lo, hi, level)
-        end
-        if passing and not (hidden and hidden[RankOf(t, npc)]) then
+        if byLevel then LevelOf(t, npc) end -- read for the sort in here, where it may pause
+        if Passes(t, npc, level, hidden) then
             passes[npc] = index.names[i]
             out.list[#out.list + 1] = npc
         end
@@ -290,22 +294,33 @@ local function Sift(index, level, hidden, Pause)
     return out
 end
 
+-- What the filters ask for now, as Passes takes it
+local function Wanted()
+    local f = CS.data.settings.bstFilters
+    return f and f.near and UnitLevel("player") or nil, f and f.rank
+end
+
+local function FilterKey()
+    local f = CS.data.settings.bstFilters
+    local key = f and f.near and "near " or ""
+    for _, rank in ipairs(RANKS) do key = key .. (f and f.rank and f.rank[rank] and "-" or "+") end
+    return key
+end
+
 -- What passes the filters, sorted, kept until they, the sort, the level or the index change. What ReadAhead has not read
 -- yet takes a few frames: until then what was listed before
 local kept, sifting, before = nil, nil, nil
 local function Filtered(index)
-    local f = private.AnyBestiaryFilter() and CS.data.settings.bstFilters
-    local level = f and f.near and UnitLevel("player") or nil
+    local level, hidden = Wanted()
     local byLevel = SortedByLevel()
-    local sig = (byLevel and "level " or "") .. (f and tostring(level) or "")
-    for _, rank in ipairs(RANKS) do sig = sig .. (f and f.rank and f.rank[rank] and "-" or "+") end
+    local sig = (byLevel and "level " or "") .. tostring(level) .. FilterKey()
     -- nobody waits on it with the tab closed, or while the same is listed from the index before
     local quiet = not (Browser:IsOpen() and state.tab == BESTIARY) or before ~= nil and before.sig == sig
     if sifting and (sifting.sig ~= sig or sifting.index ~= index or sifting.quiet and not quiet) then
         sifting.stop()
         sifting = nil
     end
-    if not (f or byLevel) then
+    if not (byLevel or private.AnyBestiaryFilter()) then
         kept, before = nil, index
         return index
     end
@@ -314,7 +329,7 @@ local function Filtered(index)
             local job, drawing = { sig = sig, index = index, quiet = quiet }, true
             sifting = job
             job.stop = CS:InFrames("Bestiary filters", function(pause)
-                local new = Sift(index, level, f and f.rank, function()
+                local new = Sift(index, level, hidden, function()
                     while quiet and UnitAffectingCombat("player") do coroutine.yield() end
                     pause()
                 end)
@@ -407,11 +422,24 @@ local function Holds(npcs, npc)
     return false
 end
 
--- What is listed and the creature picked, which a filter may hide or no loot be known of: the page beside the list
--- always has its row there
-local function WithPicked(shown)
+-- Creatures opened from elsewhere since a filter was last clicked, [npc] = true: they have a row though a filter hides them
+local opened, openedUnder = {}, nil
+local function Opened()
+    local key = FilterKey()
+    if openedUnder ~= key then opened, openedUnder = {}, key end
+    return opened
+end
+
+function private.KeepRow(npc)
+    Opened()[npc] = true
+end
+
+-- What is listed and the creature picked, which no loot may be known of. One the filters hide loses its row as any other,
+-- its page stays, as in the compendium and the game's own mount list
+local function WithPicked(shown, index, stays)
     local npc = state.creature
     if not npc or Holds(shown.list, npc) then return shown end
+    if not (stays[npc] or Passes(Traits(index), npc, Wanted())) then return shown end
     local name, zones = Name(npc), CS:HomeZones(npc)
     local out = { byZone = setmetatable({}, { __index = shown.byZone }), lookup = setmetatable({}, { __index = shown.lookup }),
         zones = CopyTable(shown.zones), nowhere = shown.nowhere }
@@ -528,8 +556,8 @@ function private.BestiaryView(zone)
         Watch()
         return list
     end
-    local search = state.bstSearch
-    if search == "" then shown = WithPicked(shown) end
+    local search, stays = state.bstSearch, Opened()
+    if search == "" then shown = WithPicked(shown, index, stays) end
     if zone then
         local npcs = shown.byZone[zone] or {}
         AddRows(list, "", search == "" and npcs or Search(shown, search, npcs))

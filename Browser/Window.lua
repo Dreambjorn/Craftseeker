@@ -1924,6 +1924,7 @@ end
 -- A creature's page opened from elsewhere, beside the whole list with no search: its zone opens there, its row in view
 function Browser:OpenCreature(npc)
     state.bstSearch, state.seek = "", npc
+    private.KeepRow(npc)
     self:Show("creatures:", false, { query = "creatures:", npc = npc })
 end
 
