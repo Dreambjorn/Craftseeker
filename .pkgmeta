@@ -6,3 +6,7 @@ manual-changelog:
 
 ignore:
   - CHANGELOG.md
+
+# No keywords to replace in the big data files: looking for them took half of the packaging
+plain-copy:
+  - Data*.lua

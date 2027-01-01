@@ -70,6 +70,8 @@ jobs:
         with:
           # the file and its label carry the version alone; by default a Forever build adds "-forever" to both
           args: -u -n "{package-name}-{project-version}:{project-version}" ${{ vars.WAGO_PROJECT_ID && format('-a {0}', vars.WAGO_PROJECT_ID) || '' }}
+          # only its own WoWInterface upload needs pandoc, and that one is done below
+          pandoc: false
         env:
           # the token decides who the release is by; without the secret it is github-actions
           GH_API_TOKEN: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
